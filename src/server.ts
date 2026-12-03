@@ -5389,7 +5389,7 @@ async function fetchTemperatureGrid(): Promise<{ points: TempGridPoint[]; update
 app.get('/api/weather/temperature-grid', async (_req: Request, res: Response) => {
   try {
     const data = await fetchTemperatureGrid();
-    res.json({ points: data.points, updated: data.updated, count: data.points.length });
+    res.json({ points: data.points, updated: data.updated, count: data.points.length, grid: gridMeta() });
   } catch (err: unknown) {
     // Łagodna degradacja: zwróć ostatni cache (oznaczony jako nieświeży), inaczej pustą siatkę
     if (tempGridCache) {
@@ -5397,6 +5397,7 @@ app.get('/api/weather/temperature-grid', async (_req: Request, res: Response) =>
         points: tempGridCache.points,
         updated: tempGridCache.updated,
         count: tempGridCache.points.length,
+        grid: gridMeta(),
         stale: true,
       });
     } else {
@@ -5419,6 +5420,20 @@ function gridCsvParams(): { lats: number[]; lons: number[]; latParams: number[];
     }
   }
   return { lats, lons, latParams, lonParams };
+}
+
+// Metadane siatki do odtworzenia macierzy wartości po stronie klienta
+// (do rysowania wypełnionych konturów / izopasm).
+function gridMeta(): { nx: number; ny: number; lonMin: number; latMin: number; lonStep: number; latStep: number } {
+  const { lats, lons } = buildPolandGrid();
+  return {
+    nx: lons.length,
+    ny: lats.length,
+    lonMin: lons[0],
+    latMin: lats[0],
+    lonStep: GRID_LON_STEP,
+    latStep: GRID_LAT_STEP,
+  };
 }
 
 async function openMeteoJson(url: string): Promise<unknown> {

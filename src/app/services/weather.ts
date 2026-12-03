@@ -113,6 +113,16 @@ export interface TemperatureGridPoint {
   temp: number;
 }
 
+// Metadane regularnej siatki (do odtworzenia macierzy i rysowania konturów)
+export interface TemperatureGridMeta {
+  nx: number;
+  ny: number;
+  lonMin: number;
+  latMin: number;
+  lonStep: number;
+  latStep: number;
+}
+
 // Punkt siatki jakości powietrza (European AQI, źródło: Open-Meteo / CAMS)
 export interface AirQualityGridPoint {
   lat: number;
@@ -234,6 +244,7 @@ export class Weather {
 
   // Siatka temperatur dla heatmapy na mapie (Open-Meteo)
   readonly temperatureGrid = signal<TemperatureGridPoint[]>([]);
+  readonly temperatureGridMeta = signal<TemperatureGridMeta | null>(null);
   readonly temperatureGridUpdated = signal<string | null>(null);
   readonly isLoadingTemperatureGrid = signal<boolean>(false);
 
@@ -631,11 +642,14 @@ export class Weather {
     if (!isPlatformBrowser(this.platformId)) return;
     this.isLoadingTemperatureGrid.set(true);
     this.http
-      .get<{ points: TemperatureGridPoint[]; updated: string | null }>('/api/weather/temperature-grid')
+      .get<{ points: TemperatureGridPoint[]; updated: string | null; grid?: TemperatureGridMeta }>(
+        '/api/weather/temperature-grid',
+      )
       .subscribe({
         next: (res) => {
           if (res && Array.isArray(res.points)) {
             this.temperatureGrid.set(res.points);
+            this.temperatureGridMeta.set(res.grid ?? null);
             this.temperatureGridUpdated.set(res.updated ?? null);
           }
           this.isLoadingTemperatureGrid.set(false);

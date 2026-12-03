@@ -265,6 +265,7 @@ export class WeatherMap implements OnDestroy {
   ];
 
   private L: typeof LeafletNS | null = null;
+  private d3contours: typeof import('d3-contour').contours | null = null;
   private map: LeafletNS.Map | null = null;
   private markerLayer: LeafletNS.LayerGroup | null = null;
   private tempLayer: LeafletNS.Layer | null = null;
@@ -368,6 +369,7 @@ export class WeatherMap implements OnDestroy {
       // Wtyczki dokładają L.heatLayer / L.velocityLayer do tej samej instancji Leaflet.
       await import('leaflet.heat');
       await import('leaflet-velocity');
+      this.d3contours = (await import('d3-contour')).contours;
       this.L = L;
 
       const map = L.map(container, {
@@ -381,6 +383,16 @@ export class WeatherMap implements OnDestroy {
         maxZoom: 18,
         attribution: '© OpenStreetMap',
       }).addTo(map);
+
+      // Pane dla wypełnionych konturów temperatury (pod innymi warstwami),
+      // z jednolitą przezroczystością całej warstwy (pasma w pełni kryją się nawzajem).
+      map.createPane('tempPane');
+      const tempPane = map.getPane('tempPane');
+      if (tempPane) {
+        tempPane.style.zIndex = '350';
+        tempPane.style.opacity = '0.6';
+        tempPane.style.pointerEvents = 'none';
+      }
 
       // Dedykowany pane dla pinezek, żeby były nad warstwami heat/wiatru.
       map.createPane('markersPane');
@@ -435,6 +447,17 @@ export class WeatherMap implements OnDestroy {
     }
     if (!show || !grid || grid.length === 0) return;
 
+    const meta = this.weather.temperatureGridMeta();
+    // Preferowane: wypełnione pasma konturowe (ciągłe pole, sąsiednie obszary
+    // o tej samej temperaturze zlane w poligony). Fallback: heatmapa punktowa.
+    if (meta && this.d3contours && grid.length >= meta.nx * meta.ny) {
+      this.tempLayer = this.buildContourLayer(grid, meta);
+      if (this.tempLayer) {
+        this.tempLayer.addTo(map);
+        return;
+      }
+    }
+
     const points = grid.map(
       (p) => [p.lat, p.lon, this.tempToIntensity(p.temp)] as [number, number, number],
     );
@@ -456,6 +479,62 @@ export class WeatherMap implements OnDestroy {
     });
     heat.addTo(map);
     this.tempLayer = heat;
+  }
+
+  // Buduje warstwę wypełnionych pasm temperatury (izopasma co 2°C) z regularnej
+  // siatki, używając d3-contour. Pasma rysowane rosnąco — cieplejsze kryją chłodniejsze,
+  // a jednolita przezroczystość pochodzi z pane 'tempPane'.
+  private buildContourLayer(
+    grid: TemperatureGridPoint[],
+    meta: { nx: number; ny: number; lonMin: number; latMin: number; lonStep: number; latStep: number },
+  ): LeafletNS.LayerGroup | null {
+    const L = this.L;
+    if (!L || !this.d3contours) return null;
+    const { nx, ny, lonMin, latMin, lonStep, latStep } = meta;
+
+    // Macierz wartości dla d3 (wiersz y=0 to północ, maleje na południe).
+    const values = new Array<number>(nx * ny);
+    let min = Infinity;
+    let max = -Infinity;
+    for (let y = 0; y < ny; y++) {
+      const iLat = ny - 1 - y; // północ na górze
+      for (let x = 0; x < nx; x++) {
+        const t = grid[iLat * nx + x]?.temp;
+        const v = typeof t === 'number' ? t : 0;
+        values[y * nx + x] = v;
+        if (v < min) min = v;
+        if (v > max) max = v;
+      }
+    }
+    if (!isFinite(min) || !isFinite(max)) return null;
+
+    const lo = Math.floor(min / 2) * 2;
+    const hi = Math.ceil(max / 2) * 2;
+    const thresholds: number[] = [];
+    for (let t = lo; t <= hi; t += 2) thresholds.push(t);
+    if (thresholds.length === 0) thresholds.push(lo);
+
+    const latMax = latMin + (ny - 1) * latStep;
+    const toLatLng = (x: number, y: number): [number, number] => [latMax - y * latStep, lonMin + x * lonStep];
+
+    const polygons = this.d3contours().size([nx, ny]).thresholds(thresholds).smooth(true)(values);
+
+    const group = L.layerGroup();
+    for (const contour of polygons) {
+      const color = this.tempColor(contour.value);
+      for (const poly of contour.coordinates) {
+        const rings = poly.map((ring) => ring.map(([x, y]) => toLatLng(x, y)));
+        L.polygon(rings, {
+          pane: 'tempPane',
+          stroke: false,
+          fill: true,
+          fillColor: color,
+          fillOpacity: 1,
+          interactive: false,
+        }).addTo(group);
+      }
+    }
+    return group;
   }
 
   private syncAir(grid: AirQualityGridPoint[], show: boolean): void {
