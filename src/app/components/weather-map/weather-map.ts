@@ -436,6 +436,37 @@ export class WeatherMap implements OnDestroy {
     return '#ef4444';
   }
 
+  // Ciągła interpolacja koloru temperatury (dla gładkich pasm konturowych).
+  private readonly tempStops: [number, string][] = [
+    [-15, '#3b82f6'],
+    [-4, '#06b6d4'],
+    [7, '#22c55e'],
+    [18, '#eab308'],
+    [29, '#f97316'],
+    [40, '#ef4444'],
+  ];
+
+  private lerpColor(a: string, b: string, f: number): string {
+    const ca = [parseInt(a.slice(1, 3), 16), parseInt(a.slice(3, 5), 16), parseInt(a.slice(5, 7), 16)];
+    const cb = [parseInt(b.slice(1, 3), 16), parseInt(b.slice(3, 5), 16), parseInt(b.slice(5, 7), 16)];
+    const r = Math.round(ca[0] + (cb[0] - ca[0]) * f);
+    const g = Math.round(ca[1] + (cb[1] - ca[1]) * f);
+    const bl = Math.round(ca[2] + (cb[2] - ca[2]) * f);
+    return `rgb(${r},${g},${bl})`;
+  }
+
+  private tempColorInterp(t: number): string {
+    const stops = this.tempStops;
+    if (t <= stops[0][0]) return stops[0][1];
+    if (t >= stops[stops.length - 1][0]) return stops[stops.length - 1][1];
+    for (let i = 0; i < stops.length - 1; i++) {
+      const [t0, c0] = stops[i];
+      const [t1, c1] = stops[i + 1];
+      if (t >= t0 && t <= t1) return this.lerpColor(c0, c1, (t - t0) / (t1 - t0));
+    }
+    return stops[stops.length - 1][1];
+  }
+
   private syncTemp(grid: TemperatureGridPoint[], show: boolean): void {
     const L = this.L;
     const map = this.map;
@@ -521,7 +552,7 @@ export class WeatherMap implements OnDestroy {
 
     const group = L.layerGroup();
     for (const contour of polygons) {
-      const color = this.tempColor(contour.value);
+      const color = this.tempColorInterp(contour.value);
       for (const poly of contour.coordinates) {
         const rings = poly.map((ring) => ring.map(([x, y]) => toLatLng(x, y)));
         L.polygon(rings, {
