@@ -127,7 +127,7 @@ export interface TemperatureGridMeta {
 export interface AirQualityGridPoint {
   lat: number;
   lon: number;
-  aqi: number;
+  aqi: number | null;
 }
 
 // Naziemna stacja jakości powietrza (dane GIOŚ przez OpenAQ)
@@ -254,6 +254,7 @@ export class Weather {
   readonly isLoadingWindGrid = signal<boolean>(false);
 
   readonly airQualityGrid = signal<AirQualityGridPoint[]>([]);
+  readonly airQualityGridMeta = signal<TemperatureGridMeta | null>(null);
   readonly airQualityGridUpdated = signal<string | null>(null);
   readonly isLoadingAirQualityGrid = signal<boolean>(false);
 
@@ -683,11 +684,14 @@ export class Weather {
     if (!isPlatformBrowser(this.platformId)) return;
     this.isLoadingAirQualityGrid.set(true);
     this.http
-      .get<{ points: AirQualityGridPoint[]; updated: string | null }>('/api/weather/air-quality-grid')
+      .get<{ points: AirQualityGridPoint[]; updated: string | null; grid?: TemperatureGridMeta }>(
+        '/api/weather/air-quality-grid',
+      )
       .subscribe({
         next: (res) => {
           if (res && Array.isArray(res.points)) {
             this.airQualityGrid.set(res.points);
+            this.airQualityGridMeta.set(res.grid ?? null);
             this.airQualityGridUpdated.set(res.updated ?? null);
           }
           this.isLoadingAirQualityGrid.set(false);

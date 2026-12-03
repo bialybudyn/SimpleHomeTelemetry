@@ -13,7 +13,13 @@ import {
 import { isPlatformBrowser } from '@angular/common';
 import { MatIconModule } from '@angular/material/icon';
 import type * as LeafletNS from 'leaflet';
-import { AirQualityGridPoint, GiosStation, TemperatureGridPoint, Weather } from '../../services/weather';
+import {
+  AirQualityGridPoint,
+  GiosStation,
+  TemperatureGridMeta,
+  TemperatureGridPoint,
+  Weather,
+} from '../../services/weather';
 
 // Współrzędne głównych polskich miast dla pinezek na mapie.
 // Publiczne API IMGW nie zwraca lat/lon, więc trzymamy statyczną tablicę.
@@ -394,6 +400,15 @@ export class WeatherMap implements OnDestroy {
         tempPane.style.pointerEvents = 'none';
       }
 
+      // Analogiczny pane dla konturów jakości powietrza.
+      map.createPane('aqiPane');
+      const aqiPane = map.getPane('aqiPane');
+      if (aqiPane) {
+        aqiPane.style.zIndex = '360';
+        aqiPane.style.opacity = '0.55';
+        aqiPane.style.pointerEvents = 'none';
+      }
+
       // Dedykowany pane dla pinezek, żeby były nad warstwami heat/wiatru.
       map.createPane('markersPane');
       const pane = map.getPane('markersPane');
@@ -455,16 +470,33 @@ export class WeatherMap implements OnDestroy {
     return `rgb(${r},${g},${bl})`;
   }
 
-  private tempColorInterp(t: number): string {
-    const stops = this.tempStops;
-    if (t <= stops[0][0]) return stops[0][1];
-    if (t >= stops[stops.length - 1][0]) return stops[stops.length - 1][1];
+  // Kolory European Air Quality Index (0 = bardzo dobra, 100+ = bardzo zła)
+  private readonly aqiStops: [number, string][] = [
+    [0, '#50f0e6'],
+    [20, '#50ccaa'],
+    [40, '#f0e641'],
+    [60, '#ff5050'],
+    [80, '#960032'],
+    [100, '#7d2181'],
+  ];
+
+  private interpStops(v: number, stops: [number, string][]): string {
+    if (v <= stops[0][0]) return stops[0][1];
+    if (v >= stops[stops.length - 1][0]) return stops[stops.length - 1][1];
     for (let i = 0; i < stops.length - 1; i++) {
-      const [t0, c0] = stops[i];
-      const [t1, c1] = stops[i + 1];
-      if (t >= t0 && t <= t1) return this.lerpColor(c0, c1, (t - t0) / (t1 - t0));
+      const [v0, c0] = stops[i];
+      const [v1, c1] = stops[i + 1];
+      if (v >= v0 && v <= v1) return this.lerpColor(c0, c1, (v - v0) / (v1 - v0));
     }
     return stops[stops.length - 1][1];
+  }
+
+  private tempColorInterp(t: number): string {
+    return this.interpStops(t, this.tempStops);
+  }
+
+  private aqiColorInterp(a: number): string {
+    return this.interpStops(a, this.aqiStops);
   }
 
   private syncTemp(grid: TemperatureGridPoint[], show: boolean): void {
@@ -482,9 +514,16 @@ export class WeatherMap implements OnDestroy {
     // Preferowane: wypełnione pasma konturowe (ciągłe pole, sąsiednie obszary
     // o tej samej temperaturze zlane w poligony). Fallback: heatmapa punktowa.
     if (meta && this.d3contours && grid.length >= meta.nx * meta.ny) {
-      this.tempLayer = this.buildContourLayer(grid, meta);
-      if (this.tempLayer) {
-        this.tempLayer.addTo(map);
+      const layer = this.buildContourLayer(
+        grid.map((p) => p.temp),
+        meta,
+        (v) => this.tempColorInterp(v),
+        2,
+        'tempPane',
+      );
+      if (layer) {
+        layer.addTo(map);
+        this.tempLayer = layer;
         return;
       }
     }
@@ -516,12 +555,28 @@ export class WeatherMap implements OnDestroy {
   // siatki, używając d3-contour. Pasma rysowane rosnąco — cieplejsze kryją chłodniejsze,
   // a jednolita przezroczystość pochodzi z pane 'tempPane'.
   private buildContourLayer(
-    grid: TemperatureGridPoint[],
-    meta: { nx: number; ny: number; lonMin: number; latMin: number; lonStep: number; latStep: number },
+    flat: (number | null)[],
+    meta: TemperatureGridMeta,
+    colorFn: (v: number) => string,
+    step: number,
+    pane: string,
   ): LeafletNS.LayerGroup | null {
     const L = this.L;
     if (!L || !this.d3contours) return null;
     const { nx, ny, lonMin, latMin, lonStep, latStep } = meta;
+    if (flat.length < nx * ny) return null;
+
+    // Średnia do uzupełnienia luk (null) w siatce.
+    let sum = 0;
+    let cnt = 0;
+    for (const v of flat) {
+      if (v !== null && isFinite(v)) {
+        sum += v;
+        cnt++;
+      }
+    }
+    if (cnt === 0) return null;
+    const mean = sum / cnt;
 
     // Macierz wartości dla d3 (wiersz y=0 to północ, maleje na południe).
     const values = new Array<number>(nx * ny);
@@ -530,8 +585,8 @@ export class WeatherMap implements OnDestroy {
     for (let y = 0; y < ny; y++) {
       const iLat = ny - 1 - y; // północ na górze
       for (let x = 0; x < nx; x++) {
-        const t = grid[iLat * nx + x]?.temp;
-        const v = typeof t === 'number' ? t : 0;
+        const raw = flat[iLat * nx + x];
+        const v = raw !== null && raw !== undefined && isFinite(raw) ? raw : mean;
         values[y * nx + x] = v;
         if (v < min) min = v;
         if (v > max) max = v;
@@ -539,10 +594,10 @@ export class WeatherMap implements OnDestroy {
     }
     if (!isFinite(min) || !isFinite(max)) return null;
 
-    const lo = Math.floor(min / 2) * 2;
-    const hi = Math.ceil(max / 2) * 2;
+    const lo = Math.floor(min / step) * step;
+    const hi = Math.ceil(max / step) * step;
     const thresholds: number[] = [];
-    for (let t = lo; t <= hi; t += 2) thresholds.push(t);
+    for (let t = lo; t <= hi; t += step) thresholds.push(t);
     if (thresholds.length === 0) thresholds.push(lo);
 
     const latMax = latMin + (ny - 1) * latStep;
@@ -552,11 +607,11 @@ export class WeatherMap implements OnDestroy {
 
     const group = L.layerGroup();
     for (const contour of polygons) {
-      const color = this.tempColorInterp(contour.value);
+      const color = colorFn(contour.value);
       for (const poly of contour.coordinates) {
         const rings = poly.map((ring) => ring.map(([x, y]) => toLatLng(x, y)));
         L.polygon(rings, {
-          pane: 'tempPane',
+          pane,
           stroke: false,
           fill: true,
           fillColor: color,
@@ -579,9 +634,26 @@ export class WeatherMap implements OnDestroy {
     }
     if (!show || !grid || grid.length === 0) return;
 
-    const points = grid.map(
-      (p) => [p.lat, p.lon, Math.max(0.05, Math.min(1, p.aqi / 100))] as [number, number, number],
-    );
+    const meta = this.weather.airQualityGridMeta();
+    // Preferowane: wypełnione pasma konturowe (jak temperatura). Fallback: heatmapa.
+    if (meta && this.d3contours && grid.length >= meta.nx * meta.ny) {
+      const layer = this.buildContourLayer(
+        grid.map((p) => p.aqi),
+        meta,
+        (v) => this.aqiColorInterp(v),
+        10,
+        'aqiPane',
+      );
+      if (layer) {
+        layer.addTo(map);
+        this.aqLayer = layer;
+        return;
+      }
+    }
+
+    const points = grid
+      .filter((p) => p.aqi !== null)
+      .map((p) => [p.lat, p.lon, Math.max(0.05, Math.min(1, (p.aqi as number) / 100))] as [number, number, number]);
     const heat = (L as unknown as {
       heatLayer: (pts: [number, number, number][], opts: Record<string, unknown>) => LeafletNS.Layer;
     }).heatLayer(points, {

@@ -5551,7 +5551,7 @@ app.get('/api/weather/wind-grid', async (_req: Request, res: Response) => {
 interface AqGridPoint {
   lat: number;
   lon: number;
-  aqi: number;
+  aqi: number | null;
 }
 let aqGridCache: { points: AqGridPoint[]; updated: string } | null = null;
 let aqGridCacheTs = 0;
@@ -5574,12 +5574,16 @@ async function fetchAirQualityGrid(): Promise<{ points: AqGridPoint[]; updated: 
     current?: { european_aqi?: number };
   }>;
 
+  // Zachowujemy pełną siatkę w kolejności żądania (null gdy brak wartości),
+  // żeby klient mógł odtworzyć regularną macierz do konturów.
+  const { lats, lons } = buildPolandGrid();
   const points: AqGridPoint[] = [];
-  for (const item of arr) {
+  for (let i = 0; i < arr.length; i++) {
+    const item = arr[i];
     const aqi = item?.current?.european_aqi;
-    if (typeof item?.latitude === 'number' && typeof item?.longitude === 'number' && typeof aqi === 'number') {
-      points.push({ lat: item.latitude, lon: item.longitude, aqi: Math.round(aqi) });
-    }
+    const lat = typeof item?.latitude === 'number' ? item.latitude : lats[Math.floor(i / lons.length)];
+    const lon = typeof item?.longitude === 'number' ? item.longitude : lons[i % lons.length];
+    points.push({ lat, lon, aqi: typeof aqi === 'number' ? Math.round(aqi) : null });
   }
 
   const payload = { points, updated: new Date().toISOString() };
@@ -5591,13 +5595,14 @@ async function fetchAirQualityGrid(): Promise<{ points: AqGridPoint[]; updated: 
 app.get('/api/weather/air-quality-grid', async (_req: Request, res: Response) => {
   try {
     const result = await fetchAirQualityGrid();
-    res.json({ points: result.points, updated: result.updated, count: result.points.length });
+    res.json({ points: result.points, updated: result.updated, count: result.points.length, grid: gridMeta() });
   } catch (err: unknown) {
     if (aqGridCache) {
       res.json({
         points: aqGridCache.points,
         updated: aqGridCache.updated,
         count: aqGridCache.points.length,
+        grid: gridMeta(),
         stale: true,
       });
     } else {
