@@ -16,6 +16,7 @@ import type * as LeafletNS from 'leaflet';
 import {
   AirQualityGridPoint,
   GiosStation,
+  PointWeather,
   TemperatureGridMeta,
   TemperatureGridPoint,
   Weather,
@@ -417,6 +418,11 @@ export class WeatherMap implements OnDestroy {
       this.map = map;
       this.markerLayer = L.layerGroup().addTo(map);
 
+      // Klik na mapie → popup z danymi punktu (temp, wilgotność, wiatr, zanieczyszczenie).
+      map.on('click', (e: LeafletNS.LeafletMouseEvent) => {
+        this.onMapClick(e.latlng.lat, e.latlng.lng);
+      });
+
       setTimeout(() => map.invalidateSize(), 150);
 
       // Pierwsze renderowanie z aktualnym stanem.
@@ -813,5 +819,56 @@ export class WeatherMap implements OnDestroy {
       hour: '2-digit',
       minute: '2-digit',
     });
+  }
+
+  private aqiLevelLabel(aqi: number): string {
+    if (aqi <= 20) return 'bardzo dobra';
+    if (aqi <= 40) return 'dobra';
+    if (aqi <= 60) return 'umiarkowana';
+    if (aqi <= 80) return 'dostateczna';
+    if (aqi <= 100) return 'zła';
+    return 'bardzo zła';
+  }
+
+  private onMapClick(lat: number, lon: number): void {
+    const L = this.L;
+    const map = this.map;
+    if (!L || !map) return;
+
+    const popup = L.popup({ maxWidth: 280 })
+      .setLatLng([lat, lon])
+      .setContent('<div style="min-width:170px;font-size:12px">Ładowanie danych dla punktu…</div>')
+      .openOn(map);
+
+    this.weather.getPointData(lat, lon).subscribe({
+      next: (d) => {
+        if (this.map && popup.isOpen()) popup.setContent(this.pointPopupHtml(d));
+      },
+      error: () => {
+        if (this.map && popup.isOpen()) {
+          popup.setContent('<div style="font-size:12px">Nie udało się pobrać danych dla tego punktu.</div>');
+        }
+      },
+    });
+  }
+
+  private pointPopupHtml(d: PointWeather): string {
+    const row = (label: string, value: string | number | null, unit = ''): string => {
+      const val = value === null || value === undefined ? '—' : `${value}${unit}`;
+      return `<div style="display:flex;justify-content:space-between;gap:16px"><span style="color:#64748b">${label}</span><strong style="color:#0f172a">${val}</strong></div>`;
+    };
+    const aqiVal =
+      d.aqi !== null && d.aqi !== undefined ? `${d.aqi} (${this.aqiLevelLabel(d.aqi)})` : null;
+    return (
+      `<div style="min-width:190px;font-size:12px;line-height:1.6">` +
+      `<div style="font-weight:700;margin-bottom:5px;color:#0f172a">📍 ${d.lat.toFixed(3)}, ${d.lon.toFixed(3)}</div>` +
+      row('Temperatura', d.temp, ' °C') +
+      row('Wilgotność', d.humidity, ' %') +
+      row('Wiatr', d.windSpeed, ' m/s') +
+      row('Jakość powietrza', aqiVal) +
+      row('PM2.5', d.pm25, ' µg/m³') +
+      row('PM10', d.pm10, ' µg/m³') +
+      `</div>`
+    );
   }
 }

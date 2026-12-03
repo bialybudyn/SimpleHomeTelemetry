@@ -113,6 +113,19 @@ export interface TemperatureGridPoint {
   temp: number;
 }
 
+// Dane punktowe pod kliknięcie na mapie
+export interface PointWeather {
+  lat: number;
+  lon: number;
+  temp: number | null;
+  humidity: number | null;
+  windSpeed: number | null;
+  windDir: number | null;
+  aqi: number | null;
+  pm25: number | null;
+  pm10: number | null;
+}
+
 // Metadane regularnej siatki (do odtworzenia macierzy i rysowania konturów)
 export interface TemperatureGridMeta {
   nx: number;
@@ -720,6 +733,13 @@ export class Weather {
           this.isLoadingGios.set(false);
         },
       });
+  }
+
+  // Dane bieżące dla wskazanego punktu (klik na mapie)
+  getPointData(lat: number, lon: number) {
+    return this.http.get<PointWeather>(
+      `/api/weather/point?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`,
+    );
   }
 
   // Wybór miejscowości / stacji

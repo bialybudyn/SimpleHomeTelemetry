@@ -5613,6 +5613,47 @@ app.get('/api/weather/air-quality-grid', async (_req: Request, res: Response) =>
   }
 });
 
+// --- OPEN-METEO: DANE PUNKTOWE (klik na mapie) ---
+// Zwraca bieżące: temperatura, wilgotność, wiatr oraz jakość powietrza (EAQI, PM)
+// dla wskazanych współrzędnych. Lekki odpyt na żądanie (bez cache).
+app.get('/api/weather/point', async (req: Request, res: Response) => {
+  const lat = Number(req.query['lat']);
+  const lon = Number(req.query['lon']);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    res.status(400).json({ error: 'Wymagane poprawne lat i lon' });
+    return;
+  }
+  const num = (v: unknown): number | null => (typeof v === 'number' ? Math.round(v * 10) / 10 : null);
+  try {
+    const fUrl =
+      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+      `&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m` +
+      `&wind_speed_unit=ms&timezone=UTC`;
+    const aUrl =
+      `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}` +
+      `&current=european_aqi,pm2_5,pm10&timezone=UTC`;
+    const [f, a] = await Promise.all([
+      openMeteoJson(fUrl),
+      openMeteoJson(aUrl).catch(() => null),
+    ]);
+    const fc = ((f as { current?: Record<string, unknown> } | null)?.current ?? {}) as Record<string, unknown>;
+    const ac = ((a as { current?: Record<string, unknown> } | null)?.current ?? {}) as Record<string, unknown>;
+    res.json({
+      lat,
+      lon,
+      temp: num(fc['temperature_2m']),
+      humidity: num(fc['relative_humidity_2m']),
+      windSpeed: num(fc['wind_speed_10m']),
+      windDir: num(fc['wind_direction_10m']),
+      aqi: num(ac['european_aqi']),
+      pm25: num(ac['pm2_5']),
+      pm10: num(ac['pm10']),
+    });
+  } catch (err: unknown) {
+    res.status(502).json({ error: 'Blad pobierania danych punktu Open-Meteo', details: String(err) });
+  }
+});
+
 // --- STACJE NAZIEMNE JAKOŚCI POWIETRZA (dane GIOŚ przez OpenAQ v3) ---
 // api.gios.gov.pl blokuje klientów serwerowych (ochrona anty-bot), a starsze
 // otwarte usługi GIOŚ wycofano 30.06.2025. Używamy OpenAQ, które agreguje dane
