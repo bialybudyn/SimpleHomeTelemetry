@@ -120,7 +120,7 @@ export interface AirQualityGridPoint {
   aqi: number;
 }
 
-// Oficjalna stacja pomiarowa GIOŚ (jakość powietrza w Polsce)
+// Naziemna stacja jakości powietrza (dane GIOŚ przez OpenAQ)
 export interface GiosStation {
   id: number;
   name: string;
@@ -128,6 +128,9 @@ export interface GiosStation {
   lat: number;
   lon: number;
   index: string | null;
+  pm25?: number | null;
+  pm10?: number | null;
+  time?: string | null;
 }
 
 function normalizePl(str: string): string {

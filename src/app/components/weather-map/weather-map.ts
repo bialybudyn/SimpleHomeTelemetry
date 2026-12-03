@@ -231,7 +231,7 @@ function giosIndexColor(index: string | null): string {
         </div>
       }
       <div class="font-mono text-slate-500 pt-0.5">
-        Mapa: © OpenStreetMap · Warstwy pogodowe: Open-Meteo (CC BY 4.0)
+        Mapa: © OpenStreetMap · Pogoda: Open-Meteo (CC BY 4.0)@if (showGios()) { <span> · Stacje: GIOŚ via OpenAQ</span> }
         @if (weather.temperatureGridUpdated(); as upd) {
           <span>· akt. {{ formatUpdated(upd) }}</span>
         }
@@ -552,10 +552,16 @@ export class WeatherMap implements OnDestroy {
         fillColor: color,
         fillOpacity: 0.9,
       });
+      const pmParts: string[] = [];
+      if (st.pm25 !== null && st.pm25 !== undefined) pmParts.push(`PM2.5: <strong>${st.pm25} µg/m³</strong>`);
+      if (st.pm10 !== null && st.pm10 !== undefined) pmParts.push(`PM10: <strong>${st.pm10} µg/m³</strong>`);
+      const timeStr = st.time ? `<br><span style="color:#94a3b8;font-size:11px">Pomiar: ${this.formatMeasurementTime(st.time)}</span>` : '';
       marker.bindPopup(
         `<strong>${st.name}</strong><br>` +
           `<span style="color:#64748b">${st.city || ''}</span><br>` +
-          `Indeks: <strong>${st.index || 'brak danych'}</strong>`,
+          `Indeks: <strong>${st.index || 'brak danych'}</strong>` +
+          (pmParts.length ? `<br>${pmParts.join(' · ')}` : '') +
+          timeStr,
       );
       marker.bindTooltip(`${st.name}: ${st.index || 'brak danych'}`, { direction: 'top' });
       marker.addTo(group);
@@ -614,5 +620,16 @@ export class WeatherMap implements OnDestroy {
     const d = new Date(iso);
     if (isNaN(d.getTime())) return '';
     return d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  formatMeasurementTime(iso: string): string {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleString('pl-PL', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   }
 }
