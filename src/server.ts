@@ -5327,12 +5327,19 @@ let tempGridCache: { points: TempGridPoint[]; updated: string } | null = null;
 let tempGridCacheTs = 0;
 const TEMP_GRID_TTL_MS = 30 * 60 * 1000;
 
+// Kroki siatki. Szerokość (lat) gęstsza niż długość (lon): w odwzorowaniu
+// Web Mercator stopień szerokości zajmuje więcej pikseli w pionie, więc przy
+// równych krokach heatmapa układała się w poziome pasy. Gęstsza siatka w pionie
+// wyrównuje odstępy pikselowe i daje gładkie przejścia.
+const GRID_LAT_STEP = 0.4;
+const GRID_LON_STEP = 0.6;
+
 // Siatka punktów nad Polską (bbox ~49–54.5°N, 14.1–24.2°E)
-function buildPolandGrid(step = 0.7): { lats: number[]; lons: number[] } {
+function buildPolandGrid(latStep = GRID_LAT_STEP, lonStep = GRID_LON_STEP): { lats: number[]; lons: number[] } {
   const lats: number[] = [];
   const lons: number[] = [];
-  for (let la = 49.0; la <= 54.5 + 1e-9; la += step) lats.push(Math.round(la * 100) / 100);
-  for (let lo = 14.1; lo <= 24.2 + 1e-9; lo += step) lons.push(Math.round(lo * 100) / 100);
+  for (let la = 49.0; la <= 54.5 + 1e-9; la += latStep) lats.push(Math.round(la * 100) / 100);
+  for (let lo = 14.1; lo <= 24.2 + 1e-9; lo += lonStep) lons.push(Math.round(lo * 100) / 100);
   return { lats, lons };
 }
 
@@ -5342,7 +5349,7 @@ async function fetchTemperatureGrid(): Promise<{ points: TempGridPoint[]; update
     return tempGridCache;
   }
 
-  const { lats, lons } = buildPolandGrid(0.7);
+  const { lats, lons } = buildPolandGrid();
   const latParams: number[] = [];
   const lonParams: number[] = [];
   for (const la of lats) {
@@ -5401,8 +5408,8 @@ app.get('/api/weather/temperature-grid', async (_req: Request, res: Response) =>
 });
 
 // --- OPEN-METEO: WSPÓLNE POMOCNIKI DLA WARSTW MAPY ---
-function gridCsvParams(step = 0.7): { lats: number[]; lons: number[]; latParams: number[]; lonParams: number[] } {
-  const { lats, lons } = buildPolandGrid(step);
+function gridCsvParams(): { lats: number[]; lons: number[]; latParams: number[]; lonParams: number[] } {
+  const { lats, lons } = buildPolandGrid();
   const latParams: number[] = [];
   const lonParams: number[] = [];
   for (const la of lats) {
@@ -5436,8 +5443,7 @@ async function fetchWindGrid(): Promise<{ data: unknown; updated: string }> {
     return windGridCache;
   }
 
-  const step = 0.7;
-  const { lats, lons, latParams, lonParams } = gridCsvParams(step);
+  const { lats, lons, latParams, lonParams } = gridCsvParams();
   const url =
     `https://api.open-meteo.com/v1/forecast?latitude=${latParams.join(',')}` +
     `&longitude=${lonParams.join(',')}&current=wind_speed_10m,wind_direction_10m&timezone=UTC`;
@@ -5478,8 +5484,8 @@ async function fetchWindGrid(): Promise<{ data: unknown; updated: string }> {
     lo2: lons[nx - 1],
     la1: lats[ny - 1], // północ (max)
     la2: lats[0], // południe (min)
-    dx: step,
-    dy: step,
+    dx: GRID_LON_STEP,
+    dy: GRID_LAT_STEP,
     refTime,
     forecastTime: 0,
   };
@@ -5541,7 +5547,7 @@ async function fetchAirQualityGrid(): Promise<{ points: AqGridPoint[]; updated: 
     return aqGridCache;
   }
 
-  const { latParams, lonParams } = gridCsvParams(0.7);
+  const { latParams, lonParams } = gridCsvParams();
   const url =
     `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${latParams.join(',')}` +
     `&longitude=${lonParams.join(',')}&current=european_aqi&timezone=UTC`;
