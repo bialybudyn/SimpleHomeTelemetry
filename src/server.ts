@@ -5314,6 +5314,92 @@ app.post('/api/weather/favorites', (req: Request, res: Response) => {
   res.json({ success: true, favorites: updated });
 });
 
+// --- OPEN-METEO: SIATKA TEMPERATUR DLA HEATMAPY NA MAPIE ---
+// Dane otwarte (CC BY 4.0), bez klucza API. Pobieramy całą siatkę nad Polską
+// jednym zapytaniem (multi-location) i cache'ujemy w pamięci na 30 minut, żeby
+// zmieścić się w limitach darmowego API i nie obciążać przeglądarki.
+interface TempGridPoint {
+  lat: number;
+  lon: number;
+  temp: number;
+}
+let tempGridCache: { points: TempGridPoint[]; updated: string } | null = null;
+let tempGridCacheTs = 0;
+const TEMP_GRID_TTL_MS = 30 * 60 * 1000;
+
+// Siatka punktów nad Polską (bbox ~49–54.5°N, 14.1–24.2°E)
+function buildPolandGrid(step = 0.7): { lats: number[]; lons: number[] } {
+  const lats: number[] = [];
+  const lons: number[] = [];
+  for (let la = 49.0; la <= 54.5 + 1e-9; la += step) lats.push(Math.round(la * 100) / 100);
+  for (let lo = 14.1; lo <= 24.2 + 1e-9; lo += step) lons.push(Math.round(lo * 100) / 100);
+  return { lats, lons };
+}
+
+async function fetchTemperatureGrid(): Promise<{ points: TempGridPoint[]; updated: string }> {
+  const now = Date.now();
+  if (tempGridCache && now - tempGridCacheTs < TEMP_GRID_TTL_MS) {
+    return tempGridCache;
+  }
+
+  const { lats, lons } = buildPolandGrid(0.7);
+  const latParams: number[] = [];
+  const lonParams: number[] = [];
+  for (const la of lats) {
+    for (const lo of lons) {
+      latParams.push(la);
+      lonParams.push(lo);
+    }
+  }
+
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${latParams.join(',')}` +
+    `&longitude=${lonParams.join(',')}&current=temperature_2m&timezone=UTC`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
+    if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`);
+    const data = await res.json();
+    const arr = Array.isArray(data) ? data : [data];
+    const points: TempGridPoint[] = [];
+    for (const item of arr) {
+      const t = item?.current?.temperature_2m;
+      if (typeof item?.latitude === 'number' && typeof item?.longitude === 'number' && typeof t === 'number') {
+        points.push({ lat: item.latitude, lon: item.longitude, temp: Math.round(t * 10) / 10 });
+      }
+    }
+    const payload = { points, updated: new Date().toISOString() };
+    tempGridCache = payload;
+    tempGridCacheTs = now;
+    return payload;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+app.get('/api/weather/temperature-grid', async (_req: Request, res: Response) => {
+  try {
+    const data = await fetchTemperatureGrid();
+    res.json({ points: data.points, updated: data.updated, count: data.points.length });
+  } catch (err: unknown) {
+    // Łagodna degradacja: zwróć ostatni cache (oznaczony jako nieświeży), inaczej pustą siatkę
+    if (tempGridCache) {
+      res.json({
+        points: tempGridCache.points,
+        updated: tempGridCache.updated,
+        count: tempGridCache.points.length,
+        stale: true,
+      });
+    } else {
+      res
+        .status(502)
+        .json({ error: 'Blad pobierania siatki temperatur Open-Meteo', details: String(err), points: [] });
+    }
+  }
+});
+
 // =========================================================================
 // SYSTEM BACKUP & RESTORE API (Flota urządzeń Zigbee & Wi-Fi, DongleMAX, Klucze i Poświadczenia)
 // =========================================================================

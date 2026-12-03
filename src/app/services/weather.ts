@@ -106,6 +106,13 @@ export interface WeatherLocationDetails {
   warnings: ImgwWarning[];
 }
 
+// Pojedynczy punkt siatki temperatur (źródło: Open-Meteo, dane otwarte CC BY 4.0, bez klucza API)
+export interface TemperatureGridPoint {
+  lat: number;
+  lon: number;
+  temp: number;
+}
+
 function normalizePl(str: string): string {
   if (!str) return '';
   return str
@@ -204,6 +211,11 @@ export class Weather {
   readonly meteoWarnings = signal<ImgwWarning[]>([]);
   readonly hydroWarnings = signal<ImgwWarning[]>([]);
   readonly isLoadingWarnings = signal<boolean>(false);
+
+  // Siatka temperatur dla heatmapy na mapie (Open-Meteo)
+  readonly temperatureGrid = signal<TemperatureGridPoint[]>([]);
+  readonly temperatureGridUpdated = signal<string | null>(null);
+  readonly isLoadingTemperatureGrid = signal<boolean>(false);
 
   // Klucze zamkniętych powiadomień ostrzeżeń IMGW przez użytkownika
   readonly dismissedWarningKeys = signal<string[]>([]);
@@ -528,6 +540,7 @@ export class Weather {
       this.loadWarnings();
       this.loadHydroStations();
       this.loadMeteoStations();
+      this.loadTemperatureGrid();
 
       // Automatyczny wybór pierwszego sensora temperatury do porównania
       setTimeout(() => {
@@ -542,6 +555,7 @@ export class Weather {
         this.loadLocations(false);
         this.loadLocationDetails(this.selectedLocationId());
         this.loadWarnings();
+        this.loadTemperatureGrid();
       }, 5 * 60 * 1000);
     }
   }
@@ -572,6 +586,26 @@ export class Weather {
         if (!silent) this.isLoadingLocations.set(false);
       },
     });
+  }
+
+  // Pobiera siatkę temperatur (Open-Meteo) dla heatmapy na mapie
+  loadTemperatureGrid(): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    this.isLoadingTemperatureGrid.set(true);
+    this.http
+      .get<{ points: TemperatureGridPoint[]; updated: string | null }>('/api/weather/temperature-grid')
+      .subscribe({
+        next: (res) => {
+          if (res && Array.isArray(res.points)) {
+            this.temperatureGrid.set(res.points);
+            this.temperatureGridUpdated.set(res.updated ?? null);
+          }
+          this.isLoadingTemperatureGrid.set(false);
+        },
+        error: () => {
+          this.isLoadingTemperatureGrid.set(false);
+        },
+      });
   }
 
   // Wybór miejscowości / stacji
