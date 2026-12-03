@@ -5400,6 +5400,193 @@ app.get('/api/weather/temperature-grid', async (_req: Request, res: Response) =>
   }
 });
 
+// --- OPEN-METEO: WSPÓLNE POMOCNIKI DLA WARSTW MAPY ---
+function gridCsvParams(step = 0.7): { lats: number[]; lons: number[]; latParams: number[]; lonParams: number[] } {
+  const { lats, lons } = buildPolandGrid(step);
+  const latParams: number[] = [];
+  const lonParams: number[] = [];
+  for (const la of lats) {
+    for (const lo of lons) {
+      latParams.push(la);
+      lonParams.push(lo);
+    }
+  }
+  return { lats, lons, latParams, lonParams };
+}
+
+async function openMeteoJson(url: string): Promise<unknown> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
+    if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// --- OPEN-METEO: WARSTWA WIATRU (format zgodny z leaflet-velocity) ---
+let windGridCache: { data: unknown; updated: string } | null = null;
+let windGridCacheTs = 0;
+
+async function fetchWindGrid(): Promise<{ data: unknown; updated: string }> {
+  const now = Date.now();
+  if (windGridCache && now - windGridCacheTs < TEMP_GRID_TTL_MS) {
+    return windGridCache;
+  }
+
+  const step = 0.7;
+  const { lats, lons, latParams, lonParams } = gridCsvParams(step);
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${latParams.join(',')}` +
+    `&longitude=${lonParams.join(',')}&current=wind_speed_10m,wind_direction_10m&timezone=UTC`;
+
+  const raw = await openMeteoJson(url);
+  const arr = (Array.isArray(raw) ? raw : [raw]) as Array<{
+    current?: { wind_speed_10m?: number; wind_direction_10m?: number };
+  }>;
+
+  const nx = lons.length;
+  const ny = lats.length;
+  const uData: number[] = new Array(nx * ny).fill(0);
+  const vData: number[] = new Array(nx * ny).fill(0);
+
+  // Siatka żądana jako (lat rosnąco) × (lon rosnąco). leaflet-velocity oczekuje
+  // wierszy od północy (la1) na południe, więc odwracamy indeks szerokości.
+  for (let iLat = 0; iLat < ny; iLat++) {
+    for (let iLon = 0; iLon < nx; iLon++) {
+      const item = arr[iLat * nx + iLon];
+      const speed = Number(item?.current?.wind_speed_10m ?? 0);
+      const dirDeg = Number(item?.current?.wind_direction_10m ?? 0);
+      const rad = (dirDeg * Math.PI) / 180;
+      // Kierunek meteo = skąd wieje; składowe wektora dokąd wieje:
+      const u = -speed * Math.sin(rad); // ku wschodowi
+      const v = -speed * Math.cos(rad); // ku północy
+      const rowFromNorth = ny - 1 - iLat;
+      const idx = rowFromNorth * nx + iLon;
+      uData[idx] = Math.round(u * 100) / 100;
+      vData[idx] = Math.round(v * 100) / 100;
+    }
+  }
+
+  const refTime = new Date().toISOString();
+  const commonHeader = {
+    nx,
+    ny,
+    lo1: lons[0],
+    lo2: lons[nx - 1],
+    la1: lats[ny - 1], // północ (max)
+    la2: lats[0], // południe (min)
+    dx: step,
+    dy: step,
+    refTime,
+    forecastTime: 0,
+  };
+
+  const data = [
+    {
+      header: {
+        ...commonHeader,
+        parameterCategory: 2,
+        parameterNumber: 2,
+        parameterNumberName: 'eastward_wind',
+        parameterUnit: 'm.s-1',
+      },
+      data: uData,
+    },
+    {
+      header: {
+        ...commonHeader,
+        parameterCategory: 2,
+        parameterNumber: 3,
+        parameterNumberName: 'northward_wind',
+        parameterUnit: 'm.s-1',
+      },
+      data: vData,
+    },
+  ];
+
+  const payload = { data, updated: refTime };
+  windGridCache = payload;
+  windGridCacheTs = now;
+  return payload;
+}
+
+app.get('/api/weather/wind-grid', async (_req: Request, res: Response) => {
+  try {
+    const result = await fetchWindGrid();
+    res.json({ data: result.data, updated: result.updated });
+  } catch (err: unknown) {
+    if (windGridCache) {
+      res.json({ data: windGridCache.data, updated: windGridCache.updated, stale: true });
+    } else {
+      res.status(502).json({ error: 'Blad pobierania siatki wiatru Open-Meteo', details: String(err), data: null });
+    }
+  }
+});
+
+// --- OPEN-METEO: WARSTWA JAKOŚCI POWIETRZA (European AQI) ---
+interface AqGridPoint {
+  lat: number;
+  lon: number;
+  aqi: number;
+}
+let aqGridCache: { points: AqGridPoint[]; updated: string } | null = null;
+let aqGridCacheTs = 0;
+
+async function fetchAirQualityGrid(): Promise<{ points: AqGridPoint[]; updated: string }> {
+  const now = Date.now();
+  if (aqGridCache && now - aqGridCacheTs < TEMP_GRID_TTL_MS) {
+    return aqGridCache;
+  }
+
+  const { latParams, lonParams } = gridCsvParams(0.7);
+  const url =
+    `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${latParams.join(',')}` +
+    `&longitude=${lonParams.join(',')}&current=european_aqi&timezone=UTC`;
+
+  const raw = await openMeteoJson(url);
+  const arr = (Array.isArray(raw) ? raw : [raw]) as Array<{
+    latitude?: number;
+    longitude?: number;
+    current?: { european_aqi?: number };
+  }>;
+
+  const points: AqGridPoint[] = [];
+  for (const item of arr) {
+    const aqi = item?.current?.european_aqi;
+    if (typeof item?.latitude === 'number' && typeof item?.longitude === 'number' && typeof aqi === 'number') {
+      points.push({ lat: item.latitude, lon: item.longitude, aqi: Math.round(aqi) });
+    }
+  }
+
+  const payload = { points, updated: new Date().toISOString() };
+  aqGridCache = payload;
+  aqGridCacheTs = now;
+  return payload;
+}
+
+app.get('/api/weather/air-quality-grid', async (_req: Request, res: Response) => {
+  try {
+    const result = await fetchAirQualityGrid();
+    res.json({ points: result.points, updated: result.updated, count: result.points.length });
+  } catch (err: unknown) {
+    if (aqGridCache) {
+      res.json({
+        points: aqGridCache.points,
+        updated: aqGridCache.updated,
+        count: aqGridCache.points.length,
+        stale: true,
+      });
+    } else {
+      res
+        .status(502)
+        .json({ error: 'Blad pobierania jakosci powietrza Open-Meteo', details: String(err), points: [] });
+    }
+  }
+});
+
 // =========================================================================
 // SYSTEM BACKUP & RESTORE API (Flota urządzeń Zigbee & Wi-Fi, DongleMAX, Klucze i Poświadczenia)
 // =========================================================================

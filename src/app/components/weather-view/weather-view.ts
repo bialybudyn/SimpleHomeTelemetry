@@ -809,6 +809,8 @@ export class WeatherView implements OnDestroy {
     this.weather.loadWarnings();
     this.weather.loadHydroStations();
     this.weather.loadTemperatureGrid();
+    if (this.weather.windGrid()) this.weather.loadWindGrid();
+    if (this.weather.airQualityGrid().length > 0) this.weather.loadAirQualityGrid();
   }
 
   toggleWarningsExpanded(): void {

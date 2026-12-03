@@ -7,11 +7,13 @@ import {
   effect,
   inject,
   input,
+  signal,
   viewChild,
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
+import { MatIconModule } from '@angular/material/icon';
 import type * as LeafletNS from 'leaflet';
-import { Weather } from '../../services/weather';
+import { AirQualityGridPoint, TemperatureGridPoint, Weather } from '../../services/weather';
 
 // Współrzędne głównych polskich miast dla pinezek na mapie.
 // Publiczne API IMGW nie zwraca lat/lon, więc trzymamy statyczną tablicę.
@@ -82,33 +84,111 @@ function normalizeName(str: string): string {
     .trim();
 }
 
+type OverlayKind = 'temp' | 'wind' | 'air';
+
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-weather-map',
+  imports: [MatIconModule],
   template: `
+    <!-- Przełącznik warstw -->
+    <div class="flex flex-wrap items-center gap-2 mb-2.5">
+      <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">Warstwy:</span>
+
+      <button
+        type="button"
+        (click)="toggleLayer('temp')"
+        class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer"
+        [class.bg-amber-950/60]="showTemp()"
+        [class.border-amber-600]="showTemp()"
+        [class.text-amber-300]="showTemp()"
+        [class.bg-slate-950]="!showTemp()"
+        [class.border-slate-800]="!showTemp()"
+        [class.text-slate-400]="!showTemp()"
+      >
+        <mat-icon class="text-sm !w-4 !h-4">{{ showTemp() ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>
+        <span>Temperatura</span>
+      </button>
+
+      <button
+        type="button"
+        (click)="toggleLayer('wind')"
+        class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer"
+        [class.bg-teal-950/60]="showWind()"
+        [class.border-teal-600]="showWind()"
+        [class.text-teal-300]="showWind()"
+        [class.bg-slate-950]="!showWind()"
+        [class.border-slate-800]="!showWind()"
+        [class.text-slate-400]="!showWind()"
+      >
+        <mat-icon class="text-sm !w-4 !h-4">{{ showWind() ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>
+        <span>Wiatr</span>
+        @if (weather.isLoadingWindGrid()) {
+          <mat-icon class="text-sm !w-4 !h-4 animate-spin">refresh</mat-icon>
+        }
+      </button>
+
+      <button
+        type="button"
+        (click)="toggleLayer('air')"
+        class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer"
+        [class.bg-fuchsia-950/60]="showAir()"
+        [class.border-fuchsia-600]="showAir()"
+        [class.text-fuchsia-300]="showAir()"
+        [class.bg-slate-950]="!showAir()"
+        [class.border-slate-800]="!showAir()"
+        [class.text-slate-400]="!showAir()"
+      >
+        <mat-icon class="text-sm !w-4 !h-4">{{ showAir() ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>
+        <span>Jakość powietrza</span>
+        @if (weather.isLoadingAirQualityGrid()) {
+          <mat-icon class="text-sm !w-4 !h-4 animate-spin">refresh</mat-icon>
+        }
+      </button>
+    </div>
+
     <div class="rounded-xl overflow-hidden border border-slate-800 relative">
       <div #mapContainer class="w-full h-[28rem] bg-slate-950"></div>
 
       @if (weather.isLoadingTemperatureGrid() && weather.temperatureGrid().length === 0) {
         <div class="absolute inset-0 flex items-center justify-center bg-slate-950/70 text-xs text-slate-300 z-[500] pointer-events-none">
-          Ładowanie siatki temperatur (Open-Meteo)…
+          Ładowanie danych mapy (Open-Meteo)…
         </div>
       }
     </div>
 
-    <!-- Legenda heatmapy temperatury + atrybucja źródeł -->
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mt-2.5 text-[11px] text-slate-400">
-      <div class="flex items-center gap-2">
-        <span class="font-semibold text-slate-300">Temperatura:</span>
-        <span>−15°C</span>
-        <span
-          class="inline-block h-2.5 w-40 rounded-full border border-slate-700"
-          style="background: linear-gradient(to right, #3b82f6 0%, #06b6d4 20%, #22c55e 40%, #eab308 60%, #f97316 80%, #ef4444 100%);"
-        ></span>
-        <span>+40°C</span>
-      </div>
-      <div class="font-mono text-slate-500">
-        Mapa: © OpenStreetMap · Heatmapa: Open-Meteo (CC BY 4.0)
+    <!-- Legendy aktywnych warstw + atrybucja źródeł -->
+    <div class="flex flex-col gap-1.5 mt-2.5 text-[11px] text-slate-400">
+      @if (showTemp()) {
+        <div class="flex items-center gap-2">
+          <span class="font-semibold text-slate-300 w-28">Temperatura:</span>
+          <span>−15°C</span>
+          <span
+            class="inline-block h-2.5 w-40 rounded-full border border-slate-700"
+            style="background: linear-gradient(to right, #3b82f6 0%, #06b6d4 20%, #22c55e 40%, #eab308 60%, #f97316 80%, #ef4444 100%);"
+          ></span>
+          <span>+40°C</span>
+        </div>
+      }
+      @if (showAir()) {
+        <div class="flex items-center gap-2">
+          <span class="font-semibold text-slate-300 w-28">Jakość powietrza:</span>
+          <span>Dobra</span>
+          <span
+            class="inline-block h-2.5 w-40 rounded-full border border-slate-700"
+            style="background: linear-gradient(to right, #50f0e6 0%, #50ccaa 20%, #f0e641 40%, #ff5050 60%, #960032 80%, #7d2181 100%);"
+          ></span>
+          <span>Zła (EAQI)</span>
+        </div>
+      }
+      @if (showWind()) {
+        <div class="flex items-center gap-2">
+          <span class="font-semibold text-slate-300 w-28">Wiatr:</span>
+          <span>Animowane strugi pokazują kierunek i prędkość wiatru (10 m)</span>
+        </div>
+      }
+      <div class="font-mono text-slate-500 pt-0.5">
+        Mapa: © OpenStreetMap · Warstwy pogodowe: Open-Meteo (CC BY 4.0)
         @if (weather.temperatureGridUpdated(); as upd) {
           <span>· akt. {{ formatUpdated(upd) }}</span>
         }
@@ -126,10 +206,17 @@ export class WeatherMap implements OnDestroy {
 
   private readonly mapContainer = viewChild<ElementRef<HTMLDivElement>>('mapContainer');
 
+  // Widoczność warstw (temperatura domyślnie włączona)
+  readonly showTemp = signal<boolean>(true);
+  readonly showWind = signal<boolean>(false);
+  readonly showAir = signal<boolean>(false);
+
   private L: typeof LeafletNS | null = null;
   private map: LeafletNS.Map | null = null;
-  private heatLayer: LeafletNS.Layer | null = null;
   private markerLayer: LeafletNS.LayerGroup | null = null;
+  private tempLayer: LeafletNS.Layer | null = null;
+  private windLayer: LeafletNS.Layer | null = null;
+  private aqLayer: LeafletNS.Layer | null = null;
   private initStarted = false;
 
   constructor() {
@@ -143,21 +230,41 @@ export class WeatherMap implements OnDestroy {
         this.initStarted = true;
         void this.initMap(container);
       } else if (this.map) {
-        // Kontener mógł zmienić rozmiar, gdy był ukryty — przelicz wymiary.
         setTimeout(() => this.map?.invalidateSize(), 150);
       }
     });
 
-    // Aktualizacja warstw przy zmianie danych (siatka temperatur, wybrana lokalizacja, katalog).
+    // Warstwa temperatury
     effect(() => {
       const grid = this.weather.temperatureGrid();
-      const selected = this.weather.selectedLocation();
+      const show = this.showTemp();
+      if (!this.map || !this.L) return;
+      this.syncTemp(grid, show);
+    });
+
+    // Warstwa wiatru
+    effect(() => {
+      const data = this.weather.windGrid();
+      const show = this.showWind();
+      if (!this.map || !this.L) return;
+      this.syncWind(data, show);
+    });
+
+    // Warstwa jakości powietrza
+    effect(() => {
+      const grid = this.weather.airQualityGrid();
+      const show = this.showAir();
+      if (!this.map || !this.L) return;
+      this.syncAir(grid, show);
+    });
+
+    // Pinezki miast + recentrowanie na wybraną lokalizację
+    effect(() => {
       const locations = this.weather.locations();
-      if (this.map && this.L) {
-        this.renderHeat(grid);
-        this.renderMarkers(locations, selected);
-        this.recenter(selected);
-      }
+      const selected = this.weather.selectedLocation();
+      if (!this.map || !this.L) return;
+      this.renderMarkers(locations, selected);
+      this.recenter(selected);
     });
   }
 
@@ -166,8 +273,24 @@ export class WeatherMap implements OnDestroy {
       this.map.remove();
       this.map = null;
     }
-    this.heatLayer = null;
     this.markerLayer = null;
+    this.tempLayer = null;
+    this.windLayer = null;
+    this.aqLayer = null;
+  }
+
+  toggleLayer(kind: OverlayKind): void {
+    if (kind === 'temp') {
+      this.showTemp.update((v) => !v);
+    } else if (kind === 'wind') {
+      const next = !this.showWind();
+      this.showWind.set(next);
+      if (next && !this.weather.windGrid()) this.weather.loadWindGrid();
+    } else {
+      const next = !this.showAir();
+      this.showAir.set(next);
+      if (next && this.weather.airQualityGrid().length === 0) this.weather.loadAirQualityGrid();
+    }
   }
 
   private async initMap(container: HTMLDivElement): Promise<void> {
@@ -175,8 +298,9 @@ export class WeatherMap implements OnDestroy {
       const leafletMod = await import('leaflet');
       const L = ((leafletMod as unknown as { default?: typeof LeafletNS }).default ??
         leafletMod) as typeof LeafletNS;
-      // Wtyczka heatmapy dokłada L.heatLayer do tej samej instancji Leaflet.
+      // Wtyczki dokładają L.heatLayer / L.velocityLayer do tej samej instancji Leaflet.
       await import('leaflet.heat');
+      await import('leaflet-velocity');
       this.L = L;
 
       const map = L.map(container, {
@@ -191,17 +315,23 @@ export class WeatherMap implements OnDestroy {
         attribution: '© OpenStreetMap',
       }).addTo(map);
 
+      // Dedykowany pane dla pinezek, żeby były nad warstwami heat/wiatru.
+      map.createPane('markersPane');
+      const pane = map.getPane('markersPane');
+      if (pane) pane.style.zIndex = '650';
+
       this.map = map;
       this.markerLayer = L.layerGroup().addTo(map);
 
       setTimeout(() => map.invalidateSize(), 150);
 
       // Pierwsze renderowanie z aktualnym stanem.
-      this.renderHeat(this.weather.temperatureGrid());
+      this.syncTemp(this.weather.temperatureGrid(), this.showTemp());
+      this.syncWind(this.weather.windGrid(), this.showWind());
+      this.syncAir(this.weather.airQualityGrid(), this.showAir());
       this.renderMarkers(this.weather.locations(), this.weather.selectedLocation());
       this.recenter(this.weather.selectedLocation());
 
-      // Jeśli siatka jeszcze nie pobrana — pobierz.
       if (this.weather.temperatureGrid().length === 0) {
         this.weather.loadTemperatureGrid();
       }
@@ -226,20 +356,20 @@ export class WeatherMap implements OnDestroy {
     return '#ef4444';
   }
 
-  private renderHeat(grid: { lat: number; lon: number; temp: number }[]): void {
+  private syncTemp(grid: TemperatureGridPoint[], show: boolean): void {
     const L = this.L;
     const map = this.map;
     if (!L || !map) return;
 
-    if (this.heatLayer) {
-      map.removeLayer(this.heatLayer);
-      this.heatLayer = null;
+    if (this.tempLayer) {
+      map.removeLayer(this.tempLayer);
+      this.tempLayer = null;
     }
-    if (!grid || grid.length === 0) return;
+    if (!show || !grid || grid.length === 0) return;
 
-    const points = grid.map((p) => [p.lat, p.lon, this.tempToIntensity(p.temp)] as [number, number, number]);
-
-    // L.heatLayer pochodzi z wtyczki leaflet.heat (typy w @types/leaflet.heat).
+    const points = grid.map(
+      (p) => [p.lat, p.lon, this.tempToIntensity(p.temp)] as [number, number, number],
+    );
     const heat = (L as unknown as {
       heatLayer: (pts: [number, number, number][], opts: Record<string, unknown>) => LeafletNS.Layer;
     }).heatLayer(points, {
@@ -257,7 +387,79 @@ export class WeatherMap implements OnDestroy {
       },
     });
     heat.addTo(map);
-    this.heatLayer = heat;
+    this.tempLayer = heat;
+  }
+
+  private syncAir(grid: AirQualityGridPoint[], show: boolean): void {
+    const L = this.L;
+    const map = this.map;
+    if (!L || !map) return;
+
+    if (this.aqLayer) {
+      map.removeLayer(this.aqLayer);
+      this.aqLayer = null;
+    }
+    if (!show || !grid || grid.length === 0) return;
+
+    const points = grid.map(
+      (p) => [p.lat, p.lon, Math.max(0.05, Math.min(1, p.aqi / 100))] as [number, number, number],
+    );
+    const heat = (L as unknown as {
+      heatLayer: (pts: [number, number, number][], opts: Record<string, unknown>) => LeafletNS.Layer;
+    }).heatLayer(points, {
+      radius: 40,
+      blur: 30,
+      max: 1.0,
+      minOpacity: 0.35,
+      // Kolory European Air Quality Index
+      gradient: {
+        0.0: '#50f0e6',
+        0.2: '#50ccaa',
+        0.4: '#f0e641',
+        0.6: '#ff5050',
+        0.8: '#960032',
+        1.0: '#7d2181',
+      },
+    });
+    heat.addTo(map);
+    this.aqLayer = heat;
+  }
+
+  private syncWind(data: unknown, show: boolean): void {
+    const L = this.L;
+    const map = this.map;
+    if (!L || !map) return;
+
+    if (this.windLayer) {
+      map.removeLayer(this.windLayer);
+      this.windLayer = null;
+    }
+    if (!show || !data) return;
+
+    try {
+      const vel = (L as unknown as {
+        velocityLayer: (opts: Record<string, unknown>) => LeafletNS.Layer;
+      }).velocityLayer({
+        data,
+        displayValues: true,
+        displayOptions: {
+          velocityType: 'Wiatr',
+          position: 'bottomleft',
+          emptyString: 'Brak danych o wietrze',
+          angleConvention: 'bearingCW',
+          displayPosition: 'bottomleft',
+          displayEmptyString: 'Brak danych o wietrze',
+          speedUnit: 'm/s',
+        },
+        maxVelocity: 20,
+        velocityScale: 0.012,
+        colorScale: ['#c7f9ff', '#8fe3f2', '#5bc8e0', '#2aa6c9', '#1d7fa6', '#145a7d'],
+      });
+      vel.addTo(map);
+      this.windLayer = vel;
+    } catch (err) {
+      console.warn('[WeatherMap] Nie udało się dodać warstwy wiatru:', err);
+    }
   }
 
   private renderMarkers(
@@ -277,6 +479,7 @@ export class WeatherMap implements OnDestroy {
       const color = loc.temp !== null ? this.tempColor(Number(loc.temp)) : '#94a3b8';
 
       const marker = L.circleMarker(coords, {
+        pane: 'markersPane',
         radius: isSelected ? 9 : 6,
         color: isSelected ? '#ffffff' : '#0f172a',
         weight: isSelected ? 3 : 1.5,

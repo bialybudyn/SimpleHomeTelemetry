@@ -113,6 +113,13 @@ export interface TemperatureGridPoint {
   temp: number;
 }
 
+// Punkt siatki jakości powietrza (European AQI, źródło: Open-Meteo / CAMS)
+export interface AirQualityGridPoint {
+  lat: number;
+  lon: number;
+  aqi: number;
+}
+
 function normalizePl(str: string): string {
   if (!str) return '';
   return str
@@ -216,6 +223,15 @@ export class Weather {
   readonly temperatureGrid = signal<TemperatureGridPoint[]>([]);
   readonly temperatureGridUpdated = signal<string | null>(null);
   readonly isLoadingTemperatureGrid = signal<boolean>(false);
+
+  // Warstwa wiatru (format leaflet-velocity) i jakości powietrza (European AQI)
+  readonly windGrid = signal<unknown | null>(null);
+  readonly windGridUpdated = signal<string | null>(null);
+  readonly isLoadingWindGrid = signal<boolean>(false);
+
+  readonly airQualityGrid = signal<AirQualityGridPoint[]>([]);
+  readonly airQualityGridUpdated = signal<string | null>(null);
+  readonly isLoadingAirQualityGrid = signal<boolean>(false);
 
   // Klucze zamkniętych powiadomień ostrzeżeń IMGW przez użytkownika
   readonly dismissedWarningKeys = signal<string[]>([]);
@@ -556,6 +572,9 @@ export class Weather {
         this.loadLocationDetails(this.selectedLocationId());
         this.loadWarnings();
         this.loadTemperatureGrid();
+        // Odświeżaj warstwy wiatru/powietrza tylko, gdy użytkownik już je wczytał
+        if (this.windGrid()) this.loadWindGrid();
+        if (this.airQualityGrid().length > 0) this.loadAirQualityGrid();
       }, 5 * 60 * 1000);
     }
   }
@@ -604,6 +623,44 @@ export class Weather {
         },
         error: () => {
           this.isLoadingTemperatureGrid.set(false);
+        },
+      });
+  }
+
+  // Pobiera siatkę wiatru (Open-Meteo) dla animowanej warstwy leaflet-velocity
+  loadWindGrid(): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    this.isLoadingWindGrid.set(true);
+    this.http.get<{ data: unknown; updated: string | null }>('/api/weather/wind-grid').subscribe({
+      next: (res) => {
+        if (res && res.data) {
+          this.windGrid.set(res.data);
+          this.windGridUpdated.set(res.updated ?? null);
+        }
+        this.isLoadingWindGrid.set(false);
+      },
+      error: () => {
+        this.isLoadingWindGrid.set(false);
+      },
+    });
+  }
+
+  // Pobiera siatkę jakości powietrza (European AQI, Open-Meteo)
+  loadAirQualityGrid(): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    this.isLoadingAirQualityGrid.set(true);
+    this.http
+      .get<{ points: AirQualityGridPoint[]; updated: string | null }>('/api/weather/air-quality-grid')
+      .subscribe({
+        next: (res) => {
+          if (res && Array.isArray(res.points)) {
+            this.airQualityGrid.set(res.points);
+            this.airQualityGridUpdated.set(res.updated ?? null);
+          }
+          this.isLoadingAirQualityGrid.set(false);
+        },
+        error: () => {
+          this.isLoadingAirQualityGrid.set(false);
         },
       });
   }

@@ -21,7 +21,8 @@
             "tsConfig": "tsconfig.app.json",
             "allowedCommonJsDependencies": [
               "leaflet",
-              "leaflet.heat"
+              "leaflet.heat",
+              "leaflet-velocity"
             ],
             "assets": [
               {

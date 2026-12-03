@@ -26,6 +26,7 @@
     "express": "^4.21.2",
     "leaflet": "^1.9.4",
     "leaflet.heat": "^0.2.0",
+    "leaflet-velocity": "^2.1.4",
     "mqtt": "^5.10.1",
     "nodemailer": "^6.9.16",
     "qrcode": "^1.5.4",
