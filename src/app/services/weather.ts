@@ -120,6 +120,16 @@ export interface AirQualityGridPoint {
   aqi: number;
 }
 
+// Oficjalna stacja pomiarowa GIOŚ (jakość powietrza w Polsce)
+export interface GiosStation {
+  id: number;
+  name: string;
+  city: string;
+  lat: number;
+  lon: number;
+  index: string | null;
+}
+
 function normalizePl(str: string): string {
   if (!str) return '';
   return str
@@ -232,6 +242,11 @@ export class Weather {
   readonly airQualityGrid = signal<AirQualityGridPoint[]>([]);
   readonly airQualityGridUpdated = signal<string | null>(null);
   readonly isLoadingAirQualityGrid = signal<boolean>(false);
+
+  // Oficjalne stacje GIOŚ (jakość powietrza)
+  readonly giosStations = signal<GiosStation[]>([]);
+  readonly giosStationsUpdated = signal<string | null>(null);
+  readonly isLoadingGios = signal<boolean>(false);
 
   // Klucze zamkniętych powiadomień ostrzeżeń IMGW przez użytkownika
   readonly dismissedWarningKeys = signal<string[]>([]);
@@ -575,6 +590,7 @@ export class Weather {
         // Odświeżaj warstwy wiatru/powietrza tylko, gdy użytkownik już je wczytał
         if (this.windGrid()) this.loadWindGrid();
         if (this.airQualityGrid().length > 0) this.loadAirQualityGrid();
+        if (this.giosStations().length > 0) this.loadGiosStations();
       }, 5 * 60 * 1000);
     }
   }
@@ -661,6 +677,26 @@ export class Weather {
         },
         error: () => {
           this.isLoadingAirQualityGrid.set(false);
+        },
+      });
+  }
+
+  // Pobiera oficjalne stacje GIOŚ z aktualnym indeksem jakości powietrza
+  loadGiosStations(): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    this.isLoadingGios.set(true);
+    this.http
+      .get<{ stations: GiosStation[]; updated: string | null }>('/api/weather/gios-stations')
+      .subscribe({
+        next: (res) => {
+          if (res && Array.isArray(res.stations)) {
+            this.giosStations.set(res.stations);
+            this.giosStationsUpdated.set(res.updated ?? null);
+          }
+          this.isLoadingGios.set(false);
+        },
+        error: () => {
+          this.isLoadingGios.set(false);
         },
       });
   }

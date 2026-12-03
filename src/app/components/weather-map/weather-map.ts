@@ -13,7 +13,7 @@ import {
 import { isPlatformBrowser } from '@angular/common';
 import { MatIconModule } from '@angular/material/icon';
 import type * as LeafletNS from 'leaflet';
-import { AirQualityGridPoint, TemperatureGridPoint, Weather } from '../../services/weather';
+import { AirQualityGridPoint, GiosStation, TemperatureGridPoint, Weather } from '../../services/weather';
 
 // Współrzędne głównych polskich miast dla pinezek na mapie.
 // Publiczne API IMGW nie zwraca lat/lon, więc trzymamy statyczną tablicę.
@@ -84,7 +84,21 @@ function normalizeName(str: string): string {
     .trim();
 }
 
-type OverlayKind = 'temp' | 'wind' | 'air';
+type OverlayKind = 'temp' | 'wind' | 'air' | 'gios';
+
+// Kolory indeksu jakości powietrza GIOŚ wg nazwy poziomu
+const GIOS_INDEX_COLORS: Record<string, string> = {
+  'bardzo dobry': '#108b00',
+  dobry: '#58b800',
+  umiarkowany: '#f7e400',
+  dostateczny: '#ff7e00',
+  zły: '#e53210',
+  'bardzo zły': '#990000',
+};
+function giosIndexColor(index: string | null): string {
+  if (!index) return '#94a3b8';
+  return GIOS_INDEX_COLORS[index.toLowerCase()] ?? '#64748b';
+}
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -145,6 +159,24 @@ type OverlayKind = 'temp' | 'wind' | 'air';
           <mat-icon class="text-sm !w-4 !h-4 animate-spin">refresh</mat-icon>
         }
       </button>
+
+      <button
+        type="button"
+        (click)="toggleLayer('gios')"
+        class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer"
+        [class.bg-indigo-950/60]="showGios()"
+        [class.border-indigo-600]="showGios()"
+        [class.text-indigo-300]="showGios()"
+        [class.bg-slate-950]="!showGios()"
+        [class.border-slate-800]="!showGios()"
+        [class.text-slate-400]="!showGios()"
+      >
+        <mat-icon class="text-sm !w-4 !h-4">{{ showGios() ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>
+        <span>Stacje GIOŚ</span>
+        @if (weather.isLoadingGios()) {
+          <mat-icon class="text-sm !w-4 !h-4 animate-spin">refresh</mat-icon>
+        }
+      </button>
     </div>
 
     <div class="rounded-xl overflow-hidden border border-slate-800 relative">
@@ -187,6 +219,17 @@ type OverlayKind = 'temp' | 'wind' | 'air';
           <span>Animowane strugi pokazują kierunek i prędkość wiatru (10 m)</span>
         </div>
       }
+      @if (showGios()) {
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="font-semibold text-slate-300 w-28">Stacje GIOŚ:</span>
+          @for (lvl of giosLegend; track lvl.label) {
+            <span class="inline-flex items-center gap-1">
+              <span class="inline-block w-2.5 h-2.5 rounded-full border border-slate-600" [style.background]="lvl.color"></span>
+              <span>{{ lvl.label }}</span>
+            </span>
+          }
+        </div>
+      }
       <div class="font-mono text-slate-500 pt-0.5">
         Mapa: © OpenStreetMap · Warstwy pogodowe: Open-Meteo (CC BY 4.0)
         @if (weather.temperatureGridUpdated(); as upd) {
@@ -210,6 +253,16 @@ export class WeatherMap implements OnDestroy {
   readonly showTemp = signal<boolean>(true);
   readonly showWind = signal<boolean>(false);
   readonly showAir = signal<boolean>(false);
+  readonly showGios = signal<boolean>(false);
+
+  readonly giosLegend: { label: string; color: string }[] = [
+    { label: 'Bardzo dobry', color: '#108b00' },
+    { label: 'Dobry', color: '#58b800' },
+    { label: 'Umiarkowany', color: '#f7e400' },
+    { label: 'Dostateczny', color: '#ff7e00' },
+    { label: 'Zły', color: '#e53210' },
+    { label: 'Bardzo zły', color: '#990000' },
+  ];
 
   private L: typeof LeafletNS | null = null;
   private map: LeafletNS.Map | null = null;
@@ -217,6 +270,7 @@ export class WeatherMap implements OnDestroy {
   private tempLayer: LeafletNS.Layer | null = null;
   private windLayer: LeafletNS.Layer | null = null;
   private aqLayer: LeafletNS.Layer | null = null;
+  private giosLayer: LeafletNS.LayerGroup | null = null;
   private initStarted = false;
 
   constructor() {
@@ -258,6 +312,14 @@ export class WeatherMap implements OnDestroy {
       this.syncAir(grid, show);
     });
 
+    // Warstwa stacji GIOŚ
+    effect(() => {
+      const stations = this.weather.giosStations();
+      const show = this.showGios();
+      if (!this.map || !this.L) return;
+      this.syncGios(stations, show);
+    });
+
     // Pinezki miast + recentrowanie na wybraną lokalizację
     effect(() => {
       const locations = this.weather.locations();
@@ -277,6 +339,7 @@ export class WeatherMap implements OnDestroy {
     this.tempLayer = null;
     this.windLayer = null;
     this.aqLayer = null;
+    this.giosLayer = null;
   }
 
   toggleLayer(kind: OverlayKind): void {
@@ -286,10 +349,14 @@ export class WeatherMap implements OnDestroy {
       const next = !this.showWind();
       this.showWind.set(next);
       if (next && !this.weather.windGrid()) this.weather.loadWindGrid();
-    } else {
+    } else if (kind === 'air') {
       const next = !this.showAir();
       this.showAir.set(next);
       if (next && this.weather.airQualityGrid().length === 0) this.weather.loadAirQualityGrid();
+    } else {
+      const next = !this.showGios();
+      this.showGios.set(next);
+      if (next && this.weather.giosStations().length === 0) this.weather.loadGiosStations();
     }
   }
 
@@ -329,6 +396,7 @@ export class WeatherMap implements OnDestroy {
       this.syncTemp(this.weather.temperatureGrid(), this.showTemp());
       this.syncWind(this.weather.windGrid(), this.showWind());
       this.syncAir(this.weather.airQualityGrid(), this.showAir());
+      this.syncGios(this.weather.giosStations(), this.showGios());
       this.renderMarkers(this.weather.locations(), this.weather.selectedLocation());
       this.recenter(this.weather.selectedLocation());
 
@@ -460,6 +528,40 @@ export class WeatherMap implements OnDestroy {
     } catch (err) {
       console.warn('[WeatherMap] Nie udało się dodać warstwy wiatru:', err);
     }
+  }
+
+  private syncGios(stations: GiosStation[], show: boolean): void {
+    const L = this.L;
+    const map = this.map;
+    if (!L || !map) return;
+
+    if (this.giosLayer) {
+      map.removeLayer(this.giosLayer);
+      this.giosLayer = null;
+    }
+    if (!show || !stations || stations.length === 0) return;
+
+    const group = L.layerGroup();
+    for (const st of stations) {
+      const color = giosIndexColor(st.index);
+      const marker = L.circleMarker([st.lat, st.lon], {
+        pane: 'markersPane',
+        radius: 5,
+        color: '#0f172a',
+        weight: 1,
+        fillColor: color,
+        fillOpacity: 0.9,
+      });
+      marker.bindPopup(
+        `<strong>${st.name}</strong><br>` +
+          `<span style="color:#64748b">${st.city || ''}</span><br>` +
+          `Indeks: <strong>${st.index || 'brak danych'}</strong>`,
+      );
+      marker.bindTooltip(`${st.name}: ${st.index || 'brak danych'}`, { direction: 'top' });
+      marker.addTo(group);
+    }
+    group.addTo(map);
+    this.giosLayer = group;
   }
 
   private renderMarkers(

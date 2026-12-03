@@ -5587,6 +5587,109 @@ app.get('/api/weather/air-quality-grid', async (_req: Request, res: Response) =>
   }
 });
 
+// --- GIOŚ: STACJE POMIAROWE JAKOŚCI POWIETRZA (oficjalne dane, api.gios.gov.pl) ---
+interface GiosStationPoint {
+  id: number;
+  name: string;
+  city: string;
+  lat: number;
+  lon: number;
+  index: string | null;
+}
+let giosCache: { stations: GiosStationPoint[]; updated: string } | null = null;
+let giosCacheTs = 0;
+
+async function fetchJsonGeneric(url: string, timeoutMs = 12000): Promise<unknown> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Mapowanie z ograniczoną równoległością (nie zalewamy API GIOŚ).
+async function mapWithConcurrency<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let idx = 0;
+  const worker = async (): Promise<void> => {
+    while (idx < items.length) {
+      const cur = idx++;
+      try {
+        await fn(items[cur]);
+      } catch {
+        /* pojedyncza stacja może się nie powieść — pomijamy */
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
+}
+
+async function fetchGiosStations(): Promise<{ stations: GiosStationPoint[]; updated: string }> {
+  const now = Date.now();
+  if (giosCache && now - giosCacheTs < TEMP_GRID_TTL_MS) {
+    return giosCache;
+  }
+
+  const raw = await fetchJsonGeneric('https://api.gios.gov.pl/pjp-api/rest/station/findAll');
+  const list = (Array.isArray(raw) ? raw : []) as Array<{
+    id: number;
+    stationName?: string;
+    gegrLat?: string;
+    gegrLon?: string;
+    city?: { name?: string } | null;
+  }>;
+
+  const stations: GiosStationPoint[] = [];
+  for (const s of list) {
+    const lat = Number(s.gegrLat);
+    const lon = Number(s.gegrLon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    stations.push({
+      id: s.id,
+      name: s.stationName || `Stacja ${s.id}`,
+      city: s.city?.name || '',
+      lat,
+      lon,
+      index: null,
+    });
+  }
+
+  // Pobierz indeks jakości powietrza dla każdej stacji (ograniczona równoległość).
+  await mapWithConcurrency(stations, 8, async (st) => {
+    const idx = (await fetchJsonGeneric(
+      `https://api.gios.gov.pl/pjp-api/rest/aqindex/getIndex/${st.id}`,
+      10000,
+    )) as { stIndexLevel?: { indexLevelName?: string } | null };
+    st.index = idx?.stIndexLevel?.indexLevelName ?? null;
+  });
+
+  const payload = { stations, updated: new Date().toISOString() };
+  giosCache = payload;
+  giosCacheTs = now;
+  return payload;
+}
+
+app.get('/api/weather/gios-stations', async (_req: Request, res: Response) => {
+  try {
+    const result = await fetchGiosStations();
+    res.json({ stations: result.stations, updated: result.updated, count: result.stations.length });
+  } catch (err: unknown) {
+    if (giosCache) {
+      res.json({
+        stations: giosCache.stations,
+        updated: giosCache.updated,
+        count: giosCache.stations.length,
+        stale: true,
+      });
+    } else {
+      res.status(502).json({ error: 'Blad pobierania stacji GIOS', details: String(err), stations: [] });
+    }
+  }
+});
+
 // =========================================================================
 // SYSTEM BACKUP & RESTORE API (Flota urządzeń Zigbee & Wi-Fi, DongleMAX, Klucze i Poświadczenia)
 // =========================================================================
