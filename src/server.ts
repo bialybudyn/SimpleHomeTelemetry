@@ -45,7 +45,7 @@ if (config.panelPassword) {
   // niewrażliwe pliki, więc wpuszczamy je przed autoryzacją. Reszta (panel, API) dalej chroniona.
   const publicPwa = new Set(['/manifest.webmanifest', '/sw.js', '/favicon.ico', '/simplehome-ca.crt']);
   app.use((req, res, next) => {
-    if (publicPwa.has(req.path) || req.path.startsWith('/icons/')) return next();
+    if (publicPwa.has(req.path) || req.path.startsWith('/icons/') || req.path.startsWith('/fonts/')) return next();
     return auth(req, res, next);
   });
 } else if (runBackend) {
