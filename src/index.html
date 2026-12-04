@@ -33,5 +33,13 @@
   </head>
   <body class="bg-slate-950 text-slate-100 font-sans antialiased selection:bg-cyan-500 selection:text-white min-h-screen">
     <app-root></app-root>
+    <!-- Rejestracja service workera (PWA: instalacja jako apka + offline). Tylko w przeglądarce. -->
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function () {
+          navigator.serviceWorker.register('/sw.js').catch(function () {});
+        });
+      }
+    </script>
   </body>
 </html>
