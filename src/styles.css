@@ -29,14 +29,29 @@ mat-icon {
   line-height: 1;
   letter-spacing: normal;
   text-transform: none;
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   white-space: nowrap;
   word-wrap: normal;
   direction: ltr;
-  overflow: visible;
   -webkit-font-feature-settings: 'liga';
   font-feature-settings: 'liga';
   -webkit-font-smoothing: antialiased;
+}
+
+/* Angular Material nadaje .mat-icon { overflow:hidden; display:inline-block; width/height:24px }
+   o wyższej specyficzności niż selektor elementu — glif bywa wtedy przycięty, zwłaszcza w
+   wymuszonych boksach (!w-4 !h-4 itp.). Wymuszamy brak przycinania i centrowanie glifu w boksie,
+   bez zmiany jego rozmiaru (szerokość/wysokość dalej ustawia Tailwind). */
+mat-icon.mat-icon,
+.material-icons {
+  overflow: visible !important;
+}
+mat-icon.mat-icon {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
 }
 
 @layer base {
