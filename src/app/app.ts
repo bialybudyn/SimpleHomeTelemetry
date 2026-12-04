@@ -22,6 +22,7 @@ import { EnergyMonitorView } from './components/energy-monitor-view/energy-monit
 import { CctvView } from './components/cctv-view/cctv-view';
 import { WeatherWidget } from './components/weather-widget/weather-widget';
 import { DeviceConfigModal } from './components/device-config-modal/device-config-modal';
+import { AutomationsView } from './components/automations-view/automations-view';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -41,6 +42,7 @@ import { DeviceConfigModal } from './components/device-config-modal/device-confi
     CctvView,
     WeatherWidget,
     DeviceConfigModal,
+    AutomationsView,
   ],
   templateUrl: './app.html',
   styleUrl: './app.css',
@@ -53,7 +55,7 @@ export class App {
   // Stan modala / rozwinięcia szczegółów ostrzeżenia meteorologicznego
   readonly showWeatherWarningDetailsModal = signal<boolean>(false);
 
-  readonly activeTab = signal<'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv'>('dashboard');
+  readonly activeTab = signal<'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations'>('dashboard');
 
   // Stany zwijania pulpitów (Pulpit Zigbee oraz Pulpit Wi-Fi)
   readonly isZigbeeCollapsed = signal<boolean>(this.loadBoolean('z2m_zigbee_collapsed', false));
@@ -347,7 +349,7 @@ export class App {
     this.saveBoolean('z2m_wifi_collapsed', next);
   }
 
-  setTab(tab: 'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv'): void {
+  setTab(tab: 'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations'): void {
     this.activeTab.set(tab);
   }
 

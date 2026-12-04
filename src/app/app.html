@@ -70,6 +70,19 @@
       </button>
 
       <button
+        (click)="setTab('automations')"
+        class="flex items-center gap-2 px-4 py-2 rounded-lg transition-all whitespace-nowrap cursor-pointer"
+        [class.bg-slate-800]="activeTab() === 'automations'"
+        [class.text-white]="activeTab() === 'automations'"
+        [class.shadow-sm]="activeTab() === 'automations'"
+        [class.text-slate-400]="activeTab() !== 'automations'"
+        [class.hover:text-white]="activeTab() !== 'automations'"
+      >
+        <mat-icon class="text-sm !w-4 !h-4 text-fuchsia-400">bolt_auto</mat-icon>
+        <span class="font-bold">Automatyzacje</span>
+      </button>
+
+      <button
         (click)="setTab('cctv')"
         class="flex items-center gap-2 px-4 py-2 rounded-lg transition-all whitespace-nowrap cursor-pointer"
         [class.bg-slate-800]="activeTab() === 'cctv'"
@@ -1011,6 +1024,10 @@
   <!-- ZAKŁADKA 4: POGODA IMGW-PIB -->
   @if (activeTab() === 'energy') {
     <app-energy-monitor-view />
+  }
+
+  @if (activeTab() === 'automations') {
+    <app-automations-view />
   }
 
   @if (activeTab() === 'cctv') {

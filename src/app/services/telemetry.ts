@@ -98,6 +98,8 @@ export class Telemetry {
 
   readonly notifications = signal<SystemNotification[]>([]);
   readonly batteryAlertToast = signal<SystemNotification | null>(null);
+  /** Ostatnio uruchomiona automatyzacja (do podglądu na żywo w widoku Automatyzacje). */
+  readonly lastAutomationRun = signal<{ id: string; name: string; result: string; timestamp: string } | null>(null);
 
   readonly isMuted = signal<boolean>(false);
 
@@ -666,6 +668,15 @@ export class Telemetry {
         this.fetchNotifications();
         break;
       case 'system_alert':
+        this.fetchNotifications();
+        break;
+      case 'automation_ran':
+        this.lastAutomationRun.set({
+          id: String(event['id'] ?? ''),
+          name: String(event['name'] ?? ''),
+          result: String(event['result'] ?? ''),
+          timestamp: String(event['timestamp'] ?? new Date().toISOString()),
+        });
         this.fetchNotifications();
         break;
       case 'permit_join':
