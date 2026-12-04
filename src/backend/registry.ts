@@ -44,6 +44,15 @@ export class DeviceRegistry {
   private dirty = new Set<string>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private drivers = new Map<DeviceDriver, Driver>();
+  /** Znacznik czasu ostatniego ticka całkowania per urządzenie. */
+  private energyIntegrators = new Map<string, number>();
+  /** Akumulator energii pełnej precyzji (kWh) per urządzenie; w `energy` zapisujemy zaokrąglenie. */
+  private energyAccum = new Map<string, number>();
+  /** Ostatnia zmierzona moc (W) i jej czas — do całkowania energii gniazdek bez własnego licznika. */
+  private lastPowerSample = new Map<string, { power: number; ts: number }>();
+  /** Urządzenia, które mają własny licznik energii (nie całkujemy ich z mocy). */
+  private deviceHasOwnEnergy = new Set<string>();
+  private energyTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly db: Db,
@@ -113,11 +122,22 @@ export class DeviceRegistry {
   applyState(id: string, state: Record<string, unknown>, opts: { cached?: boolean; seenAt?: string } = {}): Device | undefined {
     const dev = this.devices.get(id);
     if (!dev) return undefined;
+    // Czy urządzenie ma WŁASNY licznik energii (energy/total_energy prosto z urządzenia)?
+    // Jeśli tak, nie dorabiamy energii z całkowania mocy.
+    if (typeof state['energy'] === 'number' || typeof state['total_energy'] === 'number') {
+      this.deviceHasOwnEnergy.add(id);
+    }
     // SONOFF BASIC-ZB1GSP (i pokrewne gniazdka/styczniki) raportują licznik energii jako
     // `total_energy`, a model (kafelek, energy-monitor, historia) używa pola `energy`.
-    // Normalizujemy raz, żeby licznik kWh faktycznie się liczył zamiast zostawać na 0.
     if (state['energy'] === undefined && typeof state['total_energy'] === 'number') {
       state = { ...state, energy: state['total_energy'] as number };
+    }
+    // Gniazdka bez własnego licznika (np. SONOFF S60 po LAN): zapamiętujemy ostatnią moc.
+    // Energię liczy okresowy tick (integrateEnergyTick) — niezależnie od tego, jak często
+    // urządzenie raportuje (sterownik pomija niezmienione stany, więc całkowanie na zdarzeniach
+    // by prawie nie tykało przy stałym poborze).
+    if (!opts.cached && typeof state['power'] === 'number' && !this.deviceHasOwnEnergy.has(id)) {
+      this.lastPowerSample.set(id, { power: state['power'] as number, ts: Date.now() });
     }
     dev.raw_state = { ...(dev.raw_state ?? {}), ...state };
     applyFlatFields(dev, state);
@@ -142,6 +162,47 @@ export class DeviceRegistry {
     this.emitDevice(dev);
     this.checkAlarms(dev, state);
     return dev;
+  }
+
+  /** Uruchamia okresowe całkowanie energii dla gniazdek bez własnego licznika. */
+  startEnergyIntegration(tickMs = 30_000): void {
+    if (this.energyTimer) return;
+    this.energyTimer = setInterval(() => this.integrateEnergyTick(), tickMs);
+    this.energyTimer.unref?.();
+  }
+
+  stopEnergyIntegration(): void {
+    if (this.energyTimer) clearInterval(this.energyTimer);
+    this.energyTimer = null;
+  }
+
+  /** Jeden krok całkowania: dla każdego urządzenia ze świeżą mocą i bez własnego licznika
+   * dodaje moc × czas od poprzedniego ticka do energii. */
+  private integrateEnergyTick(): void {
+    const now = Date.now();
+    const STALE_MS = 3 * 60_000; // brak świeżej mocy > 3 min → nie całkujemy (urządzenie offline/nieaktualne)
+    const MAX_GAP_H = 15 / 60; // zabezpieczenie przed dużą luką
+    for (const [id, sample] of this.lastPowerSample) {
+      if (this.deviceHasOwnEnergy.has(id)) continue;
+      const dev = this.devices.get(id);
+      if (!dev || dev.available === false) continue;
+      const prevTick = this.energyIntegrators.get(id);
+      this.energyIntegrators.set(id, now);
+      if (now - sample.ts > STALE_MS) continue; // moc nieaktualna — nic nie dodajemy
+      if (prevTick === undefined) continue; // pierwszy tick: tylko ustawiamy punkt odniesienia
+      const dtH = (now - prevTick) / 3_600_000;
+      if (dtH <= 0 || dtH > MAX_GAP_H) continue;
+      let accum = this.energyAccum.get(id);
+      if (accum === undefined) accum = typeof dev.energy === 'number' ? dev.energy : 0;
+      accum += (sample.power * dtH) / 1000;
+      this.energyAccum.set(id, accum);
+      const rounded = Math.round(accum * 1000) / 1000;
+      if (dev.energy !== rounded) {
+        dev.energy = rounded;
+        this.markDirty(id);
+        this.emitDevice(dev);
+      }
+    }
   }
 
   setAvailability(id: string, available: boolean): void {

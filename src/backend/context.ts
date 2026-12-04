@@ -80,6 +80,7 @@ export function createBackend(dbPath = dataPath('simplehome.db')): Backend {
       tuya.start();
       watchdog.start();
       inverter.start();
+      registry.startEnergyIntegration();
       history.prune(config.rawRetentionDays, config.hourlyRetentionDays);
       inverter.prune();
       maintenance = setInterval(() => {
@@ -95,6 +96,7 @@ export function createBackend(dbPath = dataPath('simplehome.db')): Backend {
       z2m.stop();
       sonoff.stop();
       tuya.stop();
+      registry.stopEnergyIntegration();
       registry.flush();
     },
   };
