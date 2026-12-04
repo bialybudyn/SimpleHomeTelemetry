@@ -106,6 +106,56 @@ export interface WeatherLocationDetails {
   warnings: ImgwWarning[];
 }
 
+// Pojedynczy punkt siatki temperatur (źródło: Open-Meteo, dane otwarte CC BY 4.0, bez klucza API)
+export interface TemperatureGridPoint {
+  lat: number;
+  lon: number;
+  temp: number;
+}
+
+// Dane punktowe pod kliknięcie na mapie
+export interface PointWeather {
+  lat: number;
+  lon: number;
+  temp: number | null;
+  humidity: number | null;
+  windSpeed: number | null;
+  windDir: number | null;
+  aqi: number | null;
+  pm25: number | null;
+  pm10: number | null;
+}
+
+// Metadane regularnej siatki (do odtworzenia macierzy i rysowania konturów)
+export interface TemperatureGridMeta {
+  nx: number;
+  ny: number;
+  lonMin: number;
+  latMin: number;
+  lonStep: number;
+  latStep: number;
+}
+
+// Punkt siatki jakości powietrza (European AQI, źródło: Open-Meteo / CAMS)
+export interface AirQualityGridPoint {
+  lat: number;
+  lon: number;
+  aqi: number | null;
+}
+
+// Naziemna stacja jakości powietrza (dane GIOŚ przez OpenAQ)
+export interface GiosStation {
+  id: number;
+  name: string;
+  city: string;
+  lat: number;
+  lon: number;
+  index: string | null;
+  pm25?: number | null;
+  pm10?: number | null;
+  time?: string | null;
+}
+
 function normalizePl(str: string): string {
   if (!str) return '';
   return str
@@ -204,6 +254,27 @@ export class Weather {
   readonly meteoWarnings = signal<ImgwWarning[]>([]);
   readonly hydroWarnings = signal<ImgwWarning[]>([]);
   readonly isLoadingWarnings = signal<boolean>(false);
+
+  // Siatka temperatur dla heatmapy na mapie (Open-Meteo)
+  readonly temperatureGrid = signal<TemperatureGridPoint[]>([]);
+  readonly temperatureGridMeta = signal<TemperatureGridMeta | null>(null);
+  readonly temperatureGridUpdated = signal<string | null>(null);
+  readonly isLoadingTemperatureGrid = signal<boolean>(false);
+
+  // Warstwa wiatru (format leaflet-velocity) i jakości powietrza (European AQI)
+  readonly windGrid = signal<unknown | null>(null);
+  readonly windGridUpdated = signal<string | null>(null);
+  readonly isLoadingWindGrid = signal<boolean>(false);
+
+  readonly airQualityGrid = signal<AirQualityGridPoint[]>([]);
+  readonly airQualityGridMeta = signal<TemperatureGridMeta | null>(null);
+  readonly airQualityGridUpdated = signal<string | null>(null);
+  readonly isLoadingAirQualityGrid = signal<boolean>(false);
+
+  // Oficjalne stacje GIOŚ (jakość powietrza)
+  readonly giosStations = signal<GiosStation[]>([]);
+  readonly giosStationsUpdated = signal<string | null>(null);
+  readonly isLoadingGios = signal<boolean>(false);
 
   // Klucze zamkniętych powiadomień ostrzeżeń IMGW przez użytkownika
   readonly dismissedWarningKeys = signal<string[]>([]);
@@ -528,6 +599,7 @@ export class Weather {
       this.loadWarnings();
       this.loadHydroStations();
       this.loadMeteoStations();
+      this.loadTemperatureGrid();
 
       // Automatyczny wybór pierwszego sensora temperatury do porównania
       setTimeout(() => {
@@ -542,6 +614,11 @@ export class Weather {
         this.loadLocations(false);
         this.loadLocationDetails(this.selectedLocationId());
         this.loadWarnings();
+        this.loadTemperatureGrid();
+        // Odświeżaj warstwy wiatru/powietrza tylko, gdy użytkownik już je wczytał
+        if (this.windGrid()) this.loadWindGrid();
+        if (this.airQualityGrid().length > 0) this.loadAirQualityGrid();
+        if (this.giosStations().length > 0) this.loadGiosStations();
       }, 5 * 60 * 1000);
     }
   }
@@ -572,6 +649,97 @@ export class Weather {
         if (!silent) this.isLoadingLocations.set(false);
       },
     });
+  }
+
+  // Pobiera siatkę temperatur (Open-Meteo) dla heatmapy na mapie
+  loadTemperatureGrid(): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    this.isLoadingTemperatureGrid.set(true);
+    this.http
+      .get<{ points: TemperatureGridPoint[]; updated: string | null; grid?: TemperatureGridMeta }>(
+        '/api/weather/temperature-grid',
+      )
+      .subscribe({
+        next: (res) => {
+          if (res && Array.isArray(res.points)) {
+            this.temperatureGrid.set(res.points);
+            this.temperatureGridMeta.set(res.grid ?? null);
+            this.temperatureGridUpdated.set(res.updated ?? null);
+          }
+          this.isLoadingTemperatureGrid.set(false);
+        },
+        error: () => {
+          this.isLoadingTemperatureGrid.set(false);
+        },
+      });
+  }
+
+  // Pobiera siatkę wiatru (Open-Meteo) dla animowanej warstwy leaflet-velocity
+  loadWindGrid(): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    this.isLoadingWindGrid.set(true);
+    this.http.get<{ data: unknown; updated: string | null }>('/api/weather/wind-grid').subscribe({
+      next: (res) => {
+        if (res && res.data) {
+          this.windGrid.set(res.data);
+          this.windGridUpdated.set(res.updated ?? null);
+        }
+        this.isLoadingWindGrid.set(false);
+      },
+      error: () => {
+        this.isLoadingWindGrid.set(false);
+      },
+    });
+  }
+
+  // Pobiera siatkę jakości powietrza (European AQI, Open-Meteo)
+  loadAirQualityGrid(): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    this.isLoadingAirQualityGrid.set(true);
+    this.http
+      .get<{ points: AirQualityGridPoint[]; updated: string | null; grid?: TemperatureGridMeta }>(
+        '/api/weather/air-quality-grid',
+      )
+      .subscribe({
+        next: (res) => {
+          if (res && Array.isArray(res.points)) {
+            this.airQualityGrid.set(res.points);
+            this.airQualityGridMeta.set(res.grid ?? null);
+            this.airQualityGridUpdated.set(res.updated ?? null);
+          }
+          this.isLoadingAirQualityGrid.set(false);
+        },
+        error: () => {
+          this.isLoadingAirQualityGrid.set(false);
+        },
+      });
+  }
+
+  // Pobiera oficjalne stacje GIOŚ z aktualnym indeksem jakości powietrza
+  loadGiosStations(): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    this.isLoadingGios.set(true);
+    this.http
+      .get<{ stations: GiosStation[]; updated: string | null }>('/api/weather/gios-stations')
+      .subscribe({
+        next: (res) => {
+          if (res && Array.isArray(res.stations)) {
+            this.giosStations.set(res.stations);
+            this.giosStationsUpdated.set(res.updated ?? null);
+          }
+          this.isLoadingGios.set(false);
+        },
+        error: () => {
+          this.isLoadingGios.set(false);
+        },
+      });
+  }
+
+  // Dane bieżące dla wskazanego punktu (klik na mapie)
+  getPointData(lat: number, lon: number) {
+    return this.http.get<PointWeather>(
+      `/api/weather/point?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`,
+    );
   }
 
   // Wybór miejscowości / stacji

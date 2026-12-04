@@ -22,11 +22,12 @@ import {
 } from '../../services/weather';
 import { Telemetry } from '../../services/telemetry';
 import { Chart, ChartDataset, registerables } from 'chart.js';
+import { WeatherMap } from '../weather-map/weather-map';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-weather-view',
-  imports: [MatIconModule],
+  imports: [MatIconModule, WeatherMap],
   template: `
     <div class="space-y-6">
 
@@ -456,6 +457,40 @@ import { Chart, ChartDataset, registerables } from 'chart.js';
         </div>
       }
 
+      <!-- 4b. MAPA IMGW — HEATMAPA TEMPERATURY I PINEZKI MIEJSCOWOŚCI (ZWIJALNA) 🗺️ -->
+      <div class="rounded-2xl bg-slate-900 border border-slate-800 shadow-xl overflow-hidden">
+        <button
+          type="button"
+          (click)="toggleMapExpanded()"
+          class="w-full flex items-center justify-between gap-3 p-5 text-left cursor-pointer hover:bg-slate-800/40 transition-colors"
+        >
+          <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-lg bg-emerald-950 border border-emerald-700/60 flex items-center justify-center text-emerald-400">
+              <mat-icon class="text-base !w-4 !h-4">map</mat-icon>
+            </div>
+            <div>
+              <h3 class="text-base font-bold text-white tracking-tight flex items-center gap-2">
+                <span>Mapa IMGW — heatmapa temperatury</span>
+                @if (weather.selectedLocation(); as loc) {
+                  <span class="text-xs font-mono text-emerald-400 font-semibold">· {{ loc.name }}</span>
+                }
+              </h3>
+              <p class="text-xs text-slate-400">
+                Interaktywna mapa Polski (OpenStreetMap) z heatmapą temperatury (Open-Meteo) i pinezkami miejscowości z aktualnym odczytem
+              </p>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 text-xs font-semibold text-emerald-300 shrink-0">
+            <span>{{ mapExpanded() ? 'Zwiń mapę' : 'Rozwiń mapę' }}</span>
+            <mat-icon class="text-sm !w-4 !h-4">{{ mapExpanded() ? 'expand_less' : 'expand_more' }}</mat-icon>
+          </div>
+        </button>
+
+        <div [class.hidden]="!mapExpanded()" class="px-5 pb-5">
+          <app-weather-map [visible]="mapExpanded()" />
+        </div>
+      </div>
+
       <!-- 5. PORÓWNANIE Z WYBRANYM CZUJNIKIEM DOMOWYM (DELTA TEMPERATURY) ⚖️ -->
       <div class="p-5 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl space-y-4">
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -680,6 +715,7 @@ export class WeatherView implements OnDestroy {
 
   readonly warningsExpanded = signal<boolean>(false);
   readonly showSensorOnChart = signal<boolean>(true);
+  readonly mapExpanded = signal<boolean>(true);
 
   // Popularne miejscowości w Polsce dla szybkiego wyboru
   readonly popularCities = [
@@ -772,10 +808,17 @@ export class WeatherView implements OnDestroy {
     this.weather.loadLocationDetails(this.weather.selectedLocationId());
     this.weather.loadWarnings();
     this.weather.loadHydroStations();
+    this.weather.loadTemperatureGrid();
+    if (this.weather.windGrid()) this.weather.loadWindGrid();
+    if (this.weather.airQualityGrid().length > 0) this.weather.loadAirQualityGrid();
   }
 
   toggleWarningsExpanded(): void {
     this.warningsExpanded.update((v) => !v);
+  }
+
+  toggleMapExpanded(): void {
+    this.mapExpanded.update((v) => !v);
   }
 
   toggleOverlaySensorChart(): void {

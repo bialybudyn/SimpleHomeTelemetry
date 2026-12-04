@@ -5314,6 +5314,540 @@ app.post('/api/weather/favorites', (req: Request, res: Response) => {
   res.json({ success: true, favorites: updated });
 });
 
+// --- OPEN-METEO: SIATKA TEMPERATUR DLA HEATMAPY NA MAPIE ---
+// Dane otwarte (CC BY 4.0), bez klucza API. Pobieramy całą siatkę nad Polską
+// jednym zapytaniem (multi-location) i cache'ujemy w pamięci na 30 minut, żeby
+// zmieścić się w limitach darmowego API i nie obciążać przeglądarki.
+interface TempGridPoint {
+  lat: number;
+  lon: number;
+  temp: number;
+}
+let tempGridCache: { points: TempGridPoint[]; updated: string } | null = null;
+let tempGridCacheTs = 0;
+const TEMP_GRID_TTL_MS = 30 * 60 * 1000;
+
+// Kroki siatki. Szerokość (lat) gęstsza niż długość (lon): w odwzorowaniu
+// Web Mercator stopień szerokości zajmuje więcej pikseli w pionie, więc przy
+// równych krokach heatmapa układała się w poziome pasy. Gęstsza siatka w pionie
+// wyrównuje odstępy pikselowe i daje gładkie przejścia.
+const GRID_LAT_STEP = 0.4;
+const GRID_LON_STEP = 0.6;
+
+// Siatka punktów nad Polską (bbox ~49–54.5°N, 14.1–24.2°E)
+function buildPolandGrid(latStep = GRID_LAT_STEP, lonStep = GRID_LON_STEP): { lats: number[]; lons: number[] } {
+  const lats: number[] = [];
+  const lons: number[] = [];
+  for (let la = 49.0; la <= 54.5 + 1e-9; la += latStep) lats.push(Math.round(la * 100) / 100);
+  for (let lo = 14.1; lo <= 24.2 + 1e-9; lo += lonStep) lons.push(Math.round(lo * 100) / 100);
+  return { lats, lons };
+}
+
+async function fetchTemperatureGrid(): Promise<{ points: TempGridPoint[]; updated: string }> {
+  const now = Date.now();
+  if (tempGridCache && now - tempGridCacheTs < TEMP_GRID_TTL_MS) {
+    return tempGridCache;
+  }
+
+  const { lats, lons } = buildPolandGrid();
+  const latParams: number[] = [];
+  const lonParams: number[] = [];
+  for (const la of lats) {
+    for (const lo of lons) {
+      latParams.push(la);
+      lonParams.push(lo);
+    }
+  }
+
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${latParams.join(',')}` +
+    `&longitude=${lonParams.join(',')}&current=temperature_2m&timezone=UTC`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
+    if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`);
+    const data = await res.json();
+    const arr = Array.isArray(data) ? data : [data];
+    const points: TempGridPoint[] = [];
+    for (const item of arr) {
+      const t = item?.current?.temperature_2m;
+      if (typeof item?.latitude === 'number' && typeof item?.longitude === 'number' && typeof t === 'number') {
+        points.push({ lat: item.latitude, lon: item.longitude, temp: Math.round(t * 10) / 10 });
+      }
+    }
+    const payload = { points, updated: new Date().toISOString() };
+    tempGridCache = payload;
+    tempGridCacheTs = now;
+    return payload;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+app.get('/api/weather/temperature-grid', async (_req: Request, res: Response) => {
+  try {
+    const data = await fetchTemperatureGrid();
+    res.json({ points: data.points, updated: data.updated, count: data.points.length, grid: gridMeta() });
+  } catch (err: unknown) {
+    // Łagodna degradacja: zwróć ostatni cache (oznaczony jako nieświeży), inaczej pustą siatkę
+    if (tempGridCache) {
+      res.json({
+        points: tempGridCache.points,
+        updated: tempGridCache.updated,
+        count: tempGridCache.points.length,
+        grid: gridMeta(),
+        stale: true,
+      });
+    } else {
+      res
+        .status(502)
+        .json({ error: 'Blad pobierania siatki temperatur Open-Meteo', details: String(err), points: [] });
+    }
+  }
+});
+
+// --- OPEN-METEO: WSPÓLNE POMOCNIKI DLA WARSTW MAPY ---
+function gridCsvParams(): { lats: number[]; lons: number[]; latParams: number[]; lonParams: number[] } {
+  const { lats, lons } = buildPolandGrid();
+  const latParams: number[] = [];
+  const lonParams: number[] = [];
+  for (const la of lats) {
+    for (const lo of lons) {
+      latParams.push(la);
+      lonParams.push(lo);
+    }
+  }
+  return { lats, lons, latParams, lonParams };
+}
+
+// Metadane siatki do odtworzenia macierzy wartości po stronie klienta
+// (do rysowania wypełnionych konturów / izopasm).
+function gridMeta(): { nx: number; ny: number; lonMin: number; latMin: number; lonStep: number; latStep: number } {
+  const { lats, lons } = buildPolandGrid();
+  return {
+    nx: lons.length,
+    ny: lats.length,
+    lonMin: lons[0],
+    latMin: lats[0],
+    lonStep: GRID_LON_STEP,
+    latStep: GRID_LAT_STEP,
+  };
+}
+
+async function openMeteoJson(url: string): Promise<unknown> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
+    if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// --- OPEN-METEO: WARSTWA WIATRU (format zgodny z leaflet-velocity) ---
+let windGridCache: { data: unknown; updated: string } | null = null;
+let windGridCacheTs = 0;
+
+async function fetchWindGrid(): Promise<{ data: unknown; updated: string }> {
+  const now = Date.now();
+  if (windGridCache && now - windGridCacheTs < TEMP_GRID_TTL_MS) {
+    return windGridCache;
+  }
+
+  const { lats, lons, latParams, lonParams } = gridCsvParams();
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${latParams.join(',')}` +
+    `&longitude=${lonParams.join(',')}&current=wind_speed_10m,wind_direction_10m&timezone=UTC`;
+
+  const raw = await openMeteoJson(url);
+  const arr = (Array.isArray(raw) ? raw : [raw]) as Array<{
+    current?: { wind_speed_10m?: number; wind_direction_10m?: number };
+  }>;
+
+  const nx = lons.length;
+  const ny = lats.length;
+  const uData: number[] = new Array(nx * ny).fill(0);
+  const vData: number[] = new Array(nx * ny).fill(0);
+
+  // Siatka żądana jako (lat rosnąco) × (lon rosnąco). leaflet-velocity oczekuje
+  // wierszy od północy (la1) na południe, więc odwracamy indeks szerokości.
+  for (let iLat = 0; iLat < ny; iLat++) {
+    for (let iLon = 0; iLon < nx; iLon++) {
+      const item = arr[iLat * nx + iLon];
+      const speed = Number(item?.current?.wind_speed_10m ?? 0);
+      const dirDeg = Number(item?.current?.wind_direction_10m ?? 0);
+      const rad = (dirDeg * Math.PI) / 180;
+      // Kierunek meteo = skąd wieje; składowe wektora dokąd wieje:
+      const u = -speed * Math.sin(rad); // ku wschodowi
+      const v = -speed * Math.cos(rad); // ku północy
+      const rowFromNorth = ny - 1 - iLat;
+      const idx = rowFromNorth * nx + iLon;
+      uData[idx] = Math.round(u * 100) / 100;
+      vData[idx] = Math.round(v * 100) / 100;
+    }
+  }
+
+  const refTime = new Date().toISOString();
+  const commonHeader = {
+    nx,
+    ny,
+    lo1: lons[0],
+    lo2: lons[nx - 1],
+    la1: lats[ny - 1], // północ (max)
+    la2: lats[0], // południe (min)
+    dx: GRID_LON_STEP,
+    dy: GRID_LAT_STEP,
+    refTime,
+    forecastTime: 0,
+  };
+
+  const data = [
+    {
+      header: {
+        ...commonHeader,
+        parameterCategory: 2,
+        parameterNumber: 2,
+        parameterNumberName: 'eastward_wind',
+        parameterUnit: 'm.s-1',
+      },
+      data: uData,
+    },
+    {
+      header: {
+        ...commonHeader,
+        parameterCategory: 2,
+        parameterNumber: 3,
+        parameterNumberName: 'northward_wind',
+        parameterUnit: 'm.s-1',
+      },
+      data: vData,
+    },
+  ];
+
+  const payload = { data, updated: refTime };
+  windGridCache = payload;
+  windGridCacheTs = now;
+  return payload;
+}
+
+app.get('/api/weather/wind-grid', async (_req: Request, res: Response) => {
+  try {
+    const result = await fetchWindGrid();
+    res.json({ data: result.data, updated: result.updated });
+  } catch (err: unknown) {
+    if (windGridCache) {
+      res.json({ data: windGridCache.data, updated: windGridCache.updated, stale: true });
+    } else {
+      res.status(502).json({ error: 'Blad pobierania siatki wiatru Open-Meteo', details: String(err), data: null });
+    }
+  }
+});
+
+// --- OPEN-METEO: WARSTWA JAKOŚCI POWIETRZA (European AQI) ---
+interface AqGridPoint {
+  lat: number;
+  lon: number;
+  aqi: number | null;
+}
+let aqGridCache: { points: AqGridPoint[]; updated: string } | null = null;
+let aqGridCacheTs = 0;
+
+async function fetchAirQualityGrid(): Promise<{ points: AqGridPoint[]; updated: string }> {
+  const now = Date.now();
+  if (aqGridCache && now - aqGridCacheTs < TEMP_GRID_TTL_MS) {
+    return aqGridCache;
+  }
+
+  const { latParams, lonParams } = gridCsvParams();
+  const url =
+    `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${latParams.join(',')}` +
+    `&longitude=${lonParams.join(',')}&current=european_aqi&timezone=UTC`;
+
+  const raw = await openMeteoJson(url);
+  const arr = (Array.isArray(raw) ? raw : [raw]) as Array<{
+    latitude?: number;
+    longitude?: number;
+    current?: { european_aqi?: number };
+  }>;
+
+  // Zachowujemy pełną siatkę w kolejności żądania (null gdy brak wartości),
+  // żeby klient mógł odtworzyć regularną macierz do konturów.
+  const { lats, lons } = buildPolandGrid();
+  const points: AqGridPoint[] = [];
+  for (let i = 0; i < arr.length; i++) {
+    const item = arr[i];
+    const aqi = item?.current?.european_aqi;
+    const lat = typeof item?.latitude === 'number' ? item.latitude : lats[Math.floor(i / lons.length)];
+    const lon = typeof item?.longitude === 'number' ? item.longitude : lons[i % lons.length];
+    points.push({ lat, lon, aqi: typeof aqi === 'number' ? Math.round(aqi) : null });
+  }
+
+  const payload = { points, updated: new Date().toISOString() };
+  aqGridCache = payload;
+  aqGridCacheTs = now;
+  return payload;
+}
+
+app.get('/api/weather/air-quality-grid', async (_req: Request, res: Response) => {
+  try {
+    const result = await fetchAirQualityGrid();
+    res.json({ points: result.points, updated: result.updated, count: result.points.length, grid: gridMeta() });
+  } catch (err: unknown) {
+    if (aqGridCache) {
+      res.json({
+        points: aqGridCache.points,
+        updated: aqGridCache.updated,
+        count: aqGridCache.points.length,
+        grid: gridMeta(),
+        stale: true,
+      });
+    } else {
+      res
+        .status(502)
+        .json({ error: 'Blad pobierania jakosci powietrza Open-Meteo', details: String(err), points: [] });
+    }
+  }
+});
+
+// --- OPEN-METEO: DANE PUNKTOWE (klik na mapie) ---
+// Zwraca bieżące: temperatura, wilgotność, wiatr oraz jakość powietrza (EAQI, PM)
+// dla wskazanych współrzędnych. Lekki odpyt na żądanie (bez cache).
+app.get('/api/weather/point', async (req: Request, res: Response) => {
+  const lat = Number(req.query['lat']);
+  const lon = Number(req.query['lon']);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    res.status(400).json({ error: 'Wymagane poprawne lat i lon' });
+    return;
+  }
+  const num = (v: unknown): number | null => (typeof v === 'number' ? Math.round(v * 10) / 10 : null);
+  try {
+    const fUrl =
+      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+      `&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m` +
+      `&wind_speed_unit=ms&timezone=UTC`;
+    const aUrl =
+      `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}` +
+      `&current=european_aqi,pm2_5,pm10&timezone=UTC`;
+    const [f, a] = await Promise.all([
+      openMeteoJson(fUrl),
+      openMeteoJson(aUrl).catch(() => null),
+    ]);
+    const fc = ((f as { current?: Record<string, unknown> } | null)?.current ?? {}) as Record<string, unknown>;
+    const ac = ((a as { current?: Record<string, unknown> } | null)?.current ?? {}) as Record<string, unknown>;
+    res.json({
+      lat,
+      lon,
+      temp: num(fc['temperature_2m']),
+      humidity: num(fc['relative_humidity_2m']),
+      windSpeed: num(fc['wind_speed_10m']),
+      windDir: num(fc['wind_direction_10m']),
+      aqi: num(ac['european_aqi']),
+      pm25: num(ac['pm2_5']),
+      pm10: num(ac['pm10']),
+    });
+  } catch (err: unknown) {
+    res.status(502).json({ error: 'Blad pobierania danych punktu Open-Meteo', details: String(err) });
+  }
+});
+
+// --- STACJE NAZIEMNE JAKOŚCI POWIETRZA (dane GIOŚ przez OpenAQ v3) ---
+// api.gios.gov.pl blokuje klientów serwerowych (ochrona anty-bot), a starsze
+// otwarte usługi GIOŚ wycofano 30.06.2025. Używamy OpenAQ, które agreguje dane
+// polskich rządowych stacji (GIOŚ). Klucz API wyłącznie ze zmiennej środowiskowej
+// OPENAQ_API_KEY (nigdy w repozytorium). Limit OpenAQ to 60 żądań/min, więc
+// pobieramy najnowsze pomiary dla ograniczonej liczby najświeższych stacji.
+interface GiosStationPoint {
+  id: number;
+  name: string;
+  city: string;
+  lat: number;
+  lon: number;
+  index: string | null;
+  pm25: number | null;
+  pm10: number | null;
+  time: string | null;
+}
+const GIOS_MAX_STATIONS = 50;
+let giosCache: { stations: GiosStationPoint[]; updated: string } | null = null;
+let giosCacheTs = 0;
+
+async function fetchJsonGeneric(
+  url: string,
+  timeoutMs = 12000,
+  headers: Record<string, string> = {},
+): Promise<unknown> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      headers: { Accept: 'application/json', ...headers },
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Indeks jakości powietrza (skala GIOŚ) na podstawie PM2.5 (µg/m³); fallback PM10.
+function airIndexFromPm(pm25: number | null, pm10: number | null): string | null {
+  const pick = (v: number, bands: [number, string][]): string => {
+    for (const [thr, label] of bands) if (v <= thr) return label;
+    return 'Bardzo zły';
+  };
+  if (pm25 !== null) {
+    return pick(pm25, [
+      [13, 'Bardzo dobry'],
+      [35, 'Dobry'],
+      [55, 'Umiarkowany'],
+      [75, 'Dostateczny'],
+      [110, 'Zły'],
+    ]);
+  }
+  if (pm10 !== null) {
+    return pick(pm10, [
+      [20, 'Bardzo dobry'],
+      [50, 'Dobry'],
+      [80, 'Umiarkowany'],
+      [110, 'Dostateczny'],
+      [150, 'Zły'],
+    ]);
+  }
+  return null;
+}
+
+// Mapowanie z ograniczoną równoległością (nie zalewamy API GIOŚ).
+async function mapWithConcurrency<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let idx = 0;
+  const worker = async (): Promise<void> => {
+    while (idx < items.length) {
+      const cur = idx++;
+      try {
+        await fn(items[cur]);
+      } catch {
+        /* pojedyncza stacja może się nie powieść — pomijamy */
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
+}
+
+async function fetchGiosStations(): Promise<{ stations: GiosStationPoint[]; updated: string }> {
+  const now = Date.now();
+  if (giosCache && now - giosCacheTs < TEMP_GRID_TTL_MS) {
+    return giosCache;
+  }
+
+  const apiKey = process.env['OPENAQ_API_KEY'];
+  if (!apiKey) throw new Error('Brak OPENAQ_API_KEY w środowisku');
+  const authHeaders = { 'X-API-Key': apiKey };
+
+  // 1. Lista polskich lokalizacji (jedno żądanie). OpenAQ agreguje dane stacji GIOŚ.
+  const raw = (await fetchJsonGeneric(
+    'https://api.openaq.org/v3/locations?iso=PL&limit=1000',
+    15000,
+    authHeaders,
+  )) as {
+    results?: Array<{
+      id: number;
+      name?: string;
+      locality?: string | null;
+      coordinates?: { latitude?: number; longitude?: number } | null;
+      datetimeLast?: { utc?: string } | null;
+      sensors?: Array<{ id: number; parameter?: { name?: string } }>;
+    }>;
+  };
+  const list = raw?.results ?? [];
+
+  // Tylko świeże stacje (pomiar w ostatnich 30 dniach) z czujnikiem PM i współrzędnymi.
+  const cutoff = now - 30 * 24 * 60 * 60 * 1000;
+  type Prep = { st: GiosStationPoint; sensorParam: Map<number, string>; last: number };
+  const prep: Prep[] = [];
+  for (const loc of list) {
+    const lat = Number(loc.coordinates?.latitude);
+    const lon = Number(loc.coordinates?.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    const dl = loc.datetimeLast?.utc;
+    const lastTs = dl ? new Date(dl).getTime() : 0;
+    if (!lastTs || lastTs < cutoff) continue;
+    const sensorParam = new Map<number, string>();
+    let hasPm = false;
+    for (const s of loc.sensors ?? []) {
+      const p = s.parameter?.name || '';
+      sensorParam.set(s.id, p);
+      if (p === 'pm25' || p === 'pm10') hasPm = true;
+    }
+    if (!hasPm) continue;
+    prep.push({
+      st: {
+        id: loc.id,
+        name: loc.name || `Stacja ${loc.id}`,
+        city: loc.locality || '',
+        lat,
+        lon,
+        index: null,
+        pm25: null,
+        pm10: null,
+        time: null,
+      },
+      sensorParam,
+      last: lastTs,
+    });
+  }
+
+  // Najświeższe najpierw, ogranicz liczbę (limit OpenAQ 60 żądań/min).
+  prep.sort((a, b) => b.last - a.last);
+  const selected = prep.slice(0, GIOS_MAX_STATIONS);
+
+  // 2. Najnowsze pomiary per lokalizacja (ograniczona równoległość).
+  await mapWithConcurrency(selected, 5, async (p) => {
+    const latest = (await fetchJsonGeneric(
+      `https://api.openaq.org/v3/locations/${p.st.id}/latest`,
+      10000,
+      authHeaders,
+    )) as { results?: Array<{ sensorsId?: number; value?: number; datetime?: { utc?: string } }> };
+    for (const r of latest?.results ?? []) {
+      const param = p.sensorParam.get(Number(r.sensorsId));
+      const val = typeof r.value === 'number' ? r.value : null;
+      if (val === null) continue;
+      if (param === 'pm25') p.st.pm25 = Math.round(val * 10) / 10;
+      else if (param === 'pm10') p.st.pm10 = Math.round(val * 10) / 10;
+      const t = r.datetime?.utc;
+      if (t && (!p.st.time || t > p.st.time)) p.st.time = t;
+    }
+    p.st.index = airIndexFromPm(p.st.pm25, p.st.pm10);
+  });
+
+  const stations = selected.map((p) => p.st).filter((s) => s.pm25 !== null || s.pm10 !== null);
+  const payload = { stations, updated: new Date().toISOString() };
+  giosCache = payload;
+  giosCacheTs = now;
+  return payload;
+}
+
+app.get('/api/weather/gios-stations', async (_req: Request, res: Response) => {
+  try {
+    const result = await fetchGiosStations();
+    res.json({ stations: result.stations, updated: result.updated, count: result.stations.length });
+  } catch (err: unknown) {
+    if (giosCache) {
+      res.json({
+        stations: giosCache.stations,
+        updated: giosCache.updated,
+        count: giosCache.stations.length,
+        stale: true,
+      });
+    } else {
+      res.status(502).json({ error: 'Blad pobierania stacji GIOS', details: String(err), stations: [] });
+    }
+  }
+});
+
 // =========================================================================
 // SYSTEM BACKUP & RESTORE API (Flota urządzeń Zigbee & Wi-Fi, DongleMAX, Klucze i Poświadczenia)
 // =========================================================================
