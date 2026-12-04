@@ -15,6 +15,7 @@ import { handleCctvSocket } from './backend/cctv/socket';
 import { systemRouter } from './backend/routes/system';
 import { weatherRouter } from './backend/routes/weather';
 import { wifiRouter } from './backend/routes/wifi';
+import { rulesRouter } from './backend/routes/rules';
 
 const browserDistFolder = join(import.meta.dirname, '../browser');
 
@@ -52,6 +53,7 @@ if (backend) {
   app.use(inverterRouter(backend));
   app.use(cctvRouter(backend));
   app.use(weatherRouter());
+  app.use(rulesRouter(backend));
 }
 app.use('/api', (_req, res) => {
   res.status(404).json({ detail: 'Nieznany endpoint API.' });

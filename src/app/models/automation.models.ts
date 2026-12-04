@@ -1,0 +1,65 @@
+/**
+ * Model automatyzacji (reguł): wyzwalacz → warunki (AND/OR) → akcje.
+ * Współdzielony między backendem (silnik RulesService) a frontendem (widok + modal).
+ */
+
+/** Operatory porównania wartości. `changed` = reaguj na każdą zmianę. */
+export type AutomationOp = '<' | '<=' | '>' | '>=' | '==' | '!=' | 'changed';
+
+/** Metryki falownika dostępne jako wyzwalacz/warunek (z InverterLive). */
+export type InverterMetric = 'pv_power' | 'battery_soc' | 'load_power' | 'grid_power' | 'battery_power';
+
+/** Co uruchamia ewaluację reguły. */
+export type AutomationTrigger =
+  | { kind: 'device_state'; deviceId: string; attribute: string; op: AutomationOp; value?: number | string | boolean }
+  | { kind: 'schedule'; time: string /* HH:MM */; days: number[] /* 0=niedziela…6=sobota; [] = codziennie */ }
+  | { kind: 'sun'; event: 'sunrise' | 'sunset'; offsetMin: number }
+  | { kind: 'inverter'; metric: InverterMetric; op: AutomationOp; value: number };
+
+/** Warunek-strażnik sprawdzany przed wykonaniem akcji. */
+export type AutomationCondition =
+  | { kind: 'device_state'; deviceId: string; attribute: string; op: AutomationOp; value?: number | string | boolean }
+  | { kind: 'inverter'; metric: InverterMetric; op: AutomationOp; value: number }
+  | { kind: 'time_between'; from: string /* HH:MM */; to: string /* HH:MM */ };
+
+/** Grupa warunków łączonych AND lub OR (v1: jedna płaska grupa; pusta = brak strażników). */
+export interface AutomationConditionGroup {
+  logic: 'AND' | 'OR';
+  items: AutomationCondition[];
+}
+
+/** Co robi reguła po spełnieniu wyzwalacza i warunków. Scena = wiele akcji device_command. */
+export type AutomationAction =
+  | { kind: 'device_command'; deviceId: string; command: Record<string, unknown> }
+  | { kind: 'notification'; level: 'info' | 'warning' | 'critical'; subject: string; message: string };
+
+export interface Automation {
+  id: string;
+  name: string;
+  enabled: boolean;
+  trigger: AutomationTrigger;
+  conditions: AutomationConditionGroup;
+  actions: AutomationAction[];
+  /** Minimalny odstęp między kolejnymi uruchomieniami tej reguły (s). Domyślnie 30. */
+  cooldownSec?: number;
+  /** Ustawiane przez silnik po uruchomieniu. */
+  lastRun?: string | null;
+  lastResult?: string | null;
+}
+
+/** Lokalizacja do obliczeń wschodu/zachodu słońca (domyślnie Warszawa). */
+export interface AutomationLocation {
+  lat: number;
+  lon: number;
+}
+
+export const DEFAULT_AUTOMATION_LOCATION: AutomationLocation = { lat: 52.2297, lon: 21.0122 };
+
+/** Zdarzenie rozgłaszane po uruchomieniu reguły (do podglądu na żywo w UI). */
+export interface AutomationRanEvent {
+  type: 'automation_ran';
+  id: string;
+  name: string;
+  result: string;
+  timestamp: string;
+}

@@ -10,6 +10,7 @@ import { TuyaDriver } from './drivers/tuya';
 import { Watchdog } from './watchdog';
 import { InverterService } from './inverter/service';
 import { CctvService } from './cctv/service';
+import { RulesService } from './rules/service';
 
 export interface Backend {
   db: Db;
@@ -23,6 +24,7 @@ export interface Backend {
   watchdog: Watchdog;
   inverter: InverterService;
   cctv: CctvService;
+  rules: RulesService;
   start(): void;
   stop(): void;
 }
@@ -59,6 +61,7 @@ export function createBackend(dbPath = dataPath('simplehome.db')): Backend {
   const watchdog = new Watchdog(registry, notifier, () => z2m.status);
   const inverter = new InverterService(db, registry, notifier, { retentionDays: config.inverterRetentionDays });
   const cctv = new CctvService(db, { ffmpegPath: config.ffmpegPath });
+  const rules = new RulesService(db, registry, notifier, events, () => inverter.live);
 
   let maintenance: ReturnType<typeof setInterval> | null = null;
 
@@ -74,12 +77,14 @@ export function createBackend(dbPath = dataPath('simplehome.db')): Backend {
     watchdog,
     inverter,
     cctv,
+    rules,
     start() {
       z2m.start();
       sonoff.start();
       tuya.start();
       watchdog.start();
       inverter.start();
+      rules.start();
       registry.startEnergyIntegration();
       history.prune(config.rawRetentionDays, config.hourlyRetentionDays);
       inverter.prune();
@@ -90,6 +95,7 @@ export function createBackend(dbPath = dataPath('simplehome.db')): Backend {
     },
     stop() {
       if (maintenance) clearInterval(maintenance);
+      rules.stop();
       watchdog.stop();
       inverter.stop();
       cctv.stop();

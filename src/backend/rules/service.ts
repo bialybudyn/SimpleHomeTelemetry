@@ -1,0 +1,218 @@
+/**
+ * Silnik automatyzacji: wyzwalacz → warunki (AND/OR) → akcje.
+ * - wyzwalacze stanu urządzenia: sterowane zdarzeniami z EventBus ('device_updated'),
+ * - wyzwalacze harmonogramu / słońca / falownika: sprawdzane okresowym tickiem,
+ * - detekcja zbocza (fire tylko na przejściu w stan aktywny) + cooldown chronią przed
+ *   wielokrotnym odpaleniem i pętlą akcja→zdarzenie→wyzwalacz.
+ * Reguły trzymane w pamięci, utrwalane w settings['automations'] (jak konfiguracja powiadomień).
+ */
+import type { Db } from '../db';
+import type { EventBus } from '../events';
+import type { Notifier } from '../notifications';
+import type { DeviceRegistry } from '../registry';
+import type { InverterLive } from '../../app/models/inverter.models';
+import type { Automation, AutomationAction, AutomationLocation } from '../../app/models/automation.models';
+import { DEFAULT_AUTOMATION_LOCATION } from '../../app/models/automation.models';
+import { compareOp, evalConditionGroup, scheduleMatches, type EvalContext } from './engine';
+import { sunTimes } from './sun';
+
+const TICK_MS = 20_000;
+const DEFAULT_COOLDOWN_SEC = 30;
+
+export class RulesService {
+  private automations: Automation[] = [];
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private unsub: (() => void) | null = null;
+
+  private lastActive = new Map<string, boolean>(); // detekcja zbocza dla operatorów porównania
+  private lastValue = new Map<string, unknown>(); // dla operatora 'changed'
+  private lastFired = new Map<string, number>(); // cooldown
+  private firedScheduleKey = new Map<string, string>(); // harmonogram: raz na minutę
+  private firedSunKey = new Map<string, string>(); // słońce: raz na dobę
+
+  constructor(
+    private readonly db: Db,
+    private readonly registry: DeviceRegistry,
+    private readonly notifier: Notifier,
+    private readonly events: EventBus,
+    private readonly inverterLive: () => InverterLive | null,
+  ) {
+    const arr = this.db.getSetting<Automation[]>('automations', []);
+    this.automations = Array.isArray(arr) ? arr : [];
+  }
+
+  private persist(): void {
+    this.db.setSetting('automations', this.automations);
+  }
+
+  // --- CRUD (używane przez trasy) ---
+  list(): Automation[] {
+    return this.automations;
+  }
+  get(id: string): Automation | undefined {
+    return this.automations.find((a) => a.id === id);
+  }
+  create(a: Automation): Automation {
+    this.automations.push(a);
+    this.persist();
+    return a;
+  }
+  update(id: string, patch: Partial<Automation>): Automation | undefined {
+    const a = this.get(id);
+    if (!a) return undefined;
+    Object.assign(a, patch, { id });
+    this.persist();
+    this.lastActive.delete(id);
+    this.lastValue.delete(id); // reguła zmieniona → czysta ponowna ewaluacja zbocza
+    return a;
+  }
+  remove(id: string): boolean {
+    const i = this.automations.findIndex((a) => a.id === id);
+    if (i < 0) return false;
+    this.automations.splice(i, 1);
+    this.persist();
+    for (const m of [this.lastActive, this.lastValue, this.lastFired, this.firedScheduleKey, this.firedSunKey]) m.delete(id);
+    return true;
+  }
+  getLocation(): AutomationLocation {
+    return this.db.getSetting<AutomationLocation>('automations.location', DEFAULT_AUTOMATION_LOCATION);
+  }
+
+  // --- cykl życia ---
+  start(): void {
+    this.stop();
+    this.unsub = this.events.subscribe((ev) => this.onEvent(ev));
+    this.timer = setInterval(() => this.tick(), TICK_MS);
+    this.timer.unref?.();
+  }
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    if (this.unsub) this.unsub();
+    this.unsub = null;
+  }
+
+  private ctx(now = new Date()): EvalContext {
+    return {
+      deviceAttr: (id, attr) => {
+        const dev = this.registry.get(id) as Record<string, unknown> | undefined;
+        return dev ? dev[attr] : undefined;
+      },
+      inverterMetric: (metric) => {
+        const live = this.inverterLive() as Record<string, unknown> | null;
+        const v = live ? live[metric] : null;
+        return typeof v === 'number' ? v : null;
+      },
+      now,
+    };
+  }
+
+  // --- wyzwalacze stanu urządzenia (zdarzeniowe) ---
+  private onEvent(ev: Record<string, unknown>): void {
+    if (ev['type'] !== 'device_updated') return;
+    const dev = ev['device'] as Record<string, unknown> | undefined;
+    const id = dev?.['ieee_address'] as string | undefined;
+    if (!id) return;
+    for (const a of this.automations) {
+      if (!a.enabled || a.trigger.kind !== 'device_state' || a.trigger.deviceId !== id) continue;
+      if (this.triggerFires(a, dev![a.trigger.attribute])) void this.fire(a, `stan: ${a.trigger.attribute}`);
+    }
+  }
+
+  /** Detekcja zbocza: odpala tylko na przejściu w stan aktywny (lub na zmianie dla 'changed'). */
+  private triggerFires(a: Automation, actual: unknown): boolean {
+    const t = a.trigger;
+    if (t.kind !== 'device_state' && t.kind !== 'inverter') return false;
+    if (t.op === 'changed') {
+      const prev = this.lastValue.get(a.id);
+      this.lastValue.set(a.id, actual);
+      return prev !== undefined && prev !== actual && actual !== undefined && actual !== null;
+    }
+    const active = compareOp(actual, t.op, (t as { value?: unknown }).value);
+    const was = this.lastActive.get(a.id) ?? false;
+    this.lastActive.set(a.id, active);
+    return active && !was;
+  }
+
+  // --- wyzwalacze czasu / słońca / falownika (tick) ---
+  private tick(): void {
+    const now = new Date();
+    for (const a of this.automations) {
+      if (!a.enabled) continue;
+      const t = a.trigger;
+      if (t.kind === 'schedule') {
+        if (scheduleMatches(t, now)) {
+          const key = `${now.toDateString()} ${t.time}`;
+          if (this.firedScheduleKey.get(a.id) !== key) {
+            this.firedScheduleKey.set(a.id, key);
+            void this.fire(a, `harmonogram ${t.time}`);
+          }
+        }
+      } else if (t.kind === 'sun') {
+        const loc = this.getLocation();
+        const base = t.event === 'sunrise' ? sunTimes(now, loc.lat, loc.lon).sunrise : sunTimes(now, loc.lat, loc.lon).sunset;
+        if (base) {
+          const target = base.getTime() + t.offsetMin * 60_000;
+          const dayKey = now.toDateString();
+          if (now.getTime() >= target && now.getTime() < target + TICK_MS + 60_000 && this.firedSunKey.get(a.id) !== dayKey) {
+            this.firedSunKey.set(a.id, dayKey);
+            void this.fire(a, t.event === 'sunrise' ? 'wschód słońca' : 'zachód słońca');
+          }
+        }
+      } else if (t.kind === 'inverter') {
+        if (this.triggerFires(a, this.ctx(now).inverterMetric(t.metric))) void this.fire(a, `falownik: ${t.metric}`);
+      }
+    }
+  }
+
+  // --- odpalenie: cooldown → warunki → akcje ---
+  async fire(a: Automation, reason: string): Promise<void> {
+    const now = Date.now();
+    const cd = (a.cooldownSec ?? DEFAULT_COOLDOWN_SEC) * 1000;
+    if (now - (this.lastFired.get(a.id) ?? 0) < cd) return;
+    if (!evalConditionGroup(a.conditions, this.ctx())) return;
+    this.lastFired.set(a.id, now);
+    const result = await this.runActions(a);
+    a.lastRun = new Date().toISOString();
+    a.lastResult = `${reason} → ${result}`;
+    this.persist();
+    this.events.broadcast({ type: 'automation_ran', id: a.id, name: a.name, result: a.lastResult, timestamp: a.lastRun });
+  }
+
+  private async runActions(a: Automation): Promise<string> {
+    const parts: string[] = [];
+    for (const act of a.actions) {
+      try {
+        parts.push(await this.runAction(act));
+      } catch (e) {
+        parts.push(`błąd: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    return parts.join('; ') || 'brak akcji';
+  }
+
+  private async runAction(act: AutomationAction): Promise<string> {
+    if (act.kind === 'notification') {
+      this.notifier.system('automation', act.level, act.subject, act.message);
+      return `powiadomienie "${act.subject}"`;
+    }
+    const dev = this.registry.get(act.deviceId);
+    if (!dev) return `urządzenie ${act.deviceId} nieznane`;
+    const driver = this.registry.driverFor(dev);
+    if (!driver) return `brak sterownika dla ${dev.friendly_name}`;
+    const res = await driver.sendCommand(dev, act.command);
+    return `${dev.friendly_name}: ${res.message}`;
+  }
+
+  /** Ręczne uruchomienie (test z UI): pomija wyzwalacz, warunki i cooldown — odpala same akcje. */
+  async runNow(id: string): Promise<{ success: boolean; result: string }> {
+    const a = this.get(id);
+    if (!a) return { success: false, result: 'nie znaleziono' };
+    const result = await this.runActions(a);
+    a.lastRun = new Date().toISOString();
+    a.lastResult = `ręcznie → ${result}`;
+    this.persist();
+    this.events.broadcast({ type: 'automation_ran', id: a.id, name: a.name, result: a.lastResult, timestamp: a.lastRun });
+    return { success: true, result };
+  }
+}
