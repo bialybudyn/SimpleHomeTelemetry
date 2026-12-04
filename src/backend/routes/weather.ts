@@ -16,6 +16,8 @@ import {
 } from '../imgw';
 import { locationCoords, stationCoords } from '../weather/coords';
 import { weatherServices } from '../weather/services';
+import { fetchTemperatureGrid, fetchWindGrid, fetchAirQualityGrid, fetchPointWeather, gridMeta } from '../weather/grid';
+import { fetchGiosStations } from '../weather/gios';
 
 async function findLocation(id: string): Promise<WeatherLocation | null> {
   const all = await getImgwLocations();
@@ -234,6 +236,59 @@ export function weatherRouter(): Router {
 
   r.delete('/api/weather/places/:id', (req, res) => {
     res.json({ removed: removeCustomPlace(String(req.params['id'])) });
+  });
+
+  // --- Warstwy mapy interaktywnej (Open-Meteo, dane otwarte) ---
+  // Siatka temperatur nad Polską do heatmapy / wypełnionych konturów.
+  r.get('/api/weather/temperature-grid', async (_req, res) => {
+    try {
+      const data = await fetchTemperatureGrid();
+      res.json({ points: data.points, updated: data.updated, count: data.points.length, grid: gridMeta(), stale: data.stale ?? false });
+    } catch (err) {
+      fail(res, 'siatka temperatur Open-Meteo', err);
+    }
+  });
+
+  // Siatka wiatru w formacie zgodnym z leaflet-velocity.
+  r.get('/api/weather/wind-grid', async (_req, res) => {
+    try {
+      const data = await fetchWindGrid();
+      res.json({ data: data.data, updated: data.updated, stale: data.stale ?? false });
+    } catch (err) {
+      fail(res, 'siatka wiatru Open-Meteo', err);
+    }
+  });
+
+  // Siatka jakości powietrza (European AQI) do wypełnionych konturów.
+  r.get('/api/weather/air-quality-grid', async (_req, res) => {
+    try {
+      const data = await fetchAirQualityGrid();
+      res.json({ points: data.points, updated: data.updated, count: data.points.length, grid: gridMeta(), stale: data.stale ?? false });
+    } catch (err) {
+      fail(res, 'jakość powietrza Open-Meteo', err);
+    }
+  });
+
+  // Dane punktowe po kliknięciu na mapie: temperatura, wilgotność, wiatr, jakość powietrza.
+  r.get('/api/weather/point', async (req, res) => {
+    const lat = Number(req.query['lat']);
+    const lon = Number(req.query['lon']);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return void res.status(400).json({ error: 'Wymagane poprawne lat i lon' });
+    try {
+      res.json(await fetchPointWeather(lat, lon));
+    } catch (err) {
+      fail(res, 'dane punktu Open-Meteo', err);
+    }
+  });
+
+  // Naziemne stacje jakości powietrza GIOŚ (przez OpenAQ, wymaga OPENAQ_API_KEY).
+  r.get('/api/weather/gios-stations', async (_req, res) => {
+    try {
+      const data = await fetchGiosStations();
+      res.json({ stations: data.stations, updated: data.updated, count: data.stations.length, stale: data.stale ?? false });
+    } catch (err) {
+      fail(res, 'stacje GIOŚ (OpenAQ)', err);
+    }
   });
 
   r.get('/api/weather/favorites', (_req, res) => {

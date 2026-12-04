@@ -26,6 +26,8 @@ export const config = {
   inverterRetentionDays: Number(process.env['INVERTER_RETENTION_DAYS']) || 366,
   /** Program do odbioru strumieni RTSP kamer (podgląd na żywo, bez nagrywania). */
   ffmpegPath: process.env['FFMPEG_PATH'] || 'ffmpeg',
+  /** Klucz API OpenAQ (naziemne stacje jakości powietrza GIOŚ). Tylko z env, nigdy w repo. */
+  openaqApiKey: process.env['OPENAQ_API_KEY'] || undefined,
   /** Wyłącza sterowniki — przydatne w buildzie i testach. */
   disableDrivers: process.env['DISABLE_DRIVERS'] === '1',
 };

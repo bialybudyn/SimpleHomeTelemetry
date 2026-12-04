@@ -97,6 +97,127 @@ interface MapResponse {
   meteo: { code: string; name: string; lat: number; lon: number; temp: number | null; wind: number | null; rain10: number | null }[];
 }
 
+// --- Interaktywne warstwy mapy (Open-Meteo + GIOŚ/OpenAQ) ---
+interface GridMeta {
+  nx: number;
+  ny: number;
+  lonMin: number;
+  latMin: number;
+  lonStep: number;
+  latStep: number;
+}
+interface TempGridResponse {
+  points: { lat: number; lon: number; temp: number }[];
+  updated: string;
+  grid: GridMeta;
+}
+interface AqGridResponse {
+  points: { lat: number; lon: number; aqi: number | null }[];
+  updated: string;
+  grid: GridMeta;
+}
+interface WindGridResponse {
+  data: unknown;
+  updated: string;
+}
+interface GiosStation {
+  id: number;
+  name: string;
+  city: string;
+  lat: number;
+  lon: number;
+  index: string | null;
+  pm25: number | null;
+  pm10: number | null;
+  time: string | null;
+}
+interface GiosResponse {
+  stations: GiosStation[];
+  updated: string;
+}
+interface PointWeather {
+  lat: number;
+  lon: number;
+  temp: number | null;
+  humidity: number | null;
+  windSpeed: number | null;
+  windDir: number | null;
+  aqi: number | null;
+  pm25: number | null;
+  pm10: number | null;
+}
+type OverlayKind = 'temp' | 'wind' | 'air' | 'gios';
+
+// Minimalny kontrakt d3-contour (importowany dynamicznie w przeglądarce).
+interface ContourGenerator {
+  size(s: [number, number]): ContourGenerator;
+  thresholds(t: number[]): ContourGenerator;
+  smooth(b: boolean): ContourGenerator;
+  (values: number[]): Array<{ value: number; coordinates: number[][][][] }>;
+}
+type D3Contours = () => ContourGenerator;
+
+// Kolory indeksu jakości powietrza GIOŚ wg nazwy poziomu.
+const GIOS_INDEX_COLORS: Record<string, string> = {
+  'bardzo dobry': '#108b00',
+  dobry: '#58b800',
+  umiarkowany: '#f7e400',
+  dostateczny: '#ff7e00',
+  zły: '#e53210',
+  'bardzo zły': '#990000',
+};
+function giosIndexColor(index: string | null): string {
+  if (!index) return '#94a3b8';
+  return GIOS_INDEX_COLORS[index.toLowerCase()] ?? '#64748b';
+}
+
+// Ciągłe palety do gładkich pasm konturowych.
+const TEMP_STOPS: [number, string][] = [
+  [-15, '#3b82f6'],
+  [-4, '#06b6d4'],
+  [7, '#22c55e'],
+  [18, '#eab308'],
+  [29, '#f97316'],
+  [40, '#ef4444'],
+];
+const AQI_STOPS: [number, string][] = [
+  [0, '#50f0e6'],
+  [20, '#50ccaa'],
+  [40, '#f0e641'],
+  [60, '#ff5050'],
+  [80, '#960032'],
+  [100, '#7d2181'],
+];
+function lerpColor(a: string, b: string, f: number): string {
+  const ca = [parseInt(a.slice(1, 3), 16), parseInt(a.slice(3, 5), 16), parseInt(a.slice(5, 7), 16)];
+  const cb = [parseInt(b.slice(1, 3), 16), parseInt(b.slice(3, 5), 16), parseInt(b.slice(5, 7), 16)];
+  const r = Math.round(ca[0] + (cb[0] - ca[0]) * f);
+  const g = Math.round(ca[1] + (cb[1] - ca[1]) * f);
+  const bl = Math.round(ca[2] + (cb[2] - ca[2]) * f);
+  return `rgb(${r},${g},${bl})`;
+}
+function interpStops(v: number, stops: [number, string][]): string {
+  if (v <= stops[0][0]) return stops[0][1];
+  if (v >= stops[stops.length - 1][0]) return stops[stops.length - 1][1];
+  for (let i = 0; i < stops.length - 1; i++) {
+    const [v0, c0] = stops[i];
+    const [v1, c1] = stops[i + 1];
+    if (v >= v0 && v <= v1) return lerpColor(c0, c1, (v - v0) / (v1 - v0));
+  }
+  return stops[stops.length - 1][1];
+}
+function tempToIntensity(t: number): number {
+  return Math.max(0.05, Math.min(1, (t - -15) / (40 - -15)));
+}
+function aqiLevelLabel(aqi: number): string {
+  if (aqi <= 20) return 'bardzo dobra';
+  if (aqi <= 40) return 'dobra';
+  if (aqi <= 60) return 'umiarkowana';
+  if (aqi <= 80) return 'dostateczna';
+  if (aqi <= 100) return 'zła';
+  return 'bardzo zła';
+}
+
 const MONTHS = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec', 'lipiec', 'sierpień', 'wrzesień', 'październik', 'listopad', 'grudzień'];
 const MONTHS_LOC = ['styczniu', 'lutym', 'marcu', 'kwietniu', 'maju', 'czerwcu', 'lipcu', 'sierpniu', 'wrześniu', 'październiku', 'listopadzie', 'grudniu'];
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
@@ -321,19 +442,34 @@ function radarPixel(lat: number, lon: number): { x: number; y: number } {
         }
       </app-collapsible-section>
 
-      <!-- 11. MAPA STACJI -->
-      <app-collapsible-section sectionId="weather.map" title="Mapa stacji IMGW" icon="map" iconClass="text-teal-400"
-        subtitle="Stan rzek i temperatura na stacjach wokół domu" (toggled)="onMapToggled($event)">
+      <!-- 11. MAPA POGODOWA -->
+      <app-collapsible-section sectionId="weather.map" title="Mapa pogodowa IMGW" icon="map" iconClass="text-teal-400"
+        subtitle="Heatmapa temperatury, wiatr, jakość powietrza i stacje wokół domu" (toggled)="onMapToggled($event)">
         <div class="space-y-2">
+          <!-- Przełączniki warstw -->
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-0.5">Warstwy:</span>
+            @for (layer of layerButtons; track layer.kind) {
+              <button type="button" (click)="toggleLayer(layer.kind)"
+                class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer"
+                [class]="isLayerOn(layer.kind) ? layer.onClass : 'bg-slate-950 border-slate-800 text-slate-400'">
+                <mat-icon class="text-sm !w-4 !h-4">{{ layer.icon }}</mat-icon>
+                <span>{{ layer.label }}</span>
+              </button>
+            }
+          </div>
           <div #mapEl class="w-full h-[28rem] rounded-xl overflow-hidden border border-slate-800 bg-slate-950 z-0"></div>
           <div class="flex flex-wrap gap-3 text-[11px] text-slate-400">
+            <span class="flex items-center gap-1"><mat-icon class="text-xs !w-3.5 !h-3.5 text-teal-400">touch_app</mat-icon>kliknij mapę, aby zobaczyć dane punktu</span>
             <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-sky-500"></span>rzeka: stan normalny</span>
             <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>stan ostrzegawczy</span>
             <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-rose-600"></span>stan alarmowy</span>
-            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-slate-500"></span>brak pomiaru</span>
             <span class="flex items-center gap-1"><span class="px-1 rounded bg-slate-800 text-white font-mono">5°</span>stacja meteo</span>
             <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-fuchsia-500 border border-white"></span>wybrana miejscowość</span>
           </div>
+          @if (layersUpdated(); as upd) {
+            <div class="text-[11px] text-slate-500">Warstwy Open-Meteo / GIOŚ — aktualizacja: {{ upd }}</div>
+          }
         </div>
       </app-collapsible-section>
     </div>
@@ -364,6 +500,37 @@ export class WeatherExtras implements OnDestroy {
   private playTimer: ReturnType<typeof setInterval> | null = null;
   private forecastPoll: ReturnType<typeof setTimeout> | null = null;
   private destroyed = false;
+
+  // --- Interaktywne warstwy pogodowe (Open-Meteo + GIOŚ) ---
+  readonly showTemp = signal(true);
+  readonly showWind = signal(false);
+  readonly showAir = signal(false);
+  readonly showGios = signal(false);
+  private readonly tempGrid = signal<TempGridResponse | null>(null);
+  private readonly aqGrid = signal<AqGridResponse | null>(null);
+  private readonly windData = signal<WindGridResponse | null>(null);
+  private readonly gios = signal<GiosResponse | null>(null);
+  private readonly mapReady = signal(false);
+
+  private d3contours: D3Contours | null = null;
+  private tempLayer: Leaflet.Layer | null = null;
+  private windLayer: Leaflet.Layer | null = null;
+  private aqLayer: Leaflet.Layer | null = null;
+  private giosLayer: Leaflet.Layer | null = null;
+
+  readonly layerButtons: { kind: OverlayKind; label: string; icon: string; onClass: string }[] = [
+    { kind: 'temp', label: 'Temperatura', icon: 'thermostat', onClass: 'bg-amber-950/60 border-amber-600 text-amber-300' },
+    { kind: 'wind', label: 'Wiatr', icon: 'air', onClass: 'bg-sky-950/60 border-sky-600 text-sky-300' },
+    { kind: 'air', label: 'Jakość powietrza', icon: 'masks', onClass: 'bg-fuchsia-950/60 border-fuchsia-600 text-fuchsia-300' },
+    { kind: 'gios', label: 'Stacje GIOŚ', icon: 'sensors', onClass: 'bg-emerald-950/60 border-emerald-600 text-emerald-300' },
+  ];
+
+  readonly layersUpdated = computed(() => {
+    const times = [this.tempGrid()?.updated, this.aqGrid()?.updated, this.windData()?.updated, this.gios()?.updated].filter(Boolean) as string[];
+    if (!times.length) return null;
+    const latest = times.map((t) => new Date(t).getTime()).sort((a, b) => b - a)[0];
+    return new Date(latest).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+  });
 
   readonly frames = computed(() => this.radar()?.frames ?? []);
   readonly frameUrl = computed(() => {
@@ -465,6 +632,32 @@ export class WeatherExtras implements OnDestroy {
       untracked(() => {
         if (data) void this.renderMap(data);
       });
+    });
+
+    // Re-render warstw przy zmianie danych lub przełącznika (po gotowości mapy).
+    effect(() => {
+      const ready = this.mapReady();
+      const grid = this.tempGrid();
+      const on = this.showTemp();
+      untracked(() => { if (ready) this.syncTemp(grid, on); });
+    });
+    effect(() => {
+      const ready = this.mapReady();
+      const data = this.windData();
+      const on = this.showWind();
+      untracked(() => { if (ready) this.syncWind(data, on); });
+    });
+    effect(() => {
+      const ready = this.mapReady();
+      const grid = this.aqGrid();
+      const on = this.showAir();
+      untracked(() => { if (ready) this.syncAir(grid, on); });
+    });
+    effect(() => {
+      const ready = this.mapReady();
+      const data = this.gios();
+      const on = this.showGios();
+      untracked(() => { if (ready) this.syncGios(data, on); });
     });
 
     this.radarTimer = setInterval(() => {
@@ -632,6 +825,11 @@ export class WeatherExtras implements OnDestroy {
     if (!this.leaflet) {
       const mod = await import('leaflet');
       this.leaflet = ((mod as unknown as { default?: typeof Leaflet }).default ?? mod) as typeof Leaflet;
+      // Wtyczki dokładają L.heatLayer / L.velocityLayer do tej samej instancji Leaflet.
+      await import('leaflet.heat');
+      await import('leaflet-velocity');
+      // d3-contour jest częścią pakietu d3 (już w zależnościach).
+      this.d3contours = (await import('d3')).contours as unknown as D3Contours;
     }
     const L = this.leaflet;
     const home = data.home?.coords;
@@ -639,8 +837,31 @@ export class WeatherExtras implements OnDestroy {
       this.map = L.map(el, { zoomControl: true, attributionControl: true }).setView(home ? [home.lat, home.lon] : [52.1, 19.4], home ? 9 : 6);
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 18,
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · dane: IMGW-PIB',
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · dane: IMGW-PIB · Open-Meteo · GIOŚ',
       }).addTo(this.map);
+
+      // Pane dla wypełnionych konturów temperatury (pod markerami), jednolita przezroczystość.
+      this.map.createPane('tempPane');
+      const tp = this.map.getPane('tempPane');
+      if (tp) { tp.style.zIndex = '350'; tp.style.opacity = '0.6'; tp.style.pointerEvents = 'none'; }
+      // Analogiczny pane dla konturów jakości powietrza.
+      this.map.createPane('aqiPane');
+      const ap = this.map.getPane('aqiPane');
+      if (ap) { ap.style.zIndex = '360'; ap.style.opacity = '0.55'; ap.style.pointerEvents = 'none'; }
+      // Pane dla pinezek stacji GIOŚ nad warstwami heat/wiatru.
+      this.map.createPane('giosPane');
+      const gp = this.map.getPane('giosPane');
+      if (gp) gp.style.zIndex = '650';
+
+      // Klik na mapie → popup z danymi punktu (temp, wilgotność, wiatr, zanieczyszczenie).
+      this.map.on('click', (e: Leaflet.LeafletMouseEvent) => this.onMapClick(e.latlng.lat, e.latlng.lng));
+
+      this.mapReady.set(true);
+      // Wczytaj dane warstw aktualnie włączonych.
+      if (this.showTemp()) this.loadTempGrid();
+      if (this.showWind()) this.loadWindGrid();
+      if (this.showAir()) this.loadAirGrid();
+      if (this.showGios()) this.loadGios();
     } else if (home) {
       this.map.setView([home.lat, home.lon], Math.max(this.map.getZoom(), 8));
     }
@@ -684,6 +905,228 @@ export class WeatherExtras implements OnDestroy {
       this.mapLayers.push(g);
     }
     setTimeout(() => this.map?.invalidateSize(), 50);
+  }
+
+  // --- warstwy interaktywne (Open-Meteo / GIOŚ) ---
+
+  isLayerOn(kind: OverlayKind): boolean {
+    return kind === 'temp' ? this.showTemp() : kind === 'wind' ? this.showWind() : kind === 'air' ? this.showAir() : this.showGios();
+  }
+
+  toggleLayer(kind: OverlayKind): void {
+    if (kind === 'temp') {
+      const next = !this.showTemp();
+      this.showTemp.set(next);
+      if (next && !this.tempGrid()) this.loadTempGrid();
+    } else if (kind === 'wind') {
+      const next = !this.showWind();
+      this.showWind.set(next);
+      if (next && !this.windData()) this.loadWindGrid();
+    } else if (kind === 'air') {
+      const next = !this.showAir();
+      this.showAir.set(next);
+      if (next && !this.aqGrid()) this.loadAirGrid();
+    } else {
+      const next = !this.showGios();
+      this.showGios.set(next);
+      if (next && !this.gios()) this.loadGios();
+    }
+  }
+
+  private async loadTempGrid(): Promise<void> {
+    try {
+      this.tempGrid.set(await firstValueFrom(this.http.get<TempGridResponse>('/api/weather/temperature-grid')));
+    } catch { /* zostaje bez warstwy */ }
+  }
+  private async loadWindGrid(): Promise<void> {
+    try {
+      this.windData.set(await firstValueFrom(this.http.get<WindGridResponse>('/api/weather/wind-grid')));
+    } catch { /* ignore */ }
+  }
+  private async loadAirGrid(): Promise<void> {
+    try {
+      this.aqGrid.set(await firstValueFrom(this.http.get<AqGridResponse>('/api/weather/air-quality-grid')));
+    } catch { /* ignore */ }
+  }
+  private async loadGios(): Promise<void> {
+    try {
+      this.gios.set(await firstValueFrom(this.http.get<GiosResponse>('/api/weather/gios-stations')));
+    } catch { /* ignore */ }
+  }
+
+  private syncTemp(grid: TempGridResponse | null, show: boolean): void {
+    const L = this.leaflet;
+    const map = this.map;
+    if (!L || !map) return;
+    if (this.tempLayer) { map.removeLayer(this.tempLayer); this.tempLayer = null; }
+    if (!show || !grid || grid.points.length === 0) return;
+    const meta = grid.grid;
+    if (meta && this.d3contours && grid.points.length >= meta.nx * meta.ny) {
+      const layer = this.buildContourLayer(grid.points.map((p) => p.temp), meta, (v) => interpStops(v, TEMP_STOPS), 2, 'tempPane');
+      if (layer) { layer.addTo(map); this.tempLayer = layer; return; }
+    }
+    const pts = grid.points.map((p) => [p.lat, p.lon, tempToIntensity(p.temp)] as [number, number, number]);
+    const heat = (L as unknown as { heatLayer: (p: [number, number, number][], o: Record<string, unknown>) => Leaflet.Layer }).heatLayer(pts, {
+      radius: 38, blur: 28, max: 1.0, minOpacity: 0.35,
+      gradient: { 0.0: '#3b82f6', 0.2: '#06b6d4', 0.4: '#22c55e', 0.6: '#eab308', 0.8: '#f97316', 1.0: '#ef4444' },
+    });
+    heat.addTo(map);
+    this.tempLayer = heat;
+  }
+
+  private syncAir(grid: AqGridResponse | null, show: boolean): void {
+    const L = this.leaflet;
+    const map = this.map;
+    if (!L || !map) return;
+    if (this.aqLayer) { map.removeLayer(this.aqLayer); this.aqLayer = null; }
+    if (!show || !grid || grid.points.length === 0) return;
+    const meta = grid.grid;
+    if (meta && this.d3contours && grid.points.length >= meta.nx * meta.ny) {
+      const layer = this.buildContourLayer(grid.points.map((p) => p.aqi), meta, (v) => interpStops(v, AQI_STOPS), 10, 'aqiPane');
+      if (layer) { layer.addTo(map); this.aqLayer = layer; return; }
+    }
+    const pts = grid.points
+      .filter((p) => p.aqi !== null)
+      .map((p) => [p.lat, p.lon, Math.max(0.05, Math.min(1, (p.aqi as number) / 100))] as [number, number, number]);
+    const heat = (L as unknown as { heatLayer: (p: [number, number, number][], o: Record<string, unknown>) => Leaflet.Layer }).heatLayer(pts, {
+      radius: 40, blur: 30, max: 1.0, minOpacity: 0.35,
+      gradient: { 0.0: '#50f0e6', 0.2: '#50ccaa', 0.4: '#f0e641', 0.6: '#ff5050', 0.8: '#960032', 1.0: '#7d2181' },
+    });
+    heat.addTo(map);
+    this.aqLayer = heat;
+  }
+
+  private syncWind(data: WindGridResponse | null, show: boolean): void {
+    const L = this.leaflet;
+    const map = this.map;
+    if (!L || !map) return;
+    if (this.windLayer) { map.removeLayer(this.windLayer); this.windLayer = null; }
+    if (!show || !data?.data) return;
+    try {
+      const vel = (L as unknown as { velocityLayer: (o: Record<string, unknown>) => Leaflet.Layer }).velocityLayer({
+        data: data.data,
+        displayValues: true,
+        displayOptions: {
+          velocityType: 'Wiatr', position: 'bottomleft', emptyString: 'Brak danych o wietrze',
+          angleConvention: 'bearingCW', displayPosition: 'bottomleft', displayEmptyString: 'Brak danych o wietrze', speedUnit: 'm/s',
+        },
+        maxVelocity: 20,
+        velocityScale: 0.012,
+        colorScale: ['#c7f9ff', '#8fe3f2', '#5bc8e0', '#2aa6c9', '#1d7fa6', '#145a7d'],
+      });
+      vel.addTo(map);
+      this.windLayer = vel;
+    } catch (err) {
+      console.warn('[WeatherMap] Nie udało się dodać warstwy wiatru:', err);
+    }
+  }
+
+  private syncGios(data: GiosResponse | null, show: boolean): void {
+    const L = this.leaflet;
+    const map = this.map;
+    if (!L || !map) return;
+    if (this.giosLayer) { map.removeLayer(this.giosLayer); this.giosLayer = null; }
+    if (!show || !data || data.stations.length === 0) return;
+    const group = L.layerGroup();
+    for (const st of data.stations) {
+      const marker = L.circleMarker([st.lat, st.lon], {
+        pane: 'giosPane', radius: 5, color: '#0f172a', weight: 1, fillColor: giosIndexColor(st.index), fillOpacity: 0.9,
+      });
+      const pm: string[] = [];
+      if (st.pm25 !== null) pm.push(`PM2.5: <strong>${st.pm25} µg/m³</strong>`);
+      if (st.pm10 !== null) pm.push(`PM10: <strong>${st.pm10} µg/m³</strong>`);
+      const t = st.time ? `<br><span style="color:#94a3b8;font-size:11px">Pomiar: ${this.formatMeasurementTime(st.time)}</span>` : '';
+      marker.bindPopup(
+        `<strong>${esc(st.name)}</strong><br><span style="color:#64748b">${esc(st.city || '')}</span><br>` +
+          `Indeks: <strong>${esc(st.index || 'brak danych')}</strong>` + (pm.length ? `<br>${pm.join(' · ')}` : '') + t,
+      );
+      marker.bindTooltip(`${esc(st.name)}: ${esc(st.index || 'brak danych')}`, { direction: 'top' });
+      marker.addTo(group);
+    }
+    group.addTo(map);
+    this.giosLayer = group;
+  }
+
+  // Wypełnione pasma (izopasma) z regularnej siatki — cieplejsze/gorsze kryją niższe,
+  // jednolita przezroczystość pochodzi z odpowiedniego pane. Null uzupełniane średnią.
+  private buildContourLayer(flat: (number | null)[], meta: GridMeta, colorFn: (v: number) => string, step: number, pane: string): Leaflet.LayerGroup | null {
+    const L = this.leaflet;
+    if (!L || !this.d3contours) return null;
+    const { nx, ny, lonMin, latMin, lonStep, latStep } = meta;
+    if (flat.length < nx * ny) return null;
+    let sum = 0, cnt = 0;
+    for (const v of flat) if (v !== null && isFinite(v)) { sum += v; cnt++; }
+    if (cnt === 0) return null;
+    const mean = sum / cnt;
+    const values = new Array<number>(nx * ny);
+    let min = Infinity, max = -Infinity;
+    for (let y = 0; y < ny; y++) {
+      const iLat = ny - 1 - y;
+      for (let x = 0; x < nx; x++) {
+        const raw = flat[iLat * nx + x];
+        const v = raw !== null && raw !== undefined && isFinite(raw) ? raw : mean;
+        values[y * nx + x] = v;
+        if (v < min) min = v;
+        if (v > max) max = v;
+      }
+    }
+    if (!isFinite(min) || !isFinite(max)) return null;
+    const lo = Math.floor(min / step) * step;
+    const hi = Math.ceil(max / step) * step;
+    const thresholds: number[] = [];
+    for (let tt = lo; tt <= hi; tt += step) thresholds.push(tt);
+    if (thresholds.length === 0) thresholds.push(lo);
+    const latMax = latMin + (ny - 1) * latStep;
+    const toLatLng = (x: number, y: number): [number, number] => [latMax - y * latStep, lonMin + x * lonStep];
+    const polygons = this.d3contours().size([nx, ny]).thresholds(thresholds).smooth(true)(values);
+    const group = L.layerGroup();
+    for (const contour of polygons) {
+      const color = colorFn(contour.value);
+      for (const poly of contour.coordinates) {
+        const rings = poly.map((ring) => ring.map(([x, y]) => toLatLng(x, y)));
+        L.polygon(rings as Leaflet.LatLngExpression[][], { pane, stroke: false, fill: true, fillColor: color, fillOpacity: 1, interactive: false }).addTo(group);
+      }
+    }
+    return group;
+  }
+
+  private onMapClick(lat: number, lon: number): void {
+    const L = this.leaflet;
+    const map = this.map;
+    if (!L || !map) return;
+    const popup = L.popup({ maxWidth: 280 })
+      .setLatLng([lat, lon])
+      .setContent('<div style="min-width:170px;font-size:12px">Ładowanie danych dla punktu…</div>')
+      .openOn(map);
+    this.http.get<PointWeather>(`/api/weather/point?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`).subscribe({
+      next: (d) => { if (popup.isOpen()) popup.setContent(this.pointPopupHtml(d)); },
+      error: () => { if (popup.isOpen()) popup.setContent('<div style="font-size:12px">Nie udało się pobrać danych dla tego punktu.</div>'); },
+    });
+  }
+
+  private pointPopupHtml(d: PointWeather): string {
+    const row = (label: string, value: string | number | null, unit = ''): string => {
+      const val = value === null || value === undefined ? '—' : `${value}${unit}`;
+      return `<div style="display:flex;justify-content:space-between;gap:16px"><span style="color:#64748b">${label}</span><strong style="color:#0f172a">${val}</strong></div>`;
+    };
+    const aqiVal = d.aqi !== null && d.aqi !== undefined ? `${d.aqi} (${aqiLevelLabel(d.aqi)})` : null;
+    return (
+      `<div style="min-width:190px;font-size:12px;line-height:1.6">` +
+      `<div style="font-weight:700;margin-bottom:5px;color:#0f172a">📍 ${d.lat.toFixed(3)}, ${d.lon.toFixed(3)}</div>` +
+      row('Temperatura', d.temp, ' °C') +
+      row('Wilgotność', d.humidity, ' %') +
+      row('Wiatr', d.windSpeed, ' m/s') +
+      row('Jakość powietrza', aqiVal) +
+      row('PM2.5', d.pm25, ' µg/m³') +
+      row('PM10', d.pm10, ' µg/m³') +
+      `</div>`
+    );
+  }
+
+  formatMeasurementTime(iso: string): string {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   }
 
   // --- formatowanie ---

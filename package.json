@@ -26,6 +26,8 @@
     "d3": "^7.9.0",
     "express": "^4.21.2",
     "leaflet": "^1.9.4",
+    "leaflet-velocity": "^2.1.4",
+    "leaflet.heat": "^0.2.0",
     "mqtt": "^5.10.1",
     "multicast-dns": "^7.2.5",
     "nodemailer": "^6.9.16",

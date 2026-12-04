@@ -27,11 +27,12 @@
             ],
             "styles": [
               "node_modules/leaflet/dist/leaflet.css",
+              "node_modules/leaflet-velocity/dist/leaflet-velocity.css",
               "src/styles.css"
             ],
             "server": "src/main.server.ts",
             "outputMode": "server",
-            "allowedCommonJsDependencies": ["leaflet"],
+            "allowedCommonJsDependencies": ["leaflet", "leaflet.heat", "leaflet-velocity"],
             "ssr": {
               "entry": "src/server.ts"
             }
