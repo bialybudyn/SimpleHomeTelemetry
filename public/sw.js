@@ -1,6 +1,6 @@
 /* Service worker SimpleHome — offline (app shell) + instalowalność PWA.
    Nie cache'ujemy API ani WebSocketów; statyki build-a cache-first, nawigacje network-first. */
-const CACHE = 'simplehome-v1';
+const CACHE = 'simplehome-v2';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
