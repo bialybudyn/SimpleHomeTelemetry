@@ -14,8 +14,8 @@
       </div>
     </div>
 
-    <!-- Strefa 2: Nawigacja zakładkowa -->
-    <nav class="flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800 text-xs font-medium">
+    <!-- Strefa 2: Nawigacja zakładkowa (desktop) -->
+    <nav class="hidden md:flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800 text-xs font-medium">
       <button
         (click)="setTab('dashboard')"
         class="flex items-center gap-2 px-4 py-2 rounded-lg transition-all whitespace-nowrap cursor-pointer"
@@ -109,8 +109,28 @@
       </button>
     </nav>
 
-    <!-- Strefa 3: Status WebSocket & Przycisk parowania -->
-    <div class="flex items-center gap-3">
+    <!-- Mobilny: status + hamburger (widoczne tylko < md) -->
+    <div class="flex md:hidden items-center gap-2">
+      <span
+        class="w-2.5 h-2.5 rounded-full"
+        [class.bg-emerald-500]="telemetry.connectionStatus() === 'connected'"
+        [class.bg-amber-500]="telemetry.connectionStatus() === 'connecting'"
+        [class.animate-pulse]="telemetry.connectionStatus() === 'connecting'"
+        [class.bg-rose-500]="telemetry.connectionStatus() === 'disconnected'"
+        [title]="telemetry.connectionStatus()"
+      ></span>
+      <button
+        (click)="toggleMobileMenu()"
+        class="flex items-center justify-center p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
+        [attr.aria-expanded]="mobileMenuOpen()"
+        aria-label="Menu"
+      >
+        <mat-icon>{{ mobileMenuOpen() ? 'close' : 'menu' }}</mat-icon>
+      </button>
+    </div>
+
+    <!-- Strefa 3: Status WebSocket & Przycisk parowania (desktop) -->
+    <div class="hidden md:flex items-center gap-3">
       <!-- Status połączenia strumieniowego -->
       <div
         class="flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-mono"
@@ -207,6 +227,24 @@
         <span class="font-bold tracking-wide">Wi-Fi</span>
       </button>
     </div>
+
+    <!-- Rozwijane menu mobilne (hamburger) -->
+    @if (mobileMenuOpen()) {
+      <div class="w-full md:hidden flex flex-col gap-1.5 pt-2">
+        <button (click)="setTab('dashboard')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='dashboard'" [class.text-white]="activeTab()==='dashboard'" [class.text-slate-300]="activeTab()!=='dashboard'"><mat-icon class="text-base !w-5 !h-5 text-cyan-400">dashboard</mat-icon>Pulpit na żywo</button>
+        <button (click)="setTab('analytics')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='analytics'" [class.text-white]="activeTab()==='analytics'" [class.text-slate-300]="activeTab()!=='analytics'"><mat-icon class="text-base !w-5 !h-5 text-violet-400">insights</mat-icon>Analityka</button>
+        <button (click)="setTab('weather')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='weather'" [class.text-white]="activeTab()==='weather'" [class.text-slate-300]="activeTab()!=='weather'"><mat-icon class="text-base !w-5 !h-5 text-sky-400">cloud</mat-icon>Pogoda IMGW</button>
+        <button (click)="setTab('energy')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='energy'" [class.text-white]="activeTab()==='energy'" [class.text-slate-300]="activeTab()!=='energy'"><mat-icon class="text-base !w-5 !h-5 text-amber-400">bolt</mat-icon>Monitor Energii</button>
+        <button (click)="setTab('automations')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='automations'" [class.text-white]="activeTab()==='automations'" [class.text-slate-300]="activeTab()!=='automations'"><mat-icon class="text-base !w-5 !h-5 text-fuchsia-400">bolt</mat-icon>Automatyzacje</button>
+        <button (click)="setTab('cctv')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='cctv'" [class.text-white]="activeTab()==='cctv'" [class.text-slate-300]="activeTab()!=='cctv'"><mat-icon class="text-base !w-5 !h-5 text-rose-400">videocam</mat-icon>CCTV</button>
+        <button (click)="setTab('settings')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='settings'" [class.text-white]="activeTab()==='settings'" [class.text-slate-300]="activeTab()!=='settings'"><mat-icon class="text-base !w-5 !h-5 text-slate-400">settings</mat-icon>Ustawienia serwera</button>
+        <div class="h-px bg-slate-800 my-1"></div>
+        <button (click)="openDeviceConfigModal(); mobileMenuOpen.set(false)" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-cyan-300 bg-cyan-500/10 border border-cyan-500/30 cursor-pointer"><mat-icon class="text-base !w-5 !h-5 text-cyan-400">tune</mat-icon>Konfiguracja (Sonoff/Tuya)</button>
+        <button (click)="telemetry.syncMqttDevices(); mobileMenuOpen.set(false)" [disabled]="telemetry.isSyncing()" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-slate-200 bg-slate-800 border border-slate-700 cursor-pointer"><mat-icon class="text-base !w-5 !h-5 text-emerald-400">sync</mat-icon>Sync Z2M</button>
+        <button (click)="triggerPairing(); mobileMenuOpen.set(false)" [disabled]="telemetry.isPairing()" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-white bg-cyan-600 cursor-pointer"><mat-icon class="text-base !w-5 !h-5">sensors</mat-icon>{{ telemetry.isPairing() ? 'Zigbee (' + telemetry.pairingRemainingSeconds() + 's)' : 'Parowanie Zigbee' }}</button>
+        <button (click)="openWifiModal(); mobileMenuOpen.set(false)" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-white bg-indigo-600 cursor-pointer"><mat-icon class="text-base !w-5 !h-5">wifi</mat-icon>Urządzenia Wi-Fi</button>
+      </div>
+    }
 
   </div>
 

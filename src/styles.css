@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+/* Motyw przeniesiony z dawnej inline-konfiguracji CDN Tailwinda (usuniętego, by panel
+   stylował się bez internetu — istotne dla PWA po LAN/ZeroTier). */
+@theme {
+  --color-slate-850: #111827;
+  --color-slate-925: #090d16;
+  --color-slate-950: #030712;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
 @font-face {
   font-family: 'Material Icons';
   font-style: normal;

@@ -11,28 +11,18 @@
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" type="image/x-icon" href="favicon.ico" />
-    <!-- Tailwind CSS Engine for instant 100% reliable styling -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-      tailwind.config = {
-        darkMode: 'class',
-        theme: {
-          extend: {
-            fontFamily: {
-              sans: ['"Plus Jakarta Sans"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-              mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace'],
-            },
-            colors: {
-              slate: {
-                850: '#111827',
-                925: '#090d16',
-                950: '#030712',
-              }
-            }
-          }
-        }
-      }
-    </script>
+
+    <!-- PWA: instalacja na ekranie głównym + pełny ekran (standalone) -->
+    <link rel="manifest" href="manifest.webmanifest" />
+    <meta name="theme-color" content="#020617" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="SimpleHome" />
+    <link rel="apple-touch-icon" href="icons/icon-192.png" />
+
+    <!-- Tailwind jest kompilowany do buildu (styles.css → @import "tailwindcss"); CDN usunięty,
+         by panel działał bez internetu (PWA po LAN/ZeroTier). -->
     <!-- Google Fonts & Material Icons -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

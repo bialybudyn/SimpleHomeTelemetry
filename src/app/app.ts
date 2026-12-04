@@ -57,6 +57,12 @@ export class App {
 
   readonly activeTab = signal<'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations'>('dashboard');
 
+  /** Zwijane menu nawigacji na telefonie (hamburger). */
+  readonly mobileMenuOpen = signal<boolean>(false);
+  toggleMobileMenu(): void {
+    this.mobileMenuOpen.update((v) => !v);
+  }
+
   // Stany zwijania pulpitów (Pulpit Zigbee oraz Pulpit Wi-Fi)
   readonly isZigbeeCollapsed = signal<boolean>(this.loadBoolean('z2m_zigbee_collapsed', false));
   readonly isWifiCollapsed = signal<boolean>(this.loadBoolean('z2m_wifi_collapsed', false));
@@ -351,6 +357,7 @@ export class App {
 
   setTab(tab: 'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations'): void {
     this.activeTab.set(tab);
+    this.mobileMenuOpen.set(false);
   }
 
   setZigbeeFilter(filter: 'all' | 'climate' | 'plug' | 'switch' | 'sensor'): void {
