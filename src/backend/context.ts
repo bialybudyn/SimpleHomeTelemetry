@@ -11,12 +11,14 @@ import { Watchdog } from './watchdog';
 import { InverterService } from './inverter/service';
 import { CctvService } from './cctv/service';
 import { RulesService } from './rules/service';
+import { PushService } from './push';
 
 export interface Backend {
   db: Db;
   events: EventBus;
   history: History;
   notifier: Notifier;
+  push: PushService;
   registry: DeviceRegistry;
   z2m: Zigbee2MqttDriver;
   sonoff: SonoffDriver;
@@ -39,7 +41,8 @@ export function createBackend(dbPath = dataPath('simplehome.db')): Backend {
   const db = new Db(dbPath);
   const events = new EventBus();
   const history = new History(db);
-  const notifier = new Notifier(db, events);
+  const push = new PushService(db);
+  const notifier = new Notifier(db, events, push);
   const registry = new DeviceRegistry(db, events, history, notifier);
 
   const mqtt = db.getSetting<MqttSettings>('mqtt', {});
@@ -70,6 +73,7 @@ export function createBackend(dbPath = dataPath('simplehome.db')): Backend {
     events,
     history,
     notifier,
+    push,
     registry,
     z2m,
     sonoff,

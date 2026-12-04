@@ -1,6 +1,7 @@
 import nodemailer from 'nodemailer';
 import type { Db } from './db';
 import type { EventBus } from './events';
+import type { PushService } from './push';
 import type { Device, SystemNotification } from '../app/models/telemetry.models';
 
 export interface NotificationConfig {
@@ -14,6 +15,7 @@ export interface NotificationConfig {
   telegram_enabled: boolean;
   telegram_token: string;
   telegram_chat_id: string;
+  push_enabled: boolean;
 }
 
 const DEFAULT_CONFIG: NotificationConfig = {
@@ -27,6 +29,7 @@ const DEFAULT_CONFIG: NotificationConfig = {
   telegram_enabled: false,
   telegram_token: '',
   telegram_chat_id: '',
+  push_enabled: false,
 };
 
 const SECRET_FIELDS: (keyof NotificationConfig)[] = ['smtp_pass', 'telegram_token'];
@@ -42,6 +45,7 @@ export class Notifier {
   constructor(
     private readonly db: Db,
     private readonly events: EventBus,
+    private readonly push: PushService,
   ) {}
 
   getConfig(): NotificationConfig {
@@ -114,7 +118,7 @@ export class Notifier {
       message,
       timestamp: new Date(now).toISOString(),
     });
-    void this.sendExternal(`${dev.friendly_name}: ${message}`, `Alarm: ${dev.friendly_name}`);
+    void this.sendExternal(`${dev.friendly_name}: ${message}`, `Alarm: ${dev.friendly_name}`, 'critical');
   }
 
   battery(dev: Device, level: number): void {
@@ -132,7 +136,7 @@ export class Notifier {
       message,
       timestamp: new Date(now).toISOString(),
     });
-    void this.sendExternal(message, `Bateria: ${dev.friendly_name}`);
+    void this.sendExternal(message, `Bateria: ${dev.friendly_name}`, 'warning');
   }
 
   /**
@@ -142,7 +146,7 @@ export class Notifier {
   system(type: string, level: SystemNotification['level'], subject: string, message: string): void {
     this.store(null, type, level, message, { device_name: subject });
     this.events.broadcast({ type: 'system_alert', alert_type: type, level, message, timestamp: new Date().toISOString() });
-    void this.sendExternal(message, subject);
+    void this.sendExternal(message, subject, level);
   }
 
   private store(dev: Device | null, type: string, level: string, message: string, extra: Record<string, unknown> = {}): void {
@@ -153,14 +157,17 @@ export class Notifier {
     this.db.sql.exec('DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY id DESC LIMIT 1000)');
   }
 
-  async sendExternal(text: string, subject: string): Promise<void> {
+  async sendExternal(text: string, subject: string, level: SystemNotification['level'] = 'critical'): Promise<void> {
     const cfg = this.getConfig();
+    // Push tylko dla poziomów krytyczny/ostrzeżenie (wybór użytkownika); e-mail/Telegram jak dotąd.
+    const pushOn = cfg.push_enabled && (level === 'critical' || level === 'warning');
     const results = await Promise.allSettled([
       cfg.email_enabled ? this.sendEmail(cfg, subject, text) : Promise.resolve(),
       cfg.telegram_enabled ? this.sendTelegram(cfg, text) : Promise.resolve(),
+      pushOn ? this.push.send({ title: subject, body: text, level, tag: subject }) : Promise.resolve(),
     ]);
     // Nieudana wysyłka nie może przepaść bez śladu — trafia do dziennika usługi (journalctl -u simplehome)
-    const channels = ['e-mail', 'Telegram'];
+    const channels = ['e-mail', 'Telegram', 'push'];
     results.forEach((r, i) => {
       if (r.status === 'rejected') {
         const reason = r.reason instanceof Error ? r.reason.message : String(r.reason);

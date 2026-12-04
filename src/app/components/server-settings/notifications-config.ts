@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject, OnInit, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { MatIconModule } from '@angular/material/icon';
+import { PushClient } from '../../services/push';
 
 interface NotificationConfig {
   email_enabled: boolean;
@@ -30,6 +31,30 @@ interface NotificationConfig {
             <h3 class="text-lg font-bold text-white">Centrum Powiadomień i Alertów</h3>
             <p class="text-xs text-slate-400">Skonfiguruj integrację z serwerem pocztowym SMTP oraz botem komunikatora Telegram, aby otrzymywać alarmy bezpośrednio na telefon.</p>
           </div>
+        </div>
+
+        <!-- Powiadomienia push na tym urządzeniu -->
+        <div class="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3">
+          <div class="flex items-center gap-2">
+            <mat-icon class="text-fuchsia-400">notifications_active</mat-icon>
+            <span class="font-bold text-white">Powiadomienia push na tym urządzeniu</span>
+          </div>
+          <p class="text-xs text-slate-400">Alarmy (krytyczne i ostrzeżenia) przychodzą na ten telefon jako powiadomienie systemowe z wibracją — także gdy apka jest zamknięta. Wymaga zainstalowania panelu jako aplikacji (PWA) i zgody na powiadomienia. Niestandardowego, zapętlonego dźwięku alarmu nie da się wymusić — głośny dźwięk ustaw w Androidzie dla kanału powiadomień tej apki.</p>
+          @if (!push.supported()) {
+            <div class="text-xs text-amber-400">To urządzenie/przeglądarka nie wspiera powiadomień push (albo panel nie działa jako bezpieczny PWA).</div>
+          } @else {
+            <div class="flex flex-wrap items-center gap-2">
+              @if (push.enabled()) {
+                <span class="px-2.5 py-1 rounded-lg bg-emerald-950/50 text-emerald-300 text-xs border border-emerald-800/60 flex items-center gap-1"><mat-icon class="text-sm !w-4 !h-4">check_circle</mat-icon>Włączone na tym urządzeniu</span>
+                <button (click)="testPush()" [disabled]="push.busy()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs cursor-pointer">Wyślij test</button>
+                <button (click)="disablePush()" [disabled]="push.busy()" class="px-3 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900 text-rose-300 text-xs cursor-pointer">Wyłącz</button>
+              } @else {
+                <button (click)="enablePush()" [disabled]="push.busy()" class="px-3 py-2 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-sm font-bold cursor-pointer flex items-center gap-1.5"><mat-icon class="text-sm !w-4 !h-4">notifications_active</mat-icon>{{ push.busy() ? 'Włączanie…' : 'Włącz powiadomienia push' }}</button>
+              }
+            </div>
+            @if (pushMsg()) { <div class="text-xs" [class.text-rose-400]="pushErr()" [class.text-emerald-400]="!pushErr()">{{ pushMsg() }}</div> }
+            @if (push.permission() === 'denied') { <div class="text-xs text-amber-400">Powiadomienia są zablokowane w przeglądarce — odblokuj je dla tej strony w ustawieniach witryny.</div> }
+          }
         </div>
 
         @if (statusMessage()) {
@@ -233,6 +258,9 @@ interface NotificationConfig {
 })
 export class NotificationsConfig implements OnInit {
   private http = inject(HttpClient);
+  readonly push = inject(PushClient);
+  readonly pushMsg = signal<string>('');
+  readonly pushErr = signal<boolean>(false);
 
   readonly emailEnabled = signal<boolean>(false);
   readonly smtpHost = signal<string>('');
@@ -353,5 +381,35 @@ export class NotificationsConfig implements OnInit {
         this.isTestingTelegram.set(false);
       },
     });
+  }
+
+  async enablePush(): Promise<void> {
+    this.pushMsg.set('');
+    const err = await this.push.enable();
+    if (err) {
+      this.pushErr.set(true);
+      this.pushMsg.set(err);
+    } else {
+      this.pushErr.set(false);
+      this.pushMsg.set('Powiadomienia push włączone na tym urządzeniu.');
+    }
+  }
+
+  async disablePush(): Promise<void> {
+    await this.push.disable();
+    this.pushErr.set(false);
+    this.pushMsg.set('Powiadomienia push wyłączone na tym urządzeniu.');
+  }
+
+  async testPush(): Promise<void> {
+    this.pushMsg.set('');
+    try {
+      const sent = await this.push.test();
+      this.pushErr.set(sent === 0);
+      this.pushMsg.set(sent > 0 ? `Wysłano testowe powiadomienie (${sent}).` : 'Brak aktywnych subskrypcji — włącz push najpierw.');
+    } catch {
+      this.pushErr.set(true);
+      this.pushMsg.set('Nie udało się wysłać testu.');
+    }
   }
 }

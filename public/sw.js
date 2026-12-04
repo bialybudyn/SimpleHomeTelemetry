@@ -32,3 +32,31 @@ self.addEventListener('fetch', (e) => {
       .catch(() => caches.match(req).then((hit) => hit || caches.match('/')))
   );
 });
+
+// --- Powiadomienia push ---
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (_) { d = { title: 'SimpleHome', body: e.data ? e.data.text() : '' }; }
+  const title = d.title || 'SimpleHome';
+  e.waitUntil(
+    self.registration.showNotification(title, {
+      body: d.body || '',
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      vibrate: [300, 120, 300],
+      tag: d.tag || 'simplehome',
+      renotify: true,
+      requireInteraction: d.level === 'critical',
+      data: { url: '/' },
+    })
+  );
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((ws) => {
+      for (const w of ws) { if ('focus' in w) return w.focus(); }
+      return clients.openWindow('/');
+    })
+  );
+});
