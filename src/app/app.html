@@ -622,115 +622,112 @@
           </div>
         </div>
       } @else {
-        <!-- Pasek filtrów kategorii urządzeń Zigbee -->
+        <!-- Podzakładki (typy) urządzeń Zigbee: wstępna segregacja wg rodzaju -->
         @if (allZigbeeDevices().length > 0) {
           <div class="flex flex-wrap items-center gap-2 mb-6">
             <button
               (click)="setZigbeeFilter('all')"
-              class="px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer"
+              class="px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer border"
               [class.bg-slate-800]="selectedZigbeeFilter() === 'all'"
               [class.text-white]="selectedZigbeeFilter() === 'all'"
+              [class.border-slate-700]="selectedZigbeeFilter() === 'all'"
               [class.text-slate-400]="selectedZigbeeFilter() !== 'all'"
+              [class.border-transparent]="selectedZigbeeFilter() !== 'all'"
             >
               Wszystkie ({{ allZigbeeDevices().length }})
             </button>
 
-            <button
-              (click)="setZigbeeFilter('climate')"
-              class="px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5"
-              [class.bg-rose-500/20]="selectedZigbeeFilter() === 'climate'"
-              [class.text-rose-300]="selectedZigbeeFilter() === 'climate'"
-              [class.border]="selectedZigbeeFilter() === 'climate'"
-              [class.border-rose-500/30]="selectedZigbeeFilter() === 'climate'"
-              [class.text-slate-400]="selectedZigbeeFilter() !== 'climate'"
-            >
-              <mat-icon class="text-xs !w-3.5 !h-3.5 text-rose-400">thermostat</mat-icon>
-              <span>Głowice TRVZB ({{ zigbeeClimateCount() }})</span>
-            </button>
-
-            <button
-              (click)="setZigbeeFilter('plug')"
-              class="px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5"
-              [class.bg-emerald-500/20]="selectedZigbeeFilter() === 'plug'"
-              [class.text-emerald-300]="selectedZigbeeFilter() === 'plug'"
-              [class.border]="selectedZigbeeFilter() === 'plug'"
-              [class.border-emerald-500/30]="selectedZigbeeFilter() === 'plug'"
-              [class.text-slate-400]="selectedZigbeeFilter() !== 'plug'"
-            >
-              <mat-icon class="text-xs !w-3.5 !h-3.5 text-emerald-400">power</mat-icon>
-              <span>Gniazdka 16A ({{ zigbeePlugCount() }})</span>
-            </button>
-
-            <button
-              (click)="setZigbeeFilter('switch')"
-              class="px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5"
-              [class.bg-cyan-500/20]="selectedZigbeeFilter() === 'switch'"
-              [class.text-cyan-300]="selectedZigbeeFilter() === 'switch'"
-              [class.border]="selectedZigbeeFilter() === 'switch'"
-              [class.border-cyan-500/30]="selectedZigbeeFilter() === 'switch'"
-              [class.text-slate-400]="selectedZigbeeFilter() !== 'switch'"
-            >
-              <mat-icon class="text-xs !w-3.5 !h-3.5 text-cyan-400">toggle_on</mat-icon>
-              <span>Wyłączniki / ZBMINI ({{ zigbeeSwitchCount() }})</span>
-            </button>
-
-            <button
-              (click)="setZigbeeFilter('sensor')"
-              class="px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5"
-              [class.bg-blue-500/20]="selectedZigbeeFilter() === 'sensor'"
-              [class.text-blue-300]="selectedZigbeeFilter() === 'sensor'"
-              [class.border]="selectedZigbeeFilter() === 'sensor'"
-              [class.border-blue-500/30]="selectedZigbeeFilter() === 'sensor'"
-              [class.text-slate-400]="selectedZigbeeFilter() !== 'sensor'"
-            >
-              <mat-icon class="text-xs !w-3.5 !h-3.5 text-blue-400">sensors</mat-icon>
-              <span>Sensory & Radary ({{ zigbeeSensorCount() }})</span>
-            </button>
-          </div>
-        }
-
-        <!-- Siatka kafelków Zigbee z Drag & Drop -->
-        @if (filteredZigbeeDevices().length > 0) {
-          <div
-            cdkDropList
-            cdkDropListOrientation="mixed"
-            (cdkDropListDropped)="onZigbeeDrop($event)"
-            class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5"
-          >
-            @for (device of filteredZigbeeDevices(); track device.ieee_address) {
-              <div
-                cdkDrag
-                [cdkDragData]="device"
-                class="group/card relative rounded-2xl transition-all"
+            @for (g of zigbeeGroups(); track g.key) {
+              <button
+                (click)="setZigbeeFilter(g.key)"
+                class="px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 border"
+                [class.text-slate-400]="selectedZigbeeFilter() !== g.key"
+                [class.border-transparent]="selectedZigbeeFilter() !== g.key"
+                [style.color]="selectedZigbeeFilter() === g.key ? g.color : null"
+                [style.background]="selectedZigbeeFilter() === g.key ? g.color + '22' : null"
+                [style.border-color]="selectedZigbeeFilter() === g.key ? g.color + '55' : null"
               >
-                <!-- Uchwyt drag'n'drop w prawym górnym rogu -->
-                <div
-                  cdkDragHandle
-                  class="absolute top-3.5 right-3.5 z-20 p-1 rounded-md bg-slate-950/90 hover:bg-slate-800 text-slate-500 hover:text-cyan-400 cursor-grab active:cursor-grabbing border border-slate-800 transition-all opacity-0 group-hover/card:opacity-100 shadow-md"
-                  title="Przeciągnij kafelek aby zmienić kolejność"
-                >
-                  <mat-icon class="text-xs !w-3.5 !h-3.5">drag_indicator</mat-icon>
-                </div>
-
-                <app-device-card
-                  [device]="device"
-                  [tempRank]="getTempRank(device.ieee_address)"
-                  (cardClicked)="openAnalytics($event)"
-                  (renameRequested)="openRenameDialog($event)"
-                  (commandRequested)="handleDeviceCommand($event)"
-                  (tuyaQrRequested)="openTuyaQrModal($event)"
-                  (configRequested)="openDeviceConfigModal($event.device, $event.brand)"
-                />
-              </div>
+                <mat-icon class="text-xs !w-3.5 !h-3.5" [style.color]="g.color">{{ g.icon }}</mat-icon>
+                <span>{{ g.label }} ({{ g.devices.length }})</span>
+              </button>
             }
           </div>
-        } @else if (allZigbeeDevices().length > 0) {
-          <div class="text-center py-12 px-4 border border-slate-800 rounded-2xl bg-slate-900/40">
-            <p class="text-xs text-slate-400">Brak urządzeń Zigbee w wybranej kategorii filtra.</p>
-            <button (click)="setZigbeeFilter('all')" class="mt-2 text-xs text-cyan-400 hover:underline cursor-pointer">
-              Pokaż wszystkie urządzenia Zigbee
-            </button>
-          </div>
+
+          <!-- Sekcje per typ urządzenia (segregacja) z Drag & Drop wewnątrz grupy -->
+          @for (group of visibleZigbeeGroups(); track group.key) {
+            <div class="mb-8">
+              <div class="flex items-center gap-2 mb-3">
+                <!-- Nagłówek klikalny: zwijanie / rozwijanie sekcji typu -->
+                <button
+                  (click)="toggleGroupCollapse(group.key)"
+                  class="flex items-center gap-2 min-w-0 cursor-pointer text-left"
+                  [title]="isGroupCollapsed(group.key) ? 'Rozwiń sekcję' : 'Zwiń sekcję'"
+                >
+                  <mat-icon
+                    class="text-sm !w-4 !h-4 text-slate-500 transition-transform duration-200"
+                    [style.transform]="isGroupCollapsed(group.key) ? 'rotate(-90deg)' : 'none'"
+                  >expand_more</mat-icon>
+                  <mat-icon class="text-base !w-4 !h-4" [style.color]="group.color">{{ group.icon }}</mat-icon>
+                  <h3 class="text-sm font-bold text-white tracking-tight truncate">{{ group.label }}</h3>
+                  <span class="text-xs text-slate-500 font-mono shrink-0">({{ group.devices.length }})</span>
+                </button>
+
+                <div class="flex-1 h-px bg-slate-800/70"></div>
+
+                <!-- Przełącznik sortowania sekcji: Ręcznie / Malejąco / Rosnąco -->
+                <button
+                  (click)="cycleGroupSort(group.key)"
+                  class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-[11px] font-semibold text-slate-300 border border-slate-700/70 transition-colors cursor-pointer shrink-0"
+                  [title]="'Sortowanie: ' + groupSortLabel(group.key) + ' — kliknij, aby zmienić (Ręcznie / Malejąco / Rosnąco)'"
+                >
+                  <mat-icon
+                    class="text-xs !w-3.5 !h-3.5"
+                    [style.color]="groupSortMode(group.key) === 'manual' ? null : group.color"
+                  >{{ groupSortIcon(group.key) }}</mat-icon>
+                  <span>{{ groupSortLabel(group.key) }}</span>
+                </button>
+              </div>
+
+              @if (!isGroupCollapsed(group.key)) {
+                <div
+                  cdkDropList
+                  cdkDropListOrientation="mixed"
+                  (cdkDropListDropped)="onZigbeeGroupDrop($event, group.devices)"
+                  class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5"
+                >
+                  @for (device of group.devices; track device.ieee_address) {
+                    <div
+                      cdkDrag
+                      [cdkDragData]="device"
+                      [cdkDragDisabled]="groupSortMode(group.key) !== 'manual'"
+                      class="group/card relative rounded-2xl transition-all"
+                    >
+                      <!-- Uchwyt drag'n'drop (tylko w trybie ręcznym) -->
+                      @if (groupSortMode(group.key) === 'manual') {
+                        <div
+                          cdkDragHandle
+                          class="absolute top-3.5 right-3.5 z-20 p-1 rounded-md bg-slate-950/90 hover:bg-slate-800 text-slate-500 hover:text-cyan-400 cursor-grab active:cursor-grabbing border border-slate-800 transition-all opacity-0 group-hover/card:opacity-100 shadow-md"
+                          title="Przeciągnij kafelek aby zmienić kolejność w tej grupie"
+                        >
+                          <mat-icon class="text-xs !w-3.5 !h-3.5">drag_indicator</mat-icon>
+                        </div>
+                      }
+
+                      <app-device-card
+                        [device]="device"
+                        [tempRank]="getTempRank(device.ieee_address)"
+                        (cardClicked)="openAnalytics($event)"
+                        (renameRequested)="openRenameDialog($event)"
+                        (commandRequested)="handleDeviceCommand($event)"
+                        (tuyaQrRequested)="openTuyaQrModal($event)"
+                        (configRequested)="openDeviceConfigModal($event.device, $event.brand)"
+                      />
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          }
         } @else {
           <!-- Rozbudowany Stan Początkowy / Onboarding po pierwszym uruchomieniu -->
           <div class="p-8 sm:p-10 border border-dashed border-slate-800 rounded-3xl bg-slate-900/50 backdrop-blur-sm space-y-8">

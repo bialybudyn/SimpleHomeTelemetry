@@ -24,6 +24,17 @@ import { WeatherWidget } from './components/weather-widget/weather-widget';
 import { DeviceConfigModal } from './components/device-config-modal/device-config-modal';
 import { AutomationsView } from './components/automations-view/automations-view';
 
+/** Klucze podzakładek (typów) Pulpitu Zigbee. */
+type ZigbeeGroupKey = 'all' | 'climate' | 'sensor' | 'occupancy' | 'contact' | 'water_leak' | 'plug' | 'switch' | 'other';
+
+/** Metadane podgrupy Zigbee (etykieta, ikona, kolor identyfikujący). */
+interface ZigbeeGroupDef {
+  key: Exclude<ZigbeeGroupKey, 'all'>;
+  label: string;
+  icon: string;
+  color: string;
+}
+
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-root',
@@ -68,7 +79,78 @@ export class App {
   readonly isWifiCollapsed = signal<boolean>(this.loadBoolean('z2m_wifi_collapsed', false));
 
   // Filtry kategorii dla Pulpitu Zigbee
-  readonly selectedZigbeeFilter = signal<'all' | 'climate' | 'plug' | 'switch' | 'sensor'>('all');
+  readonly selectedZigbeeFilter = signal<ZigbeeGroupKey>('all');
+
+  /** Definicje podzakładek (typów) Pulpitu Zigbee — kolejność = kolejność sekcji. */
+  readonly zigbeeGroupDefs: ZigbeeGroupDef[] = [
+    { key: 'climate', label: 'Głowice / Termostaty', icon: 'thermostat', color: '#fb7185' },
+    { key: 'sensor', label: 'Temperatura / Wilgotność', icon: 'device_thermostat', color: '#60a5fa' },
+    { key: 'occupancy', label: 'Ruch / Obecność', icon: 'directions_run', color: '#a78bfa' },
+    { key: 'contact', label: 'Okno / Drzwi', icon: 'sensor_door', color: '#fbbf24' },
+    { key: 'water_leak', label: 'Zalanie', icon: 'water_drop', color: '#22d3ee' },
+    { key: 'plug', label: 'Gniazdka', icon: 'power', color: '#34d399' },
+    { key: 'switch', label: 'Przekaźniki / Wyłączniki', icon: 'toggle_on', color: '#38bdf8' },
+    { key: 'other', label: 'Pozostałe', icon: 'category', color: '#94a3b8' },
+  ];
+
+  /** Stan zwinięcia poszczególnych sekcji typów (klucz grupy -> zwinięta?). */
+  readonly zigbeeGroupCollapsed = signal<Record<string, boolean>>(this.loadJson('z2m_zigbee_group_collapsed', {}));
+
+  /** Tryb sortowania w każdej sekcji: 'manual' (Drag&Drop), 'desc' (malejąco), 'asc' (rosnąco). */
+  readonly zigbeeGroupSort = signal<Record<string, 'manual' | 'desc' | 'asc'>>(this.loadJson('z2m_zigbee_group_sort', {}));
+
+  isGroupCollapsed(key: string): boolean {
+    return !!this.zigbeeGroupCollapsed()[key];
+  }
+
+  toggleGroupCollapse(key: string): void {
+    const next = { ...this.zigbeeGroupCollapsed(), [key]: !this.isGroupCollapsed(key) };
+    this.zigbeeGroupCollapsed.set(next);
+    this.saveJson('z2m_zigbee_group_collapsed', next);
+  }
+
+  groupSortMode(key: string): 'manual' | 'desc' | 'asc' {
+    return this.zigbeeGroupSort()[key] || 'manual';
+  }
+
+  /** Przełącza tryb sortowania sekcji: ręcznie -> malejąco -> rosnąco -> ręcznie. */
+  cycleGroupSort(key: string): void {
+    const order: ('manual' | 'desc' | 'asc')[] = ['manual', 'desc', 'asc'];
+    const nextMode = order[(order.indexOf(this.groupSortMode(key)) + 1) % order.length];
+    const next = { ...this.zigbeeGroupSort(), [key]: nextMode };
+    this.zigbeeGroupSort.set(next);
+    this.saveJson('z2m_zigbee_group_sort', next);
+  }
+
+  groupSortIcon(key: string): string {
+    const m = this.groupSortMode(key);
+    return m === 'desc' ? 'south' : m === 'asc' ? 'north' : 'drag_indicator';
+  }
+
+  groupSortLabel(key: string): string {
+    const m = this.groupSortMode(key);
+    return m === 'desc' ? 'Malejąco' : m === 'asc' ? 'Rosnąco' : 'Ręcznie';
+  }
+
+  /** Wartość liczbowa używana do sortowania sekcji wg typu (null = brak, trafia na koniec). */
+  private deviceSortValue(d: Device, key: string): number | null {
+    switch (key) {
+      case 'climate':
+        return d.local_temperature ?? d.last_temperature ?? d.occupied_heating_setpoint ?? null;
+      case 'sensor':
+        return d.last_temperature ?? d.last_humidity ?? null;
+      case 'plug':
+        return d.power ?? null;
+      case 'switch':
+        return d.power ?? (d.state === 'ON' ? 1 : d.state === 'OFF' ? 0 : null);
+      case 'occupancy':
+      case 'contact':
+      case 'water_leak':
+        return d.battery ?? null;
+      default:
+        return d.battery ?? d.linkquality ?? null;
+    }
+  }
 
   // Filtry kategorii dla Pulpitu Wi-Fi
   readonly selectedWifiFilter = signal<'all' | 'plug' | 'switch' | 'fan' | 'climate' | 'sensor'>('all');
@@ -200,39 +282,60 @@ export class App {
     return result;
   });
 
-  readonly filteredZigbeeDevices = computed(() => {
+  /** Mapuje urządzenie na klucz podzakładki (typu). fan/smoke/nieznane -> 'other'. */
+  private zigbeeGroupKey(d: Device): Exclude<ZigbeeGroupKey, 'all'> {
+    const c = d.category || this.inferCategory(d);
+    switch (c) {
+      case 'climate':
+        return 'climate';
+      case 'sensor':
+        return 'sensor';
+      case 'occupancy':
+        return 'occupancy';
+      case 'contact':
+        return 'contact';
+      case 'water_leak':
+        return 'water_leak';
+      case 'plug':
+        return 'plug';
+      case 'switch':
+        return 'switch';
+      default:
+        return 'other';
+    }
+  }
+
+  /** Urządzenia Zigbee pogrupowane wg typu (tylko niepuste grupy), w kolejności zigbeeGroupDefs
+   *  i z zachowaniem kolejności Drag & Drop wewnątrz grupy. */
+  readonly zigbeeGroups = computed(() => {
     const list = this.sortedZigbeeDevices();
-    const filter = this.selectedZigbeeFilter();
-    if (filter === 'all') return list;
-
-    return list.filter((d) => {
-      const cat = d.category || this.inferCategory(d);
-      if (filter === 'climate') return cat === 'climate';
-      if (filter === 'plug') return cat === 'plug';
-      if (filter === 'switch') return cat === 'switch';
-      if (filter === 'sensor') return cat === 'sensor' || cat === 'contact' || cat === 'occupancy' || cat === 'water_leak' || cat === 'smoke';
-      return true;
-    });
+    const sortModes = this.zigbeeGroupSort();
+    return this.zigbeeGroupDefs
+      .map((def) => {
+        let devices = list.filter((d) => this.zigbeeGroupKey(d) === def.key);
+        const mode = sortModes[def.key] || 'manual';
+        if (mode === 'desc' || mode === 'asc') {
+          devices = [...devices].sort((a, b) => {
+            const va = this.deviceSortValue(a, def.key);
+            const vb = this.deviceSortValue(b, def.key);
+            if (va === null && vb === null) return 0;
+            if (va === null) return 1; // brak wartości na koniec
+            if (vb === null) return -1;
+            return mode === 'desc' ? vb - va : va - vb;
+          });
+        }
+        return { ...def, devices };
+      })
+      .filter((g) => g.devices.length > 0);
   });
 
-  // Liczniki kategorii Zigbee
-  readonly zigbeeClimateCount = computed(() => {
-    return this.allZigbeeDevices().filter((d) => (d.category || this.inferCategory(d)) === 'climate').length;
-  });
-
-  readonly zigbeePlugCount = computed(() => {
-    return this.allZigbeeDevices().filter((d) => (d.category || this.inferCategory(d)) === 'plug').length;
-  });
-
-  readonly zigbeeSwitchCount = computed(() => {
-    return this.allZigbeeDevices().filter((d) => (d.category || this.inferCategory(d)) === 'switch').length;
-  });
-
-  readonly zigbeeSensorCount = computed(() => {
-    return this.allZigbeeDevices().filter((d) => {
-      const c = d.category || this.inferCategory(d);
-      return c === 'sensor' || c === 'contact' || c === 'occupancy' || c === 'water_leak' || c === 'smoke';
-    }).length;
+  /** Które grupy pokazać: wszystkie (segregacja na sekcje) albo tylko wybrana podzakładka. */
+  readonly visibleZigbeeGroups = computed(() => {
+    const f = this.selectedZigbeeFilter();
+    const groups = this.zigbeeGroups();
+    if (f === 'all') return groups;
+    const match = groups.filter((g) => g.key === f);
+    return match.length > 0 ? match : groups; // wybrana grupa zniknęła -> pokaż wszystkie
   });
 
   // --- PULPIT WI-FI: Urządzenia i Kolejność Drag & Drop ---
@@ -323,6 +426,20 @@ export class App {
     this.saveOrder('z2m_zigbee_custom_order', newOrder);
   }
 
+  /** Drag & Drop wewnątrz jednej podgrupy typu: zmienia kolejność w obrębie grupy,
+   *  nie ruszając pozycji urządzeń z pozostałych grup w globalnej kolejności. */
+  onZigbeeGroupDrop(event: CdkDragDrop<Device[]>, groupDevices: Device[]): void {
+    const subset = [...groupDevices];
+    moveItemInArray(subset, event.previousIndex, event.currentIndex);
+    const ids = new Set(groupDevices.map((d) => d.ieee_address));
+    let i = 0;
+    const newOrder = this.sortedZigbeeDevices().map((d) =>
+      ids.has(d.ieee_address) ? subset[i++].ieee_address : d.ieee_address,
+    );
+    this.zigbeeCustomOrder.set(newOrder);
+    this.saveOrder('z2m_zigbee_custom_order', newOrder);
+  }
+
   resetZigbeeOrder(): void {
     this.zigbeeCustomOrder.set([]);
     this.saveOrder('z2m_zigbee_custom_order', []);
@@ -360,7 +477,7 @@ export class App {
     this.mobileMenuOpen.set(false);
   }
 
-  setZigbeeFilter(filter: 'all' | 'climate' | 'plug' | 'switch' | 'sensor'): void {
+  setZigbeeFilter(filter: ZigbeeGroupKey): void {
     this.selectedZigbeeFilter.set(filter);
   }
 
@@ -447,6 +564,25 @@ export class App {
     if (!isPlatformBrowser(this.platformId)) return;
     try {
       localStorage.setItem(key, String(val));
+    } catch {
+      // ignore
+    }
+  }
+
+  private loadJson<T>(key: string, fallback: T): T {
+    if (!isPlatformBrowser(this.platformId)) return fallback;
+    try {
+      const data = localStorage.getItem(key);
+      return data ? (JSON.parse(data) as T) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  private saveJson(key: string, val: unknown): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    try {
+      localStorage.setItem(key, JSON.stringify(val));
     } catch {
       // ignore
     }
