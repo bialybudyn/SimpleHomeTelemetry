@@ -39,7 +39,15 @@ if (config.tlsCert && config.tlsKey) {
 }
 
 if (config.panelPassword) {
-  app.use(basicAuthMiddleware(config.panelUser, config.panelPassword));
+  const auth = basicAuthMiddleware(config.panelUser, config.panelPassword);
+  // Publiczne zasoby PWA bez logowania: Chrome sprawdzając instalowalność pobiera manifest i
+  // ikony BEZ poświadczeń — przy 401 uznaje aplikację za nieinstalowalną. To statyczne,
+  // niewrażliwe pliki, więc wpuszczamy je przed autoryzacją. Reszta (panel, API) dalej chroniona.
+  const publicPwa = new Set(['/manifest.webmanifest', '/sw.js', '/favicon.ico', '/simplehome-ca.crt']);
+  app.use((req, res, next) => {
+    if (publicPwa.has(req.path) || req.path.startsWith('/icons/')) return next();
+    return auth(req, res, next);
+  });
 } else if (runBackend) {
   console.warn('[AUTH] PANEL_PASSWORD nie jest ustawione — panel jest dostępny bez logowania dla całej sieci.');
 }
