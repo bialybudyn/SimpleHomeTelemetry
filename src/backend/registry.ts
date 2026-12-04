@@ -113,6 +113,12 @@ export class DeviceRegistry {
   applyState(id: string, state: Record<string, unknown>, opts: { cached?: boolean; seenAt?: string } = {}): Device | undefined {
     const dev = this.devices.get(id);
     if (!dev) return undefined;
+    // SONOFF BASIC-ZB1GSP (i pokrewne gniazdka/styczniki) raportują licznik energii jako
+    // `total_energy`, a model (kafelek, energy-monitor, historia) używa pola `energy`.
+    // Normalizujemy raz, żeby licznik kWh faktycznie się liczył zamiast zostawać na 0.
+    if (state['energy'] === undefined && typeof state['total_energy'] === 'number') {
+      state = { ...state, energy: state['total_energy'] as number };
+    }
     dev.raw_state = { ...(dev.raw_state ?? {}), ...state };
     applyFlatFields(dev, state);
     if (opts.cached) {
