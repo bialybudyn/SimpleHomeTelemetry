@@ -41,17 +41,17 @@ mat-icon {
 }
 
 /* Angular Material nadaje .mat-icon { overflow:hidden; display:inline-block; width/height:24px }
-   o wyższej specyficzności niż selektor elementu — glif bywa wtedy przycięty, zwłaszcza w
-   wymuszonych boksach (!w-4 !h-4 itp.). Wymuszamy brak przycinania i centrowanie glifu w boksie,
-   bez zmiany jego rozmiaru (szerokość/wysokość dalej ustawia Tailwind). */
-mat-icon.mat-icon,
-.material-icons {
-  overflow: visible !important;
-}
+   o wyższej specyficzności niż selektor elementu. Efekt: glif pozycjonowany do linii bazowej był
+   przycinany u góry. Naprawa: centrujemy glif (inline-flex) — to usuwa ścinanie — i pozwalamy
+   boksowi dopasować się do glifu (width/height:auto), więc duże ikony też się mieszczą. Tailwind
+   (!w-4 itp.) dalej może wymusić rozmiar; overflow:hidden zostaje, by glif nie wylewał się na tekst. */
 mat-icon.mat-icon {
   display: inline-flex !important;
   align-items: center;
   justify-content: center;
+  width: auto;
+  height: auto;
+  overflow: hidden;
 }
 
 @layer base {
