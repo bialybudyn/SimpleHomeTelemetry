@@ -58,6 +58,13 @@ mat-icon.mat-icon {
   :root {
     color-scheme: dark;
   }
+  /* Przeglądarki nadają <fieldset> domyślne min-inline-size: min-content, przez co
+     fieldset rozpycha się do szerokości najszerszego dziecka (np. tabeli harmonogramu
+     falownika) i na mobile wypycha kartę oraz całą stronę poza ekran, omijając
+     overflow-x-auto wewnątrz. Zerujemy min-width, żeby overflow-x-auto znów działał. */
+  fieldset {
+    min-width: 0;
+  }
 }
 
 /* Custom pulse keyframe for live telemetry card update */
