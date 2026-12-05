@@ -189,7 +189,7 @@ export class Weather {
   readonly selectedTypeFilter = signal<'all' | 'city' | 'synop' | 'meteo'>('all');
 
   // Aktywnie wybrana lokalizacja
-  readonly selectedLocationId = signal<string>('city_warszawa');
+  readonly selectedLocationId = signal<string>(this.loadStored('imgw_selected_location', 'city_warszawa'));
   readonly selectedLocationDetails = signal<WeatherLocationDetails | null>(null);
   readonly isLoadingDetails = signal<boolean>(false);
 
@@ -214,6 +214,9 @@ export class Weather {
   // Historia godzinowa
   readonly stationHistory = signal<ImgwHourlyPoint[]>([]);
   readonly isLoadingHistory = signal<boolean>(false);
+
+  // Realna historia temperatury wybranego czujnika domowego (tylko zarejestrowane pomiary, 24 h)
+  readonly sensorHistory = signal<{ ts: number; temperature: number }[]>([]);
 
   // Ulubione stacje synoptyczne
   readonly favoriteStationIds = signal<string[]>(['12375', '12566', '12500', '12160', '12295']);
@@ -357,7 +360,7 @@ export class Weather {
   }
 
   // Wybrany czujnik domowy do porównania
-  readonly comparisonSensorIeee = signal<string | null>(null);
+  readonly comparisonSensorIeee = signal<string | null>(this.loadStored<string | null>('imgw_comparison_sensor', null));
 
   // Obliczona wybrana lokalizacja
   readonly selectedLocation = computed<WeatherLocation | null>(() => {
@@ -546,19 +549,22 @@ export class Weather {
       this.loadHydroStations();
       this.loadMeteoStations();
 
-      // Automatyczny wybór pierwszego sensora temperatury do porównania
+      // Automatyczny wybór pierwszego sensora temperatury do porównania (o ile nic nie zapamiętano)
       setTimeout(() => {
         const sensors = this.temperatureSensors();
         if (sensors.length > 0 && !this.comparisonSensorIeee()) {
           this.comparisonSensorIeee.set(sensors[0].ieee_address);
+          this.saveStored('imgw_comparison_sensor', sensors[0].ieee_address);
         }
+        this.loadSensorHistory();
       }, 1500);
 
-      // Odświeżanie danych co 5 minut
+      // Odświeżanie danych co 5 minut (w tym realna historia czujnika)
       setInterval(() => {
         this.loadLocations(false);
         this.loadLocationDetails(this.selectedLocationId());
         this.loadWarnings();
+        this.loadSensorHistory();
       }, 5 * 60 * 1000);
     }
   }
@@ -595,6 +601,7 @@ export class Weather {
   selectLocation(locationId: string): void {
     if (!locationId) return;
     this.selectedLocationId.set(locationId);
+    this.saveStored('imgw_selected_location', locationId);
     this.isWarningAlertDismissed.set(false);
 
     const loc = this.locations().find((l) => l.id === locationId);
@@ -792,6 +799,52 @@ export class Weather {
 
   setComparisonSensor(ieee: string): void {
     this.comparisonSensorIeee.set(ieee);
+    this.saveStored('imgw_comparison_sensor', ieee);
+    this.loadSensorHistory();
+  }
+
+  /** Pobiera realną historię temperatury wybranego czujnika (24 h) — tylko zarejestrowane pomiary. */
+  loadSensorHistory(): void {
+    const ieee = this.comparisonSensorIeee();
+    if (!ieee || !isPlatformBrowser(this.platformId)) {
+      this.sensorHistory.set([]);
+      return;
+    }
+    this.http
+      .get<{ history: { timestamp: string; temperature: number | null }[] }>(
+        `/api/devices/${encodeURIComponent(ieee)}/history?range=24h`,
+      )
+      .subscribe({
+        next: (res) => {
+          const pts = Array.isArray(res?.history) ? res.history : [];
+          const out = pts
+            .filter((p) => p.temperature !== null && p.temperature !== undefined && !isNaN(Number(p.temperature)))
+            .map((p) => ({ ts: Date.parse(p.timestamp), temperature: Number(p.temperature) }))
+            .filter((p) => !isNaN(p.ts))
+            .sort((a, b) => a.ts - b.ts);
+          this.sensorHistory.set(out);
+        },
+        error: () => this.sensorHistory.set([]),
+      });
+  }
+
+  private loadStored<T extends string | null>(key: string, fallback: T): T {
+    if (!isPlatformBrowser(this.platformId)) return fallback;
+    try {
+      const v = localStorage.getItem(key);
+      return v !== null ? (v as T) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  private saveStored(key: string, val: string): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    try {
+      localStorage.setItem(key, val);
+    } catch {
+      // ignore
+    }
   }
 
   private loadSavedFavorites(): void {

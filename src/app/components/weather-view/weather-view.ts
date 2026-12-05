@@ -773,9 +773,10 @@ export class WeatherView implements OnDestroy {
       const canvasEl = this.chartCanvas()?.nativeElement;
       const showSensor = this.showSensorOnChart();
       const delta = this.weather.deltaInfo();
+      const sensorHist = this.weather.sensorHistory();
 
       if (canvasEl && Array.isArray(history) && history.length > 0 && isPlatformBrowser(this.platformId)) {
-        this.renderWeatherChart(canvasEl, history, showSensor, delta.sensorTemp);
+        this.renderWeatherChart(canvasEl, history, showSensor, delta.sensorTemp, sensorHist);
       }
     });
   }
@@ -910,6 +911,7 @@ export class WeatherView implements OnDestroy {
     history: ImgwHourlyPoint[],
     showSensor: boolean,
     sensorTemp?: number | null,
+    sensorHistory: { ts: number; temperature: number }[] = [],
   ): void {
     if (this.chartInstance) {
       this.chartInstance.destroy();
@@ -935,24 +937,49 @@ export class WeatherView implements OnDestroy {
       },
     ];
 
-    if (showSensor && sensorTemp !== null && sensorTemp !== undefined) {
-      const sensorVal = Math.round(Number(sensorTemp) * 10) / 10;
-      const sensorData = history.map(() => sensorVal);
+    if (showSensor) {
+      // Nanosimy TYLKO realnie zarejestrowane pomiary czujnika na godziny wykresu.
+      // Dodatkowo bieżący odczyt jako punkt „teraz", by wykres nie zostawał za telemetrią.
+      const samples = [...sensorHistory];
+      if (sensorTemp !== null && sensorTemp !== undefined && !isNaN(Number(sensorTemp))) {
+        samples.push({ ts: Date.now(), temperature: Number(sensorTemp) });
+      }
 
-      const sensorName = this.weather.selectedSensor()?.friendly_name || 'Czujnik domowy';
-      datasets.push({
-        label: `Dom: ${sensorName} (°C)`,
-        data: sensorData,
-        borderColor: '#f59e0b', // amber-500
-        backgroundColor: 'rgba(245, 158, 11, 0.08)',
-        borderWidth: 2,
-        borderDash: [5, 4],
-        tension: 0.3,
-        fill: false,
-        pointRadius: 2.5,
-        pointHoverRadius: 5,
-        pointBackgroundColor: '#f59e0b',
+      const TOL = 35 * 60 * 1000; // dopasowanie pomiaru do godziny w oknie +/- 35 min
+      const sensorData: (number | null)[] = history.map((h) => {
+        const t = Date.parse(h.timestamp);
+        if (isNaN(t) || samples.length === 0) return null;
+        let best: { ts: number; temperature: number } | null = null;
+        let bestDiff = Infinity;
+        for (const s of samples) {
+          const diff = Math.abs(s.ts - t);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            best = s;
+          }
+        }
+        if (!best || bestDiff > TOL) return null; // brak realnego pomiaru dla tej godziny -> luka
+        return Math.round(best.temperature * 10) / 10;
       });
+
+      // Pokaż serię tylko, gdy istnieje choć jeden realny pomiar (bez sztucznej płaskiej linii).
+      if (sensorData.some((v) => v !== null)) {
+        const sensorName = this.weather.selectedSensor()?.friendly_name || 'Czujnik domowy';
+        datasets.push({
+          label: `Dom: ${sensorName} (°C)`,
+          data: sensorData,
+          borderColor: '#f59e0b', // amber-500
+          backgroundColor: 'rgba(245, 158, 11, 0.08)',
+          borderWidth: 2,
+          borderDash: [5, 4],
+          tension: 0.3,
+          fill: false,
+          spanGaps: false, // nie łącz linii przez luki (godziny bez pomiaru)
+          pointRadius: 2.5,
+          pointHoverRadius: 5,
+          pointBackgroundColor: '#f59e0b',
+        });
+      }
     }
 
     this.chartInstance = new Chart(canvas, {
