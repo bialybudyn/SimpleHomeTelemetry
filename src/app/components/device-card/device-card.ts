@@ -2,15 +2,18 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
   inject,
   input,
   output,
   signal,
+  untracked,
 } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
 import { Device, DeviceCategory } from '../../models/telemetry.models';
 import { formatEuropeanDateTime, formatEuropeanDate, format24hTime } from '../../utils/date-format';
 import { Telemetry } from '../../services/telemetry';
+import { CctvCameras } from '../../services/cctv-cameras';
 import { flattenExposes } from '../../../backend/state-mapper';
 
 @Component({
@@ -1284,6 +1287,34 @@ import { flattenExposes } from '../../../backend/state-mapper';
             </div>
           }
 
+          <!-- Kamera CCTV pokazywana w okienku na Pulpicie po wykryciu ruchu -->
+          @if (category() === 'occupancy') {
+            <div class="flex items-center justify-between gap-2 pt-1">
+              <span class="text-[11px] font-bold text-slate-400 flex items-center gap-1.5 shrink-0">
+                <mat-icon class="text-sm !w-4 !h-4" [class.text-rose-400]="!!device().motion_camera_id" [class.text-slate-500]="!device().motion_camera_id">videocam</mat-icon>
+                <span>Kamera przy ruchu</span>
+              </span>
+              @if (cameras().length > 0 || device().motion_camera_id) {
+                <select
+                  (click)="$event.stopPropagation()"
+                  (change)="setMotionCamera($any($event.target).value)"
+                  class="min-w-0 max-w-[60%] px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-white focus:outline-none focus:border-rose-500 cursor-pointer"
+                  title="Po wykryciu ruchu na Pulpicie otworzy się okienko z podglądem tej kamery"
+                >
+                  <option value="" [selected]="!device().motion_camera_id">— brak —</option>
+                  @for (c of cameras(); track c.id) {
+                    <option [value]="c.id" [selected]="device().motion_camera_id === c.id">{{ c.name }}{{ c.enabled ? '' : ' (wyłączona)' }}</option>
+                  }
+                  @if (device().motion_camera_id && !assignedCameraKnown()) {
+                    <option [value]="device().motion_camera_id" selected>(usunięta kamera)</option>
+                  }
+                </select>
+              } @else {
+                <span class="text-[10px] text-slate-500 italic text-right">dodaj kamerę w zakładce CCTV</span>
+              }
+            </div>
+          }
+
           <!-- Zaawansowana konfiguracja dla przekaźnika DIN 32A (BASIC-ZB1GSP) -->
           @if (isHighPowerSwitch()) {
             <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800/80 space-y-3 pt-2 mt-2">
@@ -1465,6 +1496,9 @@ import { flattenExposes } from '../../../backend/state-mapper';
 })
 export class DeviceCard {
   private readonly telemetry = inject(Telemetry);
+  private readonly cctvCameras = inject(CctvCameras);
+  /** Kamery CCTV do przypisania czujnikowi ruchu (lista pobierana raz dla wszystkich kafelków). */
+  readonly cameras = this.cctvCameras.cameras;
   readonly device = input.required<Device>();
   readonly tempRank = input<'max' | 'min' | null>(null);
   readonly cardClicked = output<Device>();
@@ -1559,6 +1593,22 @@ export class DeviceCard {
     const d = this.device();
     return !!(d.smoke_alarm || d.smoke_status === 'alarm');
   });
+
+  readonly assignedCameraKnown = computed(() => {
+    const id = this.device().motion_camera_id;
+    return !id || this.cameras().some((c) => c.id === id);
+  });
+
+  private readonly loadCameras = effect(() => {
+    if (this.category() === 'occupancy') untracked(() => void this.cctvCameras.load());
+  });
+
+  setMotionCamera(cameraId: string): void {
+    this.commandRequested.emit({
+      device: this.device(),
+      command: { motion_camera_id: cameraId || null },
+    });
+  }
 
   toggleAlarmState(feature: string, event: MouseEvent): void {
     event.stopPropagation();

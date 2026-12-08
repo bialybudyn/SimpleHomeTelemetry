@@ -433,6 +433,11 @@
 
   <!-- ZAKŁADKA 1: PULPIT NA ŻYWO (DASHBOARD) -->
   @if (activeTab() === 'dashboard') {
+    <!-- Okienka kamer otwierane przez czujniki ruchu z przypisaną kamerą -->
+    @defer (on idle) {
+      <app-motion-camera-popups />
+    }
+
     <!-- PASEK STANU USŁUG (Mosquitto + Zigbee2MQTT) -->
     <div class="mb-6 p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs font-mono">
       <!-- 1. Mosquitto MQTT -->

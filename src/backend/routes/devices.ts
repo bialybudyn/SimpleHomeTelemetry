@@ -72,6 +72,13 @@ export function devicesRouter(b: Backend): Router {
     // Ustawienia alarmów należą do panelu — zapisujemy je lokalnie
     const panelPatch: Record<string, unknown> = {};
     for (const k of PANEL_SETTING_KEYS) if (command[k] !== undefined) panelPatch[k] = command[k];
+    if ('motion_camera_id' in panelPatch) {
+      const cam = panelPatch['motion_camera_id'];
+      if (cam !== null && (typeof cam !== 'string' || cam.length > 100)) {
+        return void res.status(400).json({ status: 'error', detail: 'Nieprawidłowa kamera.' });
+      }
+      if (cam === '') panelPatch['motion_camera_id'] = null;
+    }
     if (Object.keys(panelPatch).length > 0) b.registry.upsert(dev.ieee_address, panelPatch as Partial<Device>);
 
     const deviceCommand = Object.fromEntries(Object.entries(command).filter(([k]) => !(k in panelPatch)));

@@ -1,0 +1,44 @@
+import { Injectable, PLATFORM_ID, inject, signal } from '@angular/core';
+import { isPlatformBrowser } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
+import { firstValueFrom } from 'rxjs';
+
+/** Kamera CCTV tak, jak widzi ją przeglądarka (adresy z ukrytym hasłem). */
+export interface CctvCamera {
+  id: string;
+  name: string;
+  url: string;
+  sub_url: string;
+  enabled: boolean;
+}
+
+/** Lista kamer CCTV wspólna dla Pulpitu (przypisanie do czujników ruchu) i okienek podglądu. */
+@Injectable({ providedIn: 'root' })
+export class CctvCameras {
+  private readonly http = inject(HttpClient);
+  private readonly browser = isPlatformBrowser(inject(PLATFORM_ID));
+  readonly cameras = signal<CctvCamera[]>([]);
+  private loading: Promise<void> | null = null;
+  private loadedAt = 0;
+
+  /** Pobiera listę (najwyżej raz na minutę, chyba że `force`). */
+  load(force = false): Promise<void> {
+    if (!this.browser) return Promise.resolve();
+    if (this.loading) return this.loading;
+    if (!force && this.loadedAt && Date.now() - this.loadedAt < 60_000) return Promise.resolve();
+    this.loading = firstValueFrom(this.http.get<{ cameras: CctvCamera[] }>('/api/cctv'))
+      .then((res) => {
+        this.cameras.set(res.cameras ?? []);
+        this.loadedAt = Date.now();
+      })
+      .catch(() => undefined)
+      .finally(() => (this.loading = null));
+    return this.loading;
+  }
+
+  /** Zakładka CCTV zmieniła listę — reszta panelu dostaje ją od razu. */
+  set(list: CctvCamera[]): void {
+    this.cameras.set(list);
+    this.loadedAt = Date.now();
+  }
+}

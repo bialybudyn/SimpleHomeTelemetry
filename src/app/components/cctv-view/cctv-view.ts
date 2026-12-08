@@ -15,23 +15,8 @@ import { HttpClient } from '@angular/common/http';
 import { MatIconModule } from '@angular/material/icon';
 import { firstValueFrom } from 'rxjs';
 import { CctvPlayers, CctvStreamCanvas } from './cctv-players';
-
-interface Camera {
-  id: string;
-  name: string;
-  url: string;
-  sub_url: string;
-  enabled: boolean;
-}
-
-type Quality = 'sub' | 'main';
-
-interface StreamStatus {
-  state: 'idle' | 'starting' | 'live' | 'error';
-  error: string | null;
-  viewers: number;
-  fps: number;
-}
+import { CctvClient, type CctvQuality as Quality, type CctvStreamStatus as StreamStatus } from './cctv-client';
+import { CctvCameras, type CctvCamera as Camera } from '../../services/cctv-cameras';
 
 interface Draft {
   id: string | null;
@@ -226,20 +211,16 @@ export class CctvView implements OnDestroy {
   readonly testImage = signal<string | null>(null);
   readonly message = signal<{ text: string; ok: boolean } | null>(null);
   readonly zoomedId = signal<string | null>(null);
-  readonly socketState = signal<'connecting' | 'open' | 'closed'>('connecting');
   private readonly hidden = signal(false);
 
   /** Odtwarzacze strumieni: równe tempo wyświetlania mimo nierównego przychodzenia klatek. */
   private readonly players = inject(CctvPlayers);
-  private readonly status = signal<Record<string, Partial<Record<Quality, StreamStatus>>>>({});
-  private readonly errors = signal<Record<string, string>>({});
+  private readonly client = new CctvClient(this.players);
+  readonly socketState = this.client.socketState;
+  /** Lista kamer dla reszty panelu (przypisanie kamer do czujników ruchu). */
+  private readonly shared = inject(CctvCameras);
 
-  private ws: WebSocket | null = null;
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private reconnectDelay = 1000;
-  private destroyed = false;
   private messageTimer: ReturnType<typeof setTimeout> | null = null;
-  private readonly decoder = new TextDecoder();
   private readonly onVisibility = () => this.hidden.set(document.hidden);
 
   readonly grid = computed<(Camera | null)[]>(() => {
@@ -264,21 +245,24 @@ export class CctvView implements OnDestroy {
     if (!this.browser) return;
     document.addEventListener('visibilitychange', this.onVisibility);
     void this.load();
-    this.connect();
+    this.client.connect();
     effect(() => {
       const streams = this.wanted();
       // Bez śledzenia klatek: inaczej każda klatka wysyłałaby subskrypcję od nowa
-      untracked(() => this.sendSubscription(streams));
+      untracked(() => this.client.subscribe(streams));
+    });
+    // Zmiany listy kamer widzi też Pulpit (wybór kamery przy czujniku ruchu)
+    effect(() => {
+      const list = this.cameras();
+      untracked(() => this.shared.set(list));
     });
   }
 
   ngOnDestroy(): void {
-    this.destroyed = true;
     if (!this.browser) return;
     document.removeEventListener('visibilitychange', this.onVisibility);
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     if (this.messageTimer) clearTimeout(this.messageTimer);
-    this.ws?.close();
+    this.client.close();
   }
 
   @HostListener('document:keydown', ['$event'])
@@ -292,15 +276,15 @@ export class CctvView implements OnDestroy {
   // --- podgląd ---
 
   isLive(id: string, q: Quality): boolean {
-    return this.players.live().has(`${id}:${q}`);
+    return this.client.isLive(id, q);
   }
 
   statusOf(id: string, q: Quality): StreamStatus | undefined {
-    return this.status()[id]?.[q];
+    return this.client.statusOf(id, q);
   }
 
   errorOf(id: string, q: Quality): string | null {
-    return this.errors()[`${id}:${q}`] ?? (this.statusOf(id, q)?.state === 'error' ? this.statusOf(id, q)?.error ?? null : null);
+    return this.client.errorOf(id, q);
   }
 
   zoom(c: Camera): void {
@@ -316,57 +300,6 @@ export class CctvView implements OnDestroy {
     if (list.length === 0) return;
     const i = list.findIndex((c) => c.id === this.zoomedId());
     this.zoomedId.set(list[(i + dir + list.length) % list.length].id);
-  }
-
-  private connect(): void {
-    if (this.destroyed) return;
-    this.socketState.set('connecting');
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${location.host}/ws/cctv`);
-    ws.binaryType = 'arraybuffer';
-    this.ws = ws;
-    ws.onopen = () => {
-      this.socketState.set('open');
-      this.reconnectDelay = 1000;
-      this.sendSubscription(this.wanted());
-    };
-    ws.onmessage = (ev) => (typeof ev.data === 'string' ? this.onStatus(ev.data) : this.onFrame(ev.data as ArrayBuffer));
-    ws.onclose = () => {
-      if (this.ws !== ws) return;
-      this.ws = null;
-      this.socketState.set('closed');
-      if (this.destroyed) return;
-      this.reconnectTimer = setTimeout(() => this.connect(), this.reconnectDelay);
-      this.reconnectDelay = Math.min(15_000, this.reconnectDelay * 2);
-    };
-  }
-
-  private sendSubscription(streams: { id: string; quality: Quality }[]): void {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ type: 'subscribe', streams }));
-    // Odtwarzacze strumieni, których już nie oglądamy, nie są potrzebne
-    this.players.keep(new Set(streams.map((s) => `${s.id}:${s.quality}`)));
-  }
-
-  private onFrame(buf: ArrayBuffer): void {
-    const bytes = new Uint8Array(buf);
-    const idLen = bytes[0];
-    if (bytes.length < idLen + 3) return;
-    const id = this.decoder.decode(bytes.subarray(1, 1 + idLen));
-    const q: Quality = bytes[1 + idLen] === 1 ? 'main' : 'sub';
-    const key = `${id}:${q}`;
-    if (!this.wanted().some((s) => s.id === id && s.quality === q)) return;
-    this.players.push(key, new Blob([bytes.subarray(2 + idLen)], { type: 'image/jpeg' }));
-  }
-
-  private onStatus(text: string): void {
-    try {
-      const msg = JSON.parse(text) as { type?: string; streams?: Record<string, Partial<Record<Quality, StreamStatus>>>; errors?: Record<string, string> };
-      if (msg.type !== 'status') return;
-      this.status.set(msg.streams ?? {});
-      this.errors.set(msg.errors ?? {});
-    } catch {
-      // pomijamy
-    }
   }
 
   // --- konfiguracja ---
@@ -417,7 +350,7 @@ export class CctvView implements OnDestroy {
       this.flash(d.id ? 'Zapisano zmiany kamery.' : 'Dodano kamerę.', true);
       this.resetDraft();
       // Zmieniony adres: serwer zamknął stary strumień, więc zapisujemy się od nowa
-      this.sendSubscription(this.wanted());
+      this.client.resubscribe();
     } catch (err) {
       this.flash(this.errorText(err), false);
     } finally {

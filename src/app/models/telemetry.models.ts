@@ -183,6 +183,8 @@ export interface Device {
   motion_alarm_enabled?: boolean | null;
   contact_alarm_enabled?: boolean | null;
   water_alarm_enabled?: boolean | null;
+  /** Kamera CCTV (id) otwierana w okienku na Pulpicie, gdy czujnik ruchu wykryje ruch. */
+  motion_camera_id?: string | null;
 }
 
 export interface TelemetryPoint {

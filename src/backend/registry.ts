@@ -35,6 +35,8 @@ const SECRET_FIELDS = ['local_key', 'sonoff_api_key'] as const;
 export const PANEL_SETTING_KEYS = [
   'temp_alarm_enabled', 'temp_alarm_min', 'temp_alarm_max',
   'motion_alarm_enabled', 'contact_alarm_enabled', 'water_alarm_enabled',
+  // Kamera CCTV pokazywana w okienku na Pulpicie, gdy czujnik wykryje ruch
+  'motion_camera_id',
 ] as const;
 
 const BATTERY_ALERT_LEVEL = 15;
