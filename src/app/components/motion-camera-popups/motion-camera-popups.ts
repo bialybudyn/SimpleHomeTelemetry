@@ -22,8 +22,6 @@ import type { Device } from '../../models/telemetry.models';
 const MAX_POPUPS = 4;
 /** Okienko znika po tylu ms od końca ruchu (gdy wszystkie jego czujniki zgłoszą brak ruchu). */
 const CLOSE_AFTER_MS = 30_000;
-/** Ruch zgłoszony przed otwarciem Pulpitu pokazujemy tylko, gdy jest świeży. */
-const FRESH_MOTION_MS = 2 * 60_000;
 
 interface Popup {
   cameraId: string;
@@ -39,7 +37,8 @@ interface Popup {
 /**
  * Okienka podglądu kamer na Pulpicie: gdy czujnik ruchu z przypisaną kamerą wykryje ruch,
  * w rogu ekranu otwiera się mały podgląd (strumień pomocniczy). Kliknięcie powiększa go na cały
- * ekran (strumień główny). Okienko zamyka się samo 30 s po ustaniu ruchu albo krzyżykiem.
+ * ekran (strumień główny). Okienko jest widoczne, dopóki czujnik pokazuje ruch, i zamyka się samo
+ * 30 s po jego ustaniu albo krzyżykiem (wtedy wraca dopiero przy następnym wykryciu ruchu).
  */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -172,6 +171,8 @@ export class MotionCameraPopups implements OnDestroy {
 
   /** Poprzedni stan ruchu każdego czujnika — okienko otwiera dopiero zmiana na „ruch”. */
   private readonly lastMotion = new Map<string, boolean>();
+  /** Kamery zamknięte krzyżykiem — nie wracają, dopóki ruch nie zacznie się od nowa. */
+  private readonly dismissed = new Set<string>();
   private connected = false;
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly onVisibility = () => this.hidden.set(document.hidden);
@@ -261,6 +262,9 @@ export class MotionCameraPopups implements OnDestroy {
 
   dismiss(cameraId: string): void {
     if (this.expandedId() === cameraId) this.expandedId.set(null);
+    // Ruch wciąż trwa — nie otwieramy okienka ponownie przy następnej wiadomości z czujnika
+    const p = this.popups().find((x) => x.cameraId === cameraId);
+    if (p?.sensors.some((s) => this.lastMotion.get(s) === true)) this.dismissed.add(cameraId);
     this.popups.update((list) => list.filter((p) => p.cameraId !== cameraId));
   }
 
@@ -272,10 +276,16 @@ export class MotionCameraPopups implements OnDestroy {
       const motion = d.occupancy === true;
       const prev = this.lastMotion.get(d.ieee_address);
       this.lastMotion.set(d.ieee_address, motion);
-      if (motion && prev !== true) {
-        // Czujnik widziany pierwszy raz (np. otwarcie Pulpitu): tylko świeży ruch, a nie stan sprzed godziny
-        if (prev === false || isFresh(d, now)) this.open(d, now);
-      } else if (!motion && prev === true) {
+      const cameraId = d.motion_camera_id!;
+      if (motion && prev === false) {
+        // Nowy ruch: okienko otwiera się nawet, jeśli wcześniej zamknięto je krzyżykiem
+        this.dismissed.delete(cameraId);
+        this.open(d, now);
+      } else if (motion) {
+        // Ruch trwa (np. przy otwarciu Pulpitu albo zaraz po przypisaniu kamery) — okienko ma być widoczne
+        const shown = this.popups().some((p) => p.cameraId === cameraId);
+        if (!shown && !this.dismissed.has(cameraId)) this.open(d, now);
+      } else if (prev === true) {
         this.sensorIdle(d.ieee_address, now);
       }
     }
@@ -340,9 +350,4 @@ export class MotionCameraPopups implements OnDestroy {
     const keep = list.filter((p) => p.idleSince === null || now - p.idleSince < CLOSE_AFTER_MS || p.cameraId === this.expandedId());
     if (keep.length !== list.length) this.popups.set(keep);
   }
-}
-
-function isFresh(d: Device, now: number): boolean {
-  const t = d.last_seen ? Date.parse(d.last_seen) : NaN;
-  return Number.isFinite(t) && now - t < FRESH_MOTION_MS;
 }

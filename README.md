@@ -195,7 +195,8 @@ Zakładka **CCTV** pokazuje do 9 kamer na żywo w siatce 3×3; kliknięcie kafel
 - **Kamera przy czujniku ruchu.** Na kafelku czujnika ruchu (Pulpit na żywo) wybierz kamerę w polu „Kamera przy ruchu”.
   Gdy czujnik wykryje ruch, w prawym dolnym rogu Pulpitu otwiera się małe okienko z podglądem tej kamery (strumień pomocniczy).
   - Kliknięcie okienka powiększa obraz na cały ekran (strumień główny); Esc wraca do okienka, krzyżyk zamyka podgląd.
-  - Okienko zamyka się samo 30 s po ustaniu ruchu (powiększone zostaje, dopóki go nie zamkniesz).
+  - Okienko jest widoczne, dopóki czujnik pokazuje ruch (także ruch trwający już przy otwarciu Pulpitu), i zamyka się samo 30 s po jego ustaniu.
+    Powiększone zostaje, dopóki go nie zamkniesz. Zamknięte krzyżykiem wraca dopiero przy następnym wykryciu ruchu.
   - Kilka czujników może wskazywać tę samą kamerę; naraz otwarte są najwyżej 4 okienka.
   - Działa tylko na otwartym Pulpicie. Strumień startuje dopiero z okienkiem i nic nie jest nagrywane.
 - Wymaga programu `ffmpeg` (instaluje go `install.sh`; inna ścieżka: zmienna `FFMPEG_PATH`).
