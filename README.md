@@ -4,6 +4,48 @@ Lekki panel do domu: czujniki i urządzenia **Zigbee** (przez Zigbee2MQTT), gnia
 
 Wszystko działa lokalnie. Chmura eWeLink lub Tuya jest potrzebna tylko raz, do pobrania kluczy urządzeń.
 
+## Obsługiwane urządzenia
+
+Stan na grudzień 2026. „Własny widok” znaczy, że panel ma dla modelu dedykowany kafelek lub sekcję (sterowanie, ustawienia, wykresy).
+Pozostałe urządzenia Zigbee też działają: kafelek dobiera się do możliwości zgłoszonych przez Zigbee2MQTT,
+a każdy atrybut jest widoczny w sekcji „Wszystkie atrybuty”.
+
+### Zigbee (przez Zigbee2MQTT)
+
+Działa każde urządzenie i każdy koordynator, które obsługuje [Zigbee2MQTT](https://www.zigbee2mqtt.io/supported-devices/).
+
+| Rodzaj | Modele z własnym widokiem | Co panel pokazuje i robi |
+|---|---|---|
+| Czujnik temperatury i wilgotności | SONOFF SNZB-02, SNZB-02D (z wyświetlaczem), Tuya TS0201 | temperatura, wilgotność, bateria, historia i wykresy, alarm progów temperatury |
+| Czujnik ruchu / obecności | SONOFF SNZB-03 (PIR), czujniki obecności mmWave (atrybut `presence`) | ruch / brak ruchu, licznik zdarzeń, alarm, **kamera CCTV otwierana po wykryciu ruchu** |
+| Czujnik otwarcia (kontaktron) | SONOFF SNZB-04 | otwarte / zamknięte, alarm otwarcia |
+| Czujnik zalania | SONOFF SNZB-05 | alarm zalania |
+| Czujka dymu | urządzenia z atrybutem `smoke` | alarm dymu, powiadomienie krytyczne |
+| Głowica termostatyczna | SONOFF TRVZB | temperatura zadana, tryb, harmonogram tygodniowy, wykrywanie otwartego okna, blokada, kalibracja |
+| Gniazdko | SONOFF S26R2ZB, S40ZB, Tuya TS011F | załącz / wyłącz, moc i energia (gdy gniazdko mierzy) |
+| Przekaźnik | SONOFF BASIC-ZB1GSP (DIN, 32 A), ZBMINIR2, przekaźniki wielokanałowe (np. Tuya TS0002) | załącz / wyłącz; BASIC-ZB1GSP: sekcja w Monitorze Energii (moc, napięcie, prąd, liczniki, ochrony, tryb impulsowy) |
+
+### Wi-Fi
+
+| Rodzina | Modele | Uwagi |
+|---|---|---|
+| Sonoff (eWeLink LAN) | S60TPF (UIID 190) — sprawdzony; POWR3 i inne modele z „Sterowaniem LAN”; urządzenia w trybie DIY | sterowanie i stan lokalnie (mDNS + HTTP :8081); moc, napięcie i prąd, jeśli urządzenie podaje je w LAN |
+| Tuya / Smart Life (protokół lokalny 3.1, 3.3, 3.4, 3.5) | wentylator 7w1, gniazdka i przełączniki | import kluczy kodem QR; sterowanie przez mapę DP; stałe połączenie TCP :6668 |
+
+### Energia
+
+| Urządzenie | Połączenie | Uwagi |
+|---|---|---|
+| Falownik Deye SUN-xK-SG04LP3 (hybrydowy, 3 fazy) | logger Wi-Fi Solarman, protokół V5, port 8899 | odczyt co 30 s, historia przez rok, opcjonalne sterowanie (domyślnie wyłączone) |
+
+### Kamery
+
+| Rodzaj | Uwagi |
+|---|---|
+| Dowolna kamera lub rejestrator z RTSP (np. Hikvision, Dahua, Reolink) | do 9 kamer, podgląd na żywo przez ffmpeg, bez nagrywania; kamerę można przypisać do czujnika ruchu |
+
+Brakuje Twojego urządzenia? Zigbee prawdopodobnie już działa przez widok ogólny. Dla Wi-Fi i dedykowanych widoków zgłoś model w Issues.
+
 ## Architektura
 
 ```
@@ -19,6 +61,7 @@ przeglądarka ──HTTPS/WebSocket──► panel (Node.js, port 3000)
 | `src/server.ts` | start serwera: Express, Angular SSR, WebSocket |
 | `src/backend/` | backend: rejestr urządzeń, historia, powiadomienia, logowanie |
 | `src/backend/drivers/` | sterowniki Zigbee2MQTT, Sonoff, Tuya i ich protokoły |
+| `scripts/update.sh` | aktualizacja zlecona z panelu (uruchamia ją usługa `simplehome-update`) |
 | `src/backend/routes/` | endpointy REST |
 | `src/app/` | frontend Angular |
 
@@ -45,7 +88,7 @@ Instalator:
 sudo ./install.sh --with-mosquitto --with-z2m
 ```
 
-Aktualizacja:
+Aktualizacja — z panelu: **Ustawienia serwera → Aktualizacja** (patrz niżej), albo ręcznie:
 
 ```bash
 git pull && sudo ./install.sh
@@ -149,7 +192,27 @@ Zakładka **CCTV** pokazuje do 9 kamer na żywo w siatce 3×3; kliknięcie kafel
 - Kafelek używa strumienia pomocniczego (niska rozdzielczość, do 15 kl/s), powiększenie — głównego (do 1920 px, do 30 kl/s). Wolniejsza kamera idzie ze swoją prędkością, klatki nie są dublowane.
   Podanie strumienia pomocniczego mocno odciąża serwer.
 - Hasła kamer nie wracają do przeglądarki (adres jest pokazywany z ukrytym hasłem).
+- **Kamera przy czujniku ruchu.** Na kafelku czujnika ruchu (Pulpit na żywo) wybierz kamerę w polu „Kamera przy ruchu”.
+  Gdy czujnik wykryje ruch, w prawym dolnym rogu Pulpitu otwiera się małe okienko z podglądem tej kamery (strumień pomocniczy).
+  - Kliknięcie okienka powiększa obraz na cały ekran (strumień główny); Esc wraca do okienka, krzyżyk zamyka podgląd.
+  - Okienko zamyka się samo 30 s po ustaniu ruchu (powiększone zostaje, dopóki go nie zamkniesz).
+  - Kilka czujników może wskazywać tę samą kamerę; naraz otwarte są najwyżej 4 okienka.
+  - Działa tylko na otwartym Pulpicie. Strumień startuje dopiero z okienkiem i nic nie jest nagrywane.
 - Wymaga programu `ffmpeg` (instaluje go `install.sh`; inna ścieżka: zmienna `FFMPEG_PATH`).
+
+### Aktualizacja z panelu
+
+Zakładka **Ustawienia serwera → Aktualizacja** pokazuje zainstalowaną wersję (commit i datę) i sprawdza na GitHubie, czy są nowe zmiany.
+Wyświetla też ich listę.
+
+- **„Zaktualizuj teraz”** pobiera zmiany, buduje panel i go restartuje. Postęp i dziennik widać na bieżąco, a po restarcie strona proponuje przeładowanie.
+- Panel działa bez uprawnień roota, więc sam niczego nie instaluje. Zostawia plik `update.request` w `DATA_DIR`.
+  Usługa `simplehome-update.path` (tworzy ją `install.sh`) uruchamia wtedy jako root `scripts/update.sh`:
+  `git pull --ff-only` jako właściciel repozytorium, a potem `./install.sh`.
+  Dziennik trafia do `DATA_DIR/update.log`.
+- Panel może tylko zlecić aktualizację z repozytorium, z którego go zainstalowano. Nie wykona innych poleceń.
+- Instalację sprzed tej funkcji zaktualizuj raz ręcznie (`git pull && sudo ./install.sh`), dopiero potem przycisk zacznie działać.
+- Lokalne zmiany w repozytorium blokują `git pull --ff-only`. Błąd jest wtedy w dzienniku, a panel zostaje w starej wersji.
 
 ### Pogoda IMGW-PIB
 
