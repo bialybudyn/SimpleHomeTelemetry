@@ -1,0 +1,55 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createBackend, type Backend } from '../context';
+import { MotionSnapshots } from '../cctv/motion-snapshots';
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+describe('Klatka z kamery w chwili wykrycia ruchu', () => {
+  let b: Backend;
+  afterEach(() => {
+    b?.stop();
+    b?.db.close();
+  });
+
+  function setup() {
+    b = createBackend(':memory:');
+    b.registry.upsert('0xa', { friendly_name: 'Ruch taras', model: 'SNZB-03', motion_camera_id: 'cam1' }, { silent: true });
+    b.registry.applyState('0xa', { occupancy: false });
+    const capture = vi.fn(async () => ({ frame: Buffer.from('JPEG'), source: 'grab' as const }));
+    const snaps = new MotionSnapshots(b.events, b.registry, capture);
+    snaps.start();
+    const events: Record<string, unknown>[] = [];
+    b.events.subscribe((e) => {
+      if (e['type'] === 'motion_snapshot') events.push(e);
+    });
+    return { snaps, capture, events };
+  }
+
+  it('robi zrzut przy zmianie na „ruch” i rozgłasza go bez obrazu', async () => {
+    const { snaps, capture, events } = setup();
+    b.registry.applyState('0xa', { occupancy: true });
+    await flush();
+    expect(capture).toHaveBeenCalledWith('cam1');
+    expect(snaps.get('cam1')?.jpeg.toString()).toBe('JPEG');
+    expect(snaps.list()[0]).toMatchObject({ camera_id: 'cam1', sensor_name: 'Ruch taras', source: 'grab' });
+    expect(JSON.stringify(events)).not.toContain('JPEG');
+    expect(events).toHaveLength(1);
+
+    // Ruch trwa (kolejne wiadomości) — bez nowych zrzutów
+    b.registry.applyState('0xa', { occupancy: true, battery: 90 });
+    await flush();
+    expect(capture).toHaveBeenCalledTimes(1);
+  });
+
+  it('nie robi zrzutu dla czujnika bez kamery ani przy ponownym ruchu w ciągu 5 s', async () => {
+    const { capture } = setup();
+    b.registry.upsert('0xb', { friendly_name: 'Bez kamery' }, { silent: true });
+    b.registry.applyState('0xb', { occupancy: false });
+    b.registry.applyState('0xb', { occupancy: true });
+    b.registry.applyState('0xa', { occupancy: true });
+    b.registry.applyState('0xa', { occupancy: false });
+    b.registry.applyState('0xa', { occupancy: true });
+    await flush();
+    expect(capture).toHaveBeenCalledTimes(1);
+  });
+});

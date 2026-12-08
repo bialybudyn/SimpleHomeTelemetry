@@ -305,6 +305,11 @@ class LiveStream {
   status(): StreamStatus {
     return { state: this.state, error: this.error, viewers: this.listeners.size, fps: this.fps };
   }
+
+  /** Ostatnia klatka, jeśli przyszła przed chwilą (do zrzutu w chwili wykrycia ruchu). */
+  freshFrame(maxAgeMs: number): Buffer | null {
+    return this.lastFrame && Date.now() - this.lastFrameAt <= maxAgeMs ? this.lastFrame : null;
+  }
 }
 
 export class CctvService {
@@ -426,6 +431,54 @@ export class CctvService {
     }
   }
 
+  /**
+   * Klatka z kamery „teraz”: z działającego podglądu, jeśli ktoś go ogląda (natychmiast),
+   * inaczej jednorazowe połączenie ze strumieniem głównym (zwykle 1–3 s, czeka na klatkę kluczową).
+   * Klatka zostaje tylko w pamięci.
+   */
+  async snapshot(id: string): Promise<{ frame: Buffer; source: 'live' | 'grab' } | { error: string }> {
+    const cam = this.find(id);
+    if (!cam) return { error: 'Nie ma takiej kamery.' };
+    if (!cam.enabled) return { error: 'Kamera jest wyłączona.' };
+    for (const q of ['main', 'sub'] as Quality[]) {
+      const frame = this.streams.get(this.key(id, q))?.freshFrame(1500);
+      if (frame) return { frame, source: 'live' };
+    }
+    const res = await this.grabOne(cam.url);
+    return 'frame' in res ? { frame: res.frame, source: 'grab' } : res;
+  }
+
+  /** Jedna klatka JPEG z adresu RTSP (ffmpeg pisze tylko na stdout). */
+  private grabOne(url: string, timeoutMs = 15_000): Promise<{ frame: Buffer } | { error: string }> {
+    return new Promise((resolve) => {
+      const splitter = new JpegSplitter();
+      let stderr = '';
+      let done = false;
+      let proc: ChildProcess;
+      const finish = (r: { frame: Buffer } | { error: string }) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (proc.exitCode === null) proc.kill('SIGKILL');
+        resolve(r);
+      };
+      try {
+        proc = this.spawnFfmpeg(ffmpegArgs(url, 'main', 1));
+      } catch (err) {
+        resolve({ error: explainFfmpegError(String(err)) });
+        return;
+      }
+      const timer = setTimeout(() => finish({ error: explainFfmpegError(meaningfulFfmpegLines(stderr).length ? stderr : 'timeout') }), timeoutMs);
+      proc.stdout?.on('data', (chunk: Buffer) => {
+        const [frame] = splitter.push(chunk);
+        if (frame) finish({ frame });
+      });
+      proc.stderr?.on('data', (c: Buffer) => (stderr = (stderr + c.toString()).slice(-2000)));
+      proc.on('error', (err) => finish({ error: explainFfmpegError(String(err)) }));
+      proc.on('exit', () => setTimeout(() => finish({ error: explainFfmpegError(stderr) }), 50));
+    });
+  }
+
   /** Pobiera jedną klatkę (sprawdzenie adresu w formularzu). Nic nie trafia na dysk. */
   async test(input: { id?: string; url: string }): Promise<{ success: boolean; message: string; image?: string }> {
     let url: string;
@@ -437,33 +490,10 @@ export class CctvService {
     } catch (err) {
       return { success: false, message: err instanceof Error ? err.message : String(err) };
     }
-    return new Promise((resolve) => {
-      const splitter = new JpegSplitter();
-      let stderr = '';
-      let done = false;
-      let proc: ChildProcess;
-      const finish = (r: { success: boolean; message: string; image?: string }) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        if (proc.exitCode === null) proc.kill('SIGKILL');
-        resolve(r);
-      };
-      try {
-        proc = this.spawnFfmpeg(ffmpegArgs(url, 'main', 1));
-      } catch (err) {
-        resolve({ success: false, message: explainFfmpegError(String(err)) });
-        return;
-      }
-      const timer = setTimeout(() => finish({ success: false, message: explainFfmpegError(meaningfulFfmpegLines(stderr).length ? stderr : 'timeout') }), 15_000);
-      proc.stdout?.on('data', (chunk: Buffer) => {
-        const [frame] = splitter.push(chunk);
-        if (frame) finish({ success: true, message: 'Połączono — obraz z kamery poniżej.', image: frame.toString('base64') });
-      });
-      proc.stderr?.on('data', (c: Buffer) => (stderr = (stderr + c.toString()).slice(-2000)));
-      proc.on('error', (err) => finish({ success: false, message: explainFfmpegError(String(err)) }));
-      proc.on('exit', () => setTimeout(() => finish({ success: false, message: explainFfmpegError(stderr) }), 50));
-    });
+    const res = await this.grabOne(url);
+    return 'frame' in res
+      ? { success: true, message: 'Połączono — obraz z kamery poniżej.', image: res.frame.toString('base64') }
+      : { success: false, message: res.error };
   }
 
   stop(): void {

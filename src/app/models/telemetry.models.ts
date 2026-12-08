@@ -187,6 +187,23 @@ export interface Device {
   motion_camera_id?: string | null;
 }
 
+/** Klatka z kamery zrobiona w chwili, gdy przypisany czujnik wykrył ruch (obraz: /api/cctv/cameras/:id/motion-snapshot). */
+export interface MotionSnapshotInfo {
+  camera_id: string;
+  sensor_ieee: string;
+  sensor_name: string;
+  /** Kiedy czujnik zgłosił ruch. */
+  detected_at: string;
+  /** Kiedy zrobiono klatkę. */
+  captured_at: string;
+  /** Opóźnienie klatki względem wykrycia ruchu (ms). */
+  delay_ms: number;
+  /** live = klatka z oglądanego właśnie podglądu, grab = osobne połączenie z kamerą. */
+  source: 'live' | 'grab';
+  /** Rośnie z każdym zrzutem — do odświeżania obrazka w przeglądarce. */
+  seq: number;
+}
+
 export interface TelemetryPoint {
   id: number;
   device_ieee: string;

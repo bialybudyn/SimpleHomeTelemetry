@@ -41,6 +41,7 @@ export function cctvRouter(b: Backend): Router {
   r.delete('/api/cctv/cameras/:id', (req, res) => {
     const cam = cctv.cameras().find((c) => c.id === req.params['id']);
     cctv.remove(req.params['id']);
+    b.motionSnapshots.forget(req.params['id']);
     if (cam) b.registry.audit('control', AUDIT_DEVICE, `CCTV: usunięto kamerę „${cam.name}”`);
     res.json({ success: true, cameras: cctv.cameras() });
   });
@@ -48,6 +49,20 @@ export function cctvRouter(b: Backend): Router {
   r.post('/api/cctv/reorder', (req, res) => {
     const ids = Array.isArray(req.body?.ids) ? (req.body.ids as unknown[]).filter((x): x is string => typeof x === 'string') : [];
     res.json({ success: true, cameras: cctv.reorder(ids) });
+  });
+
+  /** Klatki z chwili wykrycia ruchu (tylko w pamięci serwera, ostatnia dla każdej kamery). */
+  r.get('/api/cctv/motion-snapshots', (_req, res) => {
+    res.json({ snapshots: b.motionSnapshots.list() });
+  });
+
+  r.get('/api/cctv/cameras/:id/motion-snapshot', (req, res) => {
+    const shot = b.motionSnapshots.get(req.params['id']);
+    if (!shot) return void res.status(404).json({ success: false, message: 'Brak klatki z wykrycia ruchu.' });
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Detected-At', shot.detected_at);
+    res.end(shot.jpeg);
   });
 
   r.post('/api/cctv/test', async (req, res) => {

@@ -198,7 +198,11 @@ Zakładka **CCTV** pokazuje do 9 kamer na żywo w siatce 3×3; kliknięcie kafel
   - Okienko jest widoczne, dopóki czujnik pokazuje ruch (także ruch trwający już przy otwarciu Pulpitu), i zamyka się samo 30 s po jego ustaniu.
     Powiększone zostaje, dopóki go nie zamkniesz. Zamknięte krzyżykiem wraca dopiero przy następnym wykryciu ruchu.
   - Kilka czujników może wskazywać tę samą kamerę; naraz otwarte są najwyżej 4 okienka.
-  - Działa tylko na otwartym Pulpicie. Strumień startuje dopiero z okienkiem i nic nie jest nagrywane.
+  - **Klatka z chwili wykrycia ruchu:** gdy czujnik zgłosi ruch, serwer od razu pobiera jedną klatkę z przypisanej kamery
+    (z działającego podglądu natychmiast, inaczej osobnym połączeniem — zwykle 1–3 s, bo kamera musi wysłać klatkę kluczową).
+    W okienku widać ją jako miniaturkę z godziną; kliknięcie powiększa ją na cały ekran, a przycisk „Przejdź do kamery na żywo” wraca do podglądu.
+    Serwer trzyma tylko ostatnią klatkę dla każdej kamery i tylko w pamięci — nic nie trafia na dysk, a po restarcie klatki znikają.
+  - Okienka działają tylko na otwartym Pulpicie. Strumień na żywo startuje dopiero z okienkiem i nic nie jest nagrywane.
 - Wymaga programu `ffmpeg` (instaluje go `install.sh`; inna ścieżka: zmienna `FFMPEG_PATH`).
 - Gdy kamera nie pokazuje obrazu, pełny komunikat ffmpeg (bez hasła) jest w dzienniku serwera: `journalctl -u simplehome | grep CCTV`.
 

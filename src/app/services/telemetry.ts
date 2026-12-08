@@ -14,6 +14,7 @@ import {
   SystemStatus,
   TuyaQrGenerateResponse,
   TuyaQrStatusResponse,
+  MotionSnapshotInfo,
 } from '../models/telemetry.models';
 import { format24hTime } from '../utils/date-format';
 
@@ -102,6 +103,8 @@ export class Telemetry {
   readonly lastAutomationRun = signal<{ id: string; name: string; result: string; timestamp: string } | null>(null);
 
   readonly isMuted = signal<boolean>(false);
+  /** Ostatnia klatka z chwili wykrycia ruchu (okienka kamer na Pulpicie). */
+  readonly lastMotionSnapshot = signal<MotionSnapshotInfo | null>(null);
 
   /** Wyciszenie alarmu dźwiękowego jest zapamiętywane w przeglądarce. */
   toggleMuted(): void {
@@ -687,6 +690,9 @@ export class Telemetry {
         break;
       case 'bridge_state':
         if (event['state']) this.bridgeState.set(String(event['state']));
+        break;
+      case 'motion_snapshot':
+        if (event['snapshot']) this.lastMotionSnapshot.set(event['snapshot'] as MotionSnapshotInfo);
         break;
       case 'data_reset':
         this.notifications.set([]);

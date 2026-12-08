@@ -10,6 +10,7 @@ import { TuyaDriver } from './drivers/tuya';
 import { Watchdog } from './watchdog';
 import { InverterService } from './inverter/service';
 import { CctvService } from './cctv/service';
+import { MotionSnapshots } from './cctv/motion-snapshots';
 import { RulesService } from './rules/service';
 import { PushService } from './push';
 import { UpdateService } from './update';
@@ -28,6 +29,7 @@ export interface Backend {
   watchdog: Watchdog;
   inverter: InverterService;
   cctv: CctvService;
+  motionSnapshots: MotionSnapshots;
   rules: RulesService;
   update: UpdateService;
   start(): void;
@@ -67,6 +69,7 @@ export function createBackend(dbPath = dataPath('simplehome.db')): Backend {
   const watchdog = new Watchdog(registry, notifier, () => z2m.status);
   const inverter = new InverterService(db, registry, notifier, { retentionDays: config.inverterRetentionDays });
   const cctv = new CctvService(db, { ffmpegPath: config.ffmpegPath });
+  const motionSnapshots = new MotionSnapshots(events, registry, (id) => cctv.snapshot(id));
   const rules = new RulesService(db, registry, notifier, events, () => inverter.live);
 
   // version.json leży w dist/ obok app/server/server.mjs (zapisuje go install.sh)
@@ -87,6 +90,7 @@ export function createBackend(dbPath = dataPath('simplehome.db')): Backend {
     watchdog,
     inverter,
     cctv,
+    motionSnapshots,
     rules,
     update,
     start() {
@@ -96,6 +100,7 @@ export function createBackend(dbPath = dataPath('simplehome.db')): Backend {
       watchdog.start();
       inverter.start();
       rules.start();
+      motionSnapshots.start();
       registry.startEnergyIntegration();
       history.prune(config.rawRetentionDays, config.hourlyRetentionDays);
       inverter.prune();
@@ -107,6 +112,7 @@ export function createBackend(dbPath = dataPath('simplehome.db')): Backend {
     stop() {
       if (maintenance) clearInterval(maintenance);
       rules.stop();
+      motionSnapshots.stop();
       watchdog.stop();
       inverter.stop();
       cctv.stop();

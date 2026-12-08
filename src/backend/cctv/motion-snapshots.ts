@@ -1,0 +1,107 @@
+import type { EventBus } from '../events';
+import type { DeviceRegistry } from '../registry';
+import type { CctvService } from './service';
+import type { Device, MotionSnapshotInfo } from '../../app/models/telemetry.models';
+
+export type { MotionSnapshotInfo };
+
+/** Ruch zgłoszony częściej niż co tyle ms przez tę samą kamerę nie robi nowego zrzutu. */
+const MIN_INTERVAL_MS = 5000;
+
+type Snapshot = MotionSnapshotInfo & { jpeg: Buffer };
+
+type Capture = (cameraId: string) => ReturnType<CctvService['snapshot']>;
+
+/**
+ * Klatka z kamery w chwili, gdy przypisany do niej czujnik wykrył ruch (pole motion_camera_id).
+ * Trzymana tylko w pamięci serwera: ostatnia dla każdej kamery, znika po restarcie.
+ */
+export class MotionSnapshots {
+  private readonly last = new Map<string, boolean>();
+  private readonly shots = new Map<string, Snapshot>();
+  private readonly pending = new Set<string>();
+  private readonly lastStart = new Map<string, number>();
+  private unsub: (() => void) | null = null;
+  private seq = 0;
+
+  constructor(
+    private readonly events: EventBus,
+    private readonly registry: DeviceRegistry,
+    private readonly capture: Capture,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  start(): void {
+    if (this.unsub) return;
+    // Stan sprzed startu to punkt odniesienia, a nie nowy ruch
+    for (const d of this.registry.all()) this.last.set(d.ieee_address, d.occupancy === true);
+    this.unsub = this.events.subscribe((ev) => {
+      if (ev['type'] === 'device_updated' && ev['device']) this.onDevice(ev['device'] as Device);
+    });
+  }
+
+  stop(): void {
+    this.unsub?.();
+    this.unsub = null;
+  }
+
+  list(): MotionSnapshotInfo[] {
+    return [...this.shots.values()].map(({ jpeg: _jpeg, ...info }) => info);
+  }
+
+  get(cameraId: string): Snapshot | undefined {
+    return this.shots.get(cameraId);
+  }
+
+  /** Kamera usunięta — jej zrzut też. */
+  forget(cameraId: string): void {
+    this.shots.delete(cameraId);
+  }
+
+  private onDevice(d: Device): void {
+    const motion = d.occupancy === true;
+    const prev = this.last.get(d.ieee_address);
+    this.last.set(d.ieee_address, motion);
+    if (!motion || prev === true || !d.motion_camera_id) return;
+    // Nowy czujnik bez historii: tylko gdy wiadomość jest świeża (a nie stan zapamiętany przez mostek)
+    if (prev === undefined) {
+      const seen = d.last_seen ? Date.parse(d.last_seen) : NaN;
+      if (!Number.isFinite(seen) || this.now() - seen > 10_000) return;
+    }
+    void this.take(d.motion_camera_id, d);
+  }
+
+  private async take(cameraId: string, d: Device): Promise<void> {
+    const started = this.now();
+    if (this.pending.has(cameraId)) return;
+    if (started - (this.lastStart.get(cameraId) ?? 0) < MIN_INTERVAL_MS) return;
+    this.pending.add(cameraId);
+    this.lastStart.set(cameraId, started);
+    try {
+      const res = await this.capture(cameraId);
+      if ('error' in res) {
+        console.warn(`[CCTV] Zrzut przy ruchu (${d.friendly_name}) nieudany: ${res.error}`);
+        return;
+      }
+      const captured = this.now();
+      const shot: Snapshot = {
+        camera_id: cameraId,
+        sensor_ieee: d.ieee_address,
+        sensor_name: d.friendly_name,
+        detected_at: new Date(started).toISOString(),
+        captured_at: new Date(captured).toISOString(),
+        delay_ms: captured - started,
+        source: res.source,
+        seq: ++this.seq,
+        jpeg: res.frame,
+      };
+      this.shots.set(cameraId, shot);
+      const { jpeg: _jpeg, ...info } = shot;
+      this.events.broadcast({ type: 'motion_snapshot', snapshot: info });
+    } catch (err) {
+      console.warn('[CCTV] Zrzut przy ruchu nieudany:', err);
+    } finally {
+      this.pending.delete(cameraId);
+    }
+  }
+}
