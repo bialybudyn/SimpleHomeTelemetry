@@ -4,7 +4,7 @@ import type { ChildProcess } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Db } from '../db';
 import { JpegSplitter } from '../cctv/mjpeg';
-import { CctvService, CctvValidationError, explainFfmpegError, ffmpegArgs, maskUrl, resolveUrl } from '../cctv/service';
+import { CctvService, CctvValidationError, STALL_REASON, explainFfmpegError, ffmpegArgs, maskUrl, resolveUrl } from '../cctv/service';
 
 const jpeg = (fill: number, len = 20) => Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(len, fill), Buffer.from([0xff, 0xd9])]);
 
@@ -140,6 +140,32 @@ describe('CCTV: podgląd RTSP bez zapisu', () => {
     vi.advanceTimersByTime(2500);
     expect(procs).toHaveLength(2);
     expect(explainFfmpegError('Error: spawn ffmpeg ENOENT')).toContain('ffmpeg');
+  });
+
+  it('ostrzeżenia dekodera H.264 nie przykrywają prawdziwej przyczyny błędu', () => {
+    const warn = '[h264 @ 0x587756b72bc0] time_scale/num_units_in_tick invalid or unsupported (0/1000)';
+    expect(explainFfmpegError(`${warn}\n${warn}\n`)).not.toContain('time_scale');
+    expect(explainFfmpegError(`[rtsp @ 0x1] method DESCRIBE failed: 401 Unauthorized\n${warn}\n`)).toBe('Kamera odrzuciła login lub hasło.');
+    expect(explainFfmpegError(`${STALL_REASON}${warn}\n`)).toMatch(/przestała przysyłać obraz/);
+  });
+
+  it('kamera bez znaczników czasu nie gubi wszystkich klatek w filtrze', () => {
+    const vf = ffmpegArgs('rtsp://10.0.0.5/s', 'sub')[ffmpegArgs('rtsp://10.0.0.5/s', 'sub').indexOf('-vf') + 1];
+    expect(vf).toContain('isnan(t)');
+  });
+
+  it('zawieszony strumień zgłasza brak klatek zamiast ostatniego ostrzeżenia ffmpeg', () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const cam = cctv.add({ name: 'Taras', url: 'rtsp://admin:tajne@10.0.0.7/a' });
+    const res = cctv.subscribe(cam.id, 'sub', () => undefined);
+    expect('error' in res).toBe(false);
+    procs[0].stderr.write('[h264 @ 0x1] time_scale/num_units_in_tick invalid or unsupported (0/1000)\n');
+    vi.advanceTimersByTime(26_000);
+    expect(procs[0].killed).toBe(true);
+    expect(cctv.status()[cam.id].sub?.error).toMatch(/przestała przysyłać obraz/);
+    const logged = (console.warn as unknown as { mock: { calls: unknown[][] } }).mock.calls.flat().join(' ');
+    expect(logged).not.toContain('tajne');
   });
 
   it('test połączenia zwraca jedną klatkę jako obraz', async () => {

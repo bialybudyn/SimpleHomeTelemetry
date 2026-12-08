@@ -80,8 +80,45 @@ function validateUrl(url: string, field: string, required: boolean): string {
   return v;
 }
 
+/**
+ * Ostrzeżenia dekodera, po których obraz idzie dalej (ffmpeg pisze je na poziomie „error”).
+ * Np. kamera z błędnym taktowaniem w nagłówku H.264 zgłasza „time_scale/num_units_in_tick invalid”
+ * przy każdej klatce kluczowej — nie mogą przykrywać prawdziwej przyczyny zatrzymania strumienia.
+ */
+const HARMLESS_FFMPEG = [
+  /time_scale\/num_units_in_tick/i,
+  /non-existing pps/i,
+  /decode_slice_header error/i,
+  /no frame!/i,
+  /concealing \d+/i,
+  /error while decoding mb/i,
+  /co located pocs unavailable/i,
+  /sei type \d+/i,
+  /last message repeated/i,
+  /rtp: missed \d+ packets/i,
+  /max delay reached/i,
+  /could not find ref with poc/i,
+  /reference \d+ >= \d+/i,
+  /cabac decode of qscale diff failed/i,
+  /left block unavailable/i,
+];
+
+/** Znacznik: ffmpeg zatrzymany przez panel, bo od kamery nie przychodziły klatki. */
+export const STALL_REASON = '__stall__';
+
+/** Usuwa z wyjścia ffmpeg ostrzeżenia dekodera, które nie przerywają strumienia. */
+export function meaningfulFfmpegLines(text: string): string[] {
+  return text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !HARMLESS_FFMPEG.some((re) => re.test(l)));
+}
+
 /** Zamienia komunikat ffmpeg na zrozumiały opis problemu. */
-export function explainFfmpegError(text: string): string {
+export function explainFfmpegError(raw: string): string {
+  const stalled = raw.startsWith(STALL_REASON);
+  const lines = meaningfulFfmpegLines(stalled ? raw.slice(STALL_REASON.length) : raw);
+  const text = lines.join('\n');
   const t = text.toLowerCase();
   if (t.includes('enoent')) return 'Na serwerze nie ma programu ffmpeg (apt install ffmpeg).';
   if (t.includes('401') || t.includes('unauthorized')) return 'Kamera odrzuciła login lub hasło.';
@@ -89,8 +126,9 @@ export function explainFfmpegError(text: string): string {
   if (t.includes('connection refused')) return 'Kamera odmówiła połączenia (zły port RTSP?).';
   if (t.includes('timed out') || t.includes('timeout')) return 'Kamera nie odpowiada (zły adres albo jest wyłączona).';
   if (t.includes('no route to host') || t.includes('network is unreachable')) return 'Brak trasy do kamery w sieci.';
-  const line = text.trim().split('\n').filter(Boolean).pop() ?? '';
-  return line ? `Błąd strumienia: ${line.slice(0, 200)}` : 'Strumień się zakończył.';
+  if (stalled) return `Kamera przestała przysyłać obraz (brak klatek przez ${STALL_MS / 1000} s) — ponawiam połączenie.`;
+  const line = lines.pop() ?? '';
+  return line ? `Błąd strumienia: ${line.slice(0, 200)}` : 'Kamera zakończyła strumień — ponawiam połączenie.';
 }
 
 export function ffmpegArgs(url: string, quality: Quality, frames?: number): string[] {
@@ -106,7 +144,8 @@ export function ffmpegArgs(url: string, quality: Quality, frames?: number): stri
     '-timeout', '10000000',
     '-i', url,
     '-an', '-sn', '-dn',
-    '-vf', `select='isnan(prev_selected_t)+gte(t-prev_selected_t,${minGap})',scale='min(${width},iw)':-2`,
+    // isnan(t): kamera bez znaczników czasu — przepuszczamy każdą klatkę zamiast żadnej
+    '-vf', `select='isnan(prev_selected_t)+isnan(t)+gte(t-prev_selected_t,${minGap})',scale='min(${width},iw)':-2`,
     '-fps_mode', 'passthrough',
     '-c:v', 'mjpeg',
     '-q:v', String(q),
@@ -138,6 +177,7 @@ class LiveStream {
   private stallTimer: ReturnType<typeof setInterval> | null = null;
   private retryDelay = 2000;
   private lastFrameAt = 0;
+  private stalled = false;
   private frameTimes: number[] = [];
 
   constructor(
@@ -199,14 +239,19 @@ class LiveStream {
     proc.on('error', (err) => {
       if (this.proc === proc) this.fail(String(err));
     });
-    proc.on('exit', () => {
+    proc.on('exit', (code) => {
       if (this.proc !== proc) return;
       this.proc = null;
-      this.fail(this.stderr);
+      const reason = this.stalled ? STALL_REASON + this.stderr : this.stderr;
+      // Pełne wyjście ffmpeg do dziennika serwera (journalctl -u simplehome), bez hasła kamery
+      const tail = this.stderr.trim().split('\n').slice(-8).join(' | ').split(this.url).join(maskUrl(this.url));
+      console.warn(`[CCTV] ${maskUrl(this.url)} (${this.quality}): ffmpeg zakończony (kod ${code ?? 'sygnał'}${this.stalled ? ', brak klatek' : ''})${tail ? `: ${tail}` : ''}`);
+      this.fail(reason);
     });
+    this.stalled = false;
     this.stallTimer = setInterval(() => {
       if (Date.now() - this.lastFrameAt > STALL_MS) {
-        this.stderr = this.stderr || 'timeout';
+        this.stalled = true;
         proc.kill('SIGKILL');
       }
     }, 5000);
@@ -410,7 +455,7 @@ export class CctvService {
         resolve({ success: false, message: explainFfmpegError(String(err)) });
         return;
       }
-      const timer = setTimeout(() => finish({ success: false, message: explainFfmpegError(stderr || 'timeout') }), 15_000);
+      const timer = setTimeout(() => finish({ success: false, message: explainFfmpegError(meaningfulFfmpegLines(stderr).length ? stderr : 'timeout') }), 15_000);
       proc.stdout?.on('data', (chunk: Buffer) => {
         const [frame] = splitter.push(chunk);
         if (frame) finish({ success: true, message: 'Połączono — obraz z kamery poniżej.', image: frame.toString('base64') });

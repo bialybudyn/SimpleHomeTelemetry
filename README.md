@@ -200,6 +200,7 @@ Zakładka **CCTV** pokazuje do 9 kamer na żywo w siatce 3×3; kliknięcie kafel
   - Kilka czujników może wskazywać tę samą kamerę; naraz otwarte są najwyżej 4 okienka.
   - Działa tylko na otwartym Pulpicie. Strumień startuje dopiero z okienkiem i nic nie jest nagrywane.
 - Wymaga programu `ffmpeg` (instaluje go `install.sh`; inna ścieżka: zmienna `FFMPEG_PATH`).
+- Gdy kamera nie pokazuje obrazu, pełny komunikat ffmpeg (bez hasła) jest w dzienniku serwera: `journalctl -u simplehome | grep CCTV`.
 
 ### Aktualizacja z panelu
 
