@@ -17,6 +17,7 @@ import { weatherRouter } from './backend/routes/weather';
 import { wifiRouter } from './backend/routes/wifi';
 import { rulesRouter } from './backend/routes/rules';
 import { pushRouter } from './backend/routes/push';
+import { updateRouter } from './backend/routes/update';
 
 const browserDistFolder = join(import.meta.dirname, '../browser');
 
@@ -64,6 +65,7 @@ if (backend) {
   app.use(weatherRouter());
   app.use(rulesRouter(backend));
   app.use(pushRouter(backend));
+  app.use(updateRouter(backend));
 }
 app.use('/api', (_req, res) => {
   res.status(404).json({ detail: 'Nieznany endpoint API.' });

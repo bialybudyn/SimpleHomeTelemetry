@@ -200,6 +200,23 @@ c_ok "Zbudowano."
 id "$APP_USER" >/dev/null 2>&1 || useradd --system --home "$DATA_DIR" --shell /usr/sbin/nologin "$APP_USER"
 mkdir -p "$APP_DIR" "$DATA_DIR" "$CONF_DIR"
 rsync -a --delete "$SRC_DIR/dist/" "$APP_DIR/dist/"
+
+# Wersja do zakładki Ustawienia serwera → Aktualizacja (porównanie z GitHubem)
+git_owner() { run_as_owner "git -C '$SRC_DIR' $1" 2>/dev/null || true; }
+V_COMMIT="$(git_owner 'rev-parse HEAD')" \
+V_DATE="$(git_owner 'log -1 --format=%cI')" \
+V_BRANCH="$(git_owner 'rev-parse --abbrev-ref HEAD')" \
+V_REMOTE="$(git_owner 'remote get-url origin')" \
+V_SRC="$SRC_DIR" V_OUT="$APP_DIR/dist/version.json" \
+  "$NODE_BIN" -e '
+    const e = process.env;
+    const pkg = require(e.V_SRC + "/package.json");
+    require("fs").writeFileSync(e.V_OUT, JSON.stringify({
+      version: pkg.version, commit: e.V_COMMIT || null, commit_date: e.V_DATE || null,
+      branch: e.V_BRANCH && e.V_BRANCH !== "HEAD" ? e.V_BRANCH : null, remote: e.V_REMOTE || null,
+      src_dir: e.V_SRC, built_at: new Date().toISOString(), updater: true,
+    }, null, 2) + "\n");'
+install -D -m 755 "$SRC_DIR/scripts/update.sh" "$APP_DIR/bin/update.sh"
 chown -R root:root "$APP_DIR"
 chown -R "$APP_USER:$APP_USER" "$DATA_DIR"
 chmod 750 "$DATA_DIR"
@@ -293,8 +310,36 @@ ReadWritePaths=${DATA_DIR}
 WantedBy=multi-user.target
 EOF
 
+# Aktualizacja z panelu: panel (bez uprawnień roota) tworzy ${DATA_DIR}/update.request,
+# a ta para jednostek uruchamia jako root "git pull --ff-only && ./install.sh" w ${SRC_DIR}.
+cat > "/etc/systemd/system/${SERVICE}-update.service" <<EOF
+[Unit]
+Description=SimpleHome Telemetry: aktualizacja zlecona z panelu
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+ExecStart=/bin/bash ${APP_DIR}/bin/update.sh ${SRC_DIR} ${DATA_DIR}
+TimeoutStartSec=1h
+EOF
+
+cat > "/etc/systemd/system/${SERVICE}-update.path" <<EOF
+[Unit]
+Description=SimpleHome Telemetry: oczekiwanie na żądanie aktualizacji z panelu
+
+[Path]
+PathExists=${DATA_DIR}/update.request
+Unit=${SERVICE}-update.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 systemctl daemon-reload
 systemctl enable "$SERVICE" >/dev/null
+systemctl enable --now "${SERVICE}-update.path" >/dev/null
 systemctl restart "$SERVICE"
 sleep 2
 if systemctl is-active --quiet "$SERVICE"; then
@@ -316,4 +361,4 @@ if $MOSQUITTO_INSTALLED_NOW && ! $Z2M_INSTALLED_NOW; then
 fi
 echo
 c_info "Logi: journalctl -u ${SERVICE} -f"
-c_info "Aktualizacja: git pull && sudo ./install.sh"
+c_info "Aktualizacja: panel → Ustawienia serwera → Aktualizacja, albo: git pull && sudo ./install.sh"

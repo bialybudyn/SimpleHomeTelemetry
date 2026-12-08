@@ -12,6 +12,8 @@ import { InverterService } from './inverter/service';
 import { CctvService } from './cctv/service';
 import { RulesService } from './rules/service';
 import { PushService } from './push';
+import { UpdateService } from './update';
+import { join } from 'node:path';
 
 export interface Backend {
   db: Db;
@@ -27,6 +29,7 @@ export interface Backend {
   inverter: InverterService;
   cctv: CctvService;
   rules: RulesService;
+  update: UpdateService;
   start(): void;
   stop(): void;
 }
@@ -66,6 +69,9 @@ export function createBackend(dbPath = dataPath('simplehome.db')): Backend {
   const cctv = new CctvService(db, { ffmpegPath: config.ffmpegPath });
   const rules = new RulesService(db, registry, notifier, events, () => inverter.live);
 
+  // version.json leży w dist/ obok app/server/server.mjs (zapisuje go install.sh)
+  const update = new UpdateService({ versionFile: join(import.meta.dirname, '../../version.json'), dataDir: config.dataDir });
+
   let maintenance: ReturnType<typeof setInterval> | null = null;
 
   return {
@@ -82,6 +88,7 @@ export function createBackend(dbPath = dataPath('simplehome.db')): Backend {
     inverter,
     cctv,
     rules,
+    update,
     start() {
       z2m.start();
       sonoff.start();

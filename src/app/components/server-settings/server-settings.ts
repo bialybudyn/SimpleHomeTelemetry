@@ -11,12 +11,14 @@ import { MatIconModule } from '@angular/material/icon';
 import { NotificationsConfig } from './notifications-config';
 import { DevicesManager } from './devices-manager';
 import { BackupManager } from '../backup-manager/backup-manager';
+import { UpdateManager } from './update-manager';
 import { Telemetry } from '../../services/telemetry';
 
 export type ServerSubTab =
   | 'devices'
   | 'backup'
-  | 'notifications';
+  | 'notifications'
+  | 'update';
 
 interface SubTabItem {
   id: ServerSubTab;
@@ -35,6 +37,7 @@ interface SubTabItem {
     NotificationsConfig,
     DevicesManager,
     BackupManager,
+    UpdateManager,
   ],
   template: `
     <div class="space-y-6">
@@ -49,7 +52,7 @@ interface SubTabItem {
             Ustawienia Serwera & Konfiguracja Usług Systemowych
           </h2>
           <p class="text-xs text-slate-400">
-            Zarządzanie urządzeniami, powiadomieniami i kopią zapasową.
+            Zarządzanie urządzeniami, powiadomieniami, kopią zapasową i aktualizacją panelu.
           </p>
         </div>
 
@@ -146,6 +149,13 @@ interface SubTabItem {
             @case ('backup') {
               <app-backup-manager></app-backup-manager>
             }
+            @case ('update') {
+              @defer {
+                <app-update-manager></app-update-manager>
+              } @loading (minimum 200ms) {
+                <div class="p-5 text-sm text-slate-400">Wczytywanie…</div>
+              }
+            }
           }
         </div>
       </div>
@@ -193,6 +203,12 @@ export class ServerSettings {
         title: 'Powiadomienia (SMTP & Telegram)',
         subtitle: 'E-mail i Telegram przy alarmach czujników (temperatura, ruch, otwarcie, zalanie, dym) i słabej baterii',
         icon: 'notifications',
+      },
+      {
+        id: 'update',
+        title: 'Aktualizacja',
+        subtitle: 'Wersja panelu, nowe zmiany na GitHubie i aktualizacja jednym kliknięciem',
+        icon: 'system_update',
       },
     ];
   });
