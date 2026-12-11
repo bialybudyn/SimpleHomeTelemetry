@@ -1387,135 +1387,6 @@ import {
             </div>
           }
 
-          <!-- Zaawansowana konfiguracja dla przekaźnika DIN 32A (BASIC-ZB1GSP) -->
-          @if (isHighPowerSwitch()) {
-            <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800/80 space-y-3 pt-2 mt-2">
-              <div class="text-[11px] font-bold text-amber-300 flex items-center gap-1.5 border-b border-slate-800 pb-1.5">
-                <mat-icon class="text-xs !w-3.5 !h-3.5">tune</mat-icon>
-                <span>Konfiguracja przekaźnika</span>
-              </div>
-
-              <!-- Power-On Behavior -->
-              <div class="space-y-1 text-xs">
-                <span class="text-slate-400 text-[10px] block">Stan po zaniku zasilania (Power-On Behavior):</span>
-                <div class="grid grid-cols-3 gap-1.5">
-                  <button
-                    (click)="setPowerOnBehavior('previous', $event)"
-                    class="px-2 py-1 rounded text-[10px] font-mono font-semibold border transition-all cursor-pointer"
-                    [class.bg-amber-500/20]="(device().power_on_behavior || 'previous') === 'previous'"
-                    [class.text-amber-300]="(device().power_on_behavior || 'previous') === 'previous'"
-                    [class.border-amber-500/40]="(device().power_on_behavior || 'previous') === 'previous'"
-                    [class.bg-slate-900]="(device().power_on_behavior || 'previous') !== 'previous'"
-                    [class.text-slate-400]="(device().power_on_behavior || 'previous') !== 'previous'"
-                    [class.border-slate-800]="(device().power_on_behavior || 'previous') !== 'previous'"
-                  >
-                    Poprzedni
-                  </button>
-                  <button
-                    (click)="setPowerOnBehavior('on', $event)"
-                    class="px-2 py-1 rounded text-[10px] font-mono font-semibold border transition-all cursor-pointer"
-                    [class.bg-emerald-500/20]="device().power_on_behavior === 'on'"
-                    [class.text-emerald-300]="device().power_on_behavior === 'on'"
-                    [class.border-emerald-500/40]="device().power_on_behavior === 'on'"
-                    [class.bg-slate-900]="device().power_on_behavior !== 'on'"
-                    [class.text-slate-400]="device().power_on_behavior !== 'on'"
-                    [class.border-slate-800]="device().power_on_behavior !== 'on'"
-                  >
-                    Zawsze Włącz
-                  </button>
-                  <button
-                    (click)="setPowerOnBehavior('off', $event)"
-                    class="px-2 py-1 rounded text-[10px] font-mono font-semibold border transition-all cursor-pointer"
-                    [class.bg-rose-500/20]="device().power_on_behavior === 'off'"
-                    [class.text-rose-300]="device().power_on_behavior === 'off'"
-                    [class.border-rose-500/40]="device().power_on_behavior === 'off'"
-                    [class.bg-slate-900]="device().power_on_behavior !== 'off'"
-                    [class.text-slate-400]="device().power_on_behavior !== 'off'"
-                    [class.border-slate-800]="device().power_on_behavior !== 'off'"
-                  >
-                    Zawsze Wyłącz
-                  </button>
-                </div>
-              </div>
-
-              <!-- Ochrona przeciążeniowa (Overload Thresholds); BASIC-ZB1GSP ma własne atrybuty w Monitorze Energii -->
-              @if (!isBasicZb1gsp()) {
-              <div class="grid grid-cols-2 gap-2 text-xs font-mono">
-                <div>
-                  <span class="text-slate-400 text-[10px] block mb-1">Próg mocy (max 7680 W):</span>
-                  <div class="flex items-center gap-1">
-                    <input
-                      type="number"
-                      min="500"
-                      max="7680"
-                      step="100"
-                      [value]="device().overload_power_threshold ?? ''"
-                      (click)="$event.stopPropagation()"
-                      (change)="setAdvancedAttr('overload_power_threshold', $any($event.target).value)"
-                      class="w-full px-2 py-1 rounded bg-slate-900 border border-slate-800 text-white text-xs font-mono focus:border-amber-500 focus:outline-none"
-                    />
-                    <span class="text-slate-500 text-[10px]">W</span>
-                  </div>
-                </div>
-                <div>
-                  <span class="text-slate-400 text-[10px] block mb-1">Próg prądu (max 32 A):</span>
-                  <div class="flex items-center gap-1">
-                    <input
-                      type="number"
-                      min="1"
-                      max="32"
-                      step="1"
-                      [value]="device().overload_current_threshold ?? ''"
-                      (click)="$event.stopPropagation()"
-                      (change)="setAdvancedAttr('overload_current_threshold', $any($event.target).value)"
-                      class="w-full px-2 py-1 rounded bg-slate-900 border border-slate-800 text-white text-xs font-mono focus:border-amber-500 focus:outline-none"
-                    />
-                    <span class="text-slate-500 text-[10px]">A</span>
-                  </div>
-                </div>
-              </div>
-              }
-
-              <!-- Tryb Inching (Impulsowy) oraz Dioda LED -->
-              <div class="grid grid-cols-2 gap-2 text-xs font-mono pt-1 border-t border-slate-800/60">
-                @if (isBasicZb1gsp()) {
-                  <div class="text-[10px] text-slate-400 leading-snug">
-                    Progi ochrony i tryb impulsowy ustawisz w zakładce <strong class="text-amber-300">Monitor Energii</strong>.
-                  </div>
-                } @else {
-                <div>
-                  <span class="text-slate-400 text-[10px] block mb-1">Tryb impulsowy (Inching s):</span>
-                  <input
-                    type="number"
-                    min="0"
-                    max="3600"
-                    step="1"
-                    [value]="device().inching_time || 0"
-                    (click)="$event.stopPropagation()"
-                    (change)="setInchingTime($any($event.target).value)"
-                    placeholder="0 (wyłączony)"
-                    class="w-full px-2 py-1 rounded bg-slate-900 border border-slate-800 text-white text-xs font-mono focus:border-amber-500 focus:outline-none"
-                  />
-                </div>
-                }
-                <div>
-                  <span class="text-slate-400 text-[10px] block mb-1">Dioda LED w szafie:</span>
-                  <button
-                    (click)="toggleNetworkIndicator($event)"
-                    class="w-full px-2 py-1 rounded text-[10px] font-mono font-semibold border transition-all cursor-pointer"
-                    [class.bg-cyan-500/20]="device().network_indicator !== false"
-                    [class.text-cyan-300]="device().network_indicator !== false"
-                    [class.border-cyan-500/40]="device().network_indicator !== false"
-                    [class.bg-slate-900]="device().network_indicator === false"
-                    [class.text-slate-500]="device().network_indicator === false"
-                    [class.border-slate-800]="device().network_indicator === false"
-                  >
-                    {{ device().network_indicator !== false ? 'ŚWIECI (WŁ)' : 'TRYB NOCNY' }}
-                  </button>
-                </div>
-              </div>
-            </div>
-          }
         </div>
       }
 
@@ -1760,6 +1631,8 @@ export class DeviceCard {
 
   readonly category = computed<DeviceCategory>(() => {
     const d = this.device();
+    // Z2M klasyfikuje BASIC-ZB1GSP jako 'plug' (ma pomiar mocy), a to przekaźnik DIN z własnym widokiem.
+    if (this.isBasicZb1gsp()) return 'switch';
     if (d.category) return d.category;
     const m = (d.model || '').toLowerCase();
     const f = (d.friendly_name || '').toLowerCase();
@@ -1849,13 +1722,13 @@ export class DeviceCard {
   readonly currentLimit = computed<number | null>(() => {
     const d = this.device();
     if (this.isBasicZb1gsp()) return d.ac_current_max_overload_enable === 'ON' && d.ac_current_max_overload ? d.ac_current_max_overload : 32;
-    return d.overload_current_threshold ?? null;
+    return null;
   });
 
   readonly powerLimit = computed<number | null>(() => {
     const d = this.device();
     if (this.isBasicZb1gsp()) return d.ac_power_max_overload_enable === 'ON' && d.ac_power_max_overload ? d.ac_power_max_overload : 7680;
-    return d.overload_power_threshold ?? null;
+    return null;
   });
 
   readonly currentLoadPercent = computed<number>(() => {
@@ -2114,34 +1987,6 @@ export class DeviceCard {
     this.commandRequested.emit({
       device: this.device(),
       command: { [feature]: !currentVal },
-    });
-  }
-
-  setPowerOnBehavior(behavior: 'previous' | 'on' | 'off', event: MouseEvent): void {
-    event.stopPropagation();
-    this.commandRequested.emit({
-      device: this.device(),
-      command: { power_on_behavior: behavior },
-    });
-  }
-
-  setInchingTime(timeSec: string | number): void {
-    const parsed = Number(timeSec) || 0;
-    this.commandRequested.emit({
-      device: this.device(),
-      command: {
-        inching_time: parsed,
-        inching_mode: parsed > 0,
-      },
-    });
-  }
-
-  toggleNetworkIndicator(event: MouseEvent): void {
-    event.stopPropagation();
-    const current = this.device().network_indicator !== false;
-    this.commandRequested.emit({
-      device: this.device(),
-      command: { network_indicator: !current },
     });
   }
 }

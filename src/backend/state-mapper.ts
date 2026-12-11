@@ -16,8 +16,7 @@ const DIRECT_KEYS = new Set<string>([
   'valve_opening_limit_voltage', 'valve_closing_limit_voltage', 'valve_motor_running_voltage',
   'weekly_schedule_sunday', 'weekly_schedule_monday', 'weekly_schedule_tuesday', 'weekly_schedule_wednesday',
   'weekly_schedule_thursday', 'weekly_schedule_friday', 'weekly_schedule_saturday',
-  'power_on_behavior', 'overload_protection', 'overload_power_threshold', 'overload_current_threshold',
-  'overload_voltage_threshold', 'under_voltage_threshold', 'inching_mode', 'inching_time', 'network_indicator',
+  'power_on_behavior', 'network_indicator',
   // SONOFF BASIC-ZB1GSP (nazwy z Zigbee2MQTT)
   'energy_yesterday', 'total_energy', 'outlet_control_protect', 'inching_control_set',
   'ac_current_max_overload', 'ac_current_max_overload_enable', 'ac_voltage_max_overload', 'ac_voltage_max_overload_enable',

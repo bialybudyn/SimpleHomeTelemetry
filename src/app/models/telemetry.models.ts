@@ -147,15 +147,8 @@ export interface Device {
   energy_month?: number | null;
   energy_total?: number | null;
 
-  // Zaawansowane parametry SONOFF BASIC-ZB1GSP (Szyna DIN 32A / 7680W Zigbee 3.0)
+  // Wspólne ustawienia przekaźników (Zigbee i Sonoff Wi-Fi)
   power_on_behavior?: 'on' | 'off' | 'previous' | string | null;
-  overload_protection?: boolean | null;
-  overload_power_threshold?: number | null;   // W (np. max 7680W)
-  overload_current_threshold?: number | null; // A (np. max 32A)
-  overload_voltage_threshold?: number | null; // V (np. max 255V)
-  under_voltage_threshold?: number | null;    // V (np. min 190V)
-  inching_mode?: boolean | null;
-  inching_time?: number | null;               // sekundy
   network_indicator?: boolean | null;
 
   // SONOFF BASIC-ZB1GSP — prawdziwe nazwy atrybutów z Zigbee2MQTT
