@@ -1,0 +1,191 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { createBackend, type Backend } from '../context';
+import { HeatingService } from '../heating/service';
+import { decide, nextScheduleChange, sanitizeController, scheduleTargetAt, splitOnTimeByDay, thermostat, updateHeatRate } from '../heating/logic';
+import { newHeatingController, type HeatingController } from '../../app/models/heating.models';
+
+const at = (iso: string) => new Date(iso);
+const ctrl = (p: Partial<HeatingController> = {}): HeatingController => ({ ...newHeatingController(), id: 'h1', boilerId: 'b', sensorIds: ['s'], ...p });
+
+describe('piec: logika', () => {
+  it('harmonogram: bieżąca temperatura, także sprzed północy, i najbliższa zmiana', () => {
+    const c = ctrl();
+    // środa 2026-12-09
+    expect(scheduleTargetAt(c.schedule, at('2026-12-09T06:00:00'))).toBe(21);
+    expect(scheduleTargetAt(c.schedule, at('2026-12-09T09:00:00'))).toBe(18);
+    expect(scheduleTargetAt(c.schedule, at('2026-12-09T23:00:00'))).toBe(17);
+    // pusty dzień → ostatni punkt z poprzedniego dnia
+    const s = c.schedule.map((d) => d.map((x) => ({ ...x })));
+    s[3] = [];
+    expect(scheduleTargetAt(s, at('2026-12-09T12:00:00'))).toBe(17);
+    const next = nextScheduleChange(c.schedule, at('2026-12-09T04:00:00'))!;
+    expect(next.temp).toBe(21);
+    expect(next.at.getHours()).toBe(5);
+    expect(next.at.getMinutes()).toBe(30);
+  });
+
+  it('termostat z histerezą', () => {
+    expect(thermostat(20.8, 21, 0.3, false)).toBe(false);
+    expect(thermostat(20.7, 21, 0.3, false)).toBe(true);
+    expect(thermostat(20.9, 21, 0.3, true)).toBe(true);
+    expect(thermostat(21, 21, 0.3, true)).toBe(false);
+  });
+
+  const base = { now: at('2026-12-09T12:00:00'), relayOn: false, outdoorTemp: null, windowOpen: false, trvDemand: false, heatRate: 1 };
+
+  it('tryby, okno, lato, ochrona przed zamarzaniem i awaria czujników', () => {
+    const manual = ctrl({ mode: 'manual', manualTemp: 21 });
+    expect(decide({ ...base, controller: manual, temp: 20 }).demand).toBe(true);
+    expect(decide({ ...base, controller: manual, temp: 20, windowOpen: true })).toMatchObject({ demand: false, target: null });
+    expect(decide({ ...base, controller: manual, temp: 20, outdoorTemp: 18 })).toMatchObject({ demand: false, summer: true });
+    // boost omija tryb letni
+    const boost = ctrl({ mode: 'manual', manualTemp: 21, boostUntil: at('2026-12-09T13:00:00').toISOString() });
+    expect(decide({ ...base, controller: boost, temp: 21.5, outdoorTemp: 18 })).toMatchObject({ demand: true, target: 22 });
+    // wyłączony, ale zimno → ochrona przed zamarzaniem
+    expect(decide({ ...base, controller: ctrl({ mode: 'off' }), temp: 6 })).toMatchObject({ demand: true, target: 7 });
+    expect(decide({ ...base, controller: ctrl({ mode: 'off' }), temp: 10 }).demand).toBe(false);
+    // urlop
+    const vac = ctrl({ mode: 'vacation', vacationUntil: at('2026-12-20T00:00:00').toISOString(), vacationTemp: 12 });
+    expect(decide({ ...base, controller: vac, temp: 15 })).toMatchObject({ demand: false, target: 12 });
+    // brak czujników
+    expect(decide({ ...base, controller: manual, temp: null })).toMatchObject({ demand: false, sensorFailure: true });
+    const duty = ctrl({ mode: 'manual', failsafe: 'duty', failsafeDutyPercent: 30 });
+    expect(decide({ ...base, controller: duty, temp: null, now: at('2026-12-09T12:10:00') }).demand).toBe(true);
+    expect(decide({ ...base, controller: duty, temp: null, now: at('2026-12-09T12:30:00') }).demand).toBe(false);
+  });
+
+  it('głowice TRV jako źródło zapotrzebowania', () => {
+    const both = ctrl({ mode: 'manual', manualTemp: 21, demandSource: 'both', trvIds: ['t'] });
+    expect(decide({ ...base, controller: both, temp: 22, trvDemand: true }).demand).toBe(true);
+    const trv = ctrl({ mode: 'manual', manualTemp: 21, demandSource: 'trv', trvIds: ['t'], sensorIds: [] });
+    expect(decide({ ...base, controller: trv, temp: null, trvDemand: true })).toMatchObject({ demand: true, sensorFailure: false });
+    expect(decide({ ...base, controller: trv, temp: null, trvDemand: true, windowOpen: true }).demand).toBe(false);
+  });
+
+  it('wcześniejszy start wg tempa nagrzewania', () => {
+    const c = ctrl({ optimumStart: true });
+    // 05:00, za 30 min komfort 21°C, jest 20°C, tempo 1°C/h → potrzeba 60 min → już grzej
+    const d = decide({ ...base, controller: c, temp: 20, now: at('2026-12-09T05:00:00') });
+    expect(d).toMatchObject({ preheat: true, target: 21, demand: true });
+    // szybkie nagrzewanie (4°C/h) → 15 min wystarczy, jeszcze nie
+    expect(decide({ ...base, controller: c, temp: 20, heatRate: 4, now: at('2026-12-09T05:00:00') }).preheat).toBe(false);
+    expect(updateHeatRate(1, 1, 0.5)).toBe(1.3);
+    expect(updateHeatRate(1, 0.05, 1)).toBe(1);
+  });
+
+  it('czas pracy dzień po dniu', () => {
+    const d0 = at('2026-12-08T00:00:00').getTime();
+    const d1 = at('2026-12-09T00:00:00').getTime();
+    const H = 3600_000;
+    const rows = [
+      { ts: d0 + 10 * H, value: 1 },
+      { ts: d0 + 11 * H, value: 0 },
+      { ts: d1 - H, value: 1 }, // przez północ
+      { ts: d1 + H, value: 0 },
+    ];
+    const out = splitOnTimeByDay(rows, false, [d0, d1], d1 + 12 * H);
+    expect(out[0]).toMatchObject({ onMs: 2 * H, starts: 2 });
+    expect(out[1]).toMatchObject({ onMs: H, starts: 0 });
+  });
+
+  it('walidacja konfiguracji', () => {
+    const def = newHeatingController();
+    expect(sanitizeController({ name: 'Piec', boilerId: '' }, def).ok).toBe(false);
+    expect(sanitizeController({ name: 'Piec', boilerId: 'b', sensorIds: [] }, def).ok).toBe(false);
+    const v = sanitizeController({ name: 'Piec', boilerId: 'b', sensorIds: ['s'], hysteresis: 9, schedule: def.schedule }, def);
+    expect(v.ok && v.value.hysteresis).toBe(2);
+  });
+});
+
+const relay = {
+  ieee_address: '0xb', type: 'Router', friendly_name: 'Piec',
+  definition: { model: 'MINI-ZBD', vendor: 'SONOFF', exposes: [{ type: 'switch', features: [{ type: 'binary', property: 'state', access: 7 }] }] },
+};
+const sensor = (ieee: string, name: string) => ({
+  ieee_address: ieee, type: 'EndDevice', friendly_name: name,
+  definition: { model: 'SNZB-02DR2', vendor: 'SONOFF', exposes: [{ type: 'numeric', property: 'temperature', access: 5 }] },
+});
+
+describe('piec: serwis', () => {
+  let b: Backend;
+  afterEach(() => {
+    b?.stop();
+    b?.db.close();
+  });
+
+  const setup = () => {
+    b = createBackend(':memory:', { fetchOutdoor: async () => 5 });
+    const msg = (topic: string, payload: unknown) => b.z2m.handleMessage(`zigbee2mqtt/${topic}`, Buffer.from(JSON.stringify(payload)));
+    msg('bridge/devices', [relay, sensor('0xs1', 'Salon'), sensor('0xs2', 'Sypialnia')]);
+    const sent: Record<string, unknown>[] = [];
+    b.z2m.sendCommand = async (_dev, cmd) => {
+      sent.push(cmd);
+      return { success: true, message: 'ok' };
+    };
+    let now = new Date();
+    const svc = new HeatingService(b.db, b.registry, b.notifier, b.events, async () => 5, () => now);
+    const c = svc.create({ ...newHeatingController(), id: 'h1', boilerId: '0xb', sensorIds: ['0xs1', '0xs2'], mode: 'manual', manualTemp: 21, minOnSec: 300, minOffSec: 300 });
+    return { msg, sent, svc, c, advance: (ms: number) => (now = new Date(now.getTime() + ms)) };
+  };
+
+  it('załącza piec z sygnałem „żyję”, trzyma minimalny czas pracy i wyłącza po nagrzaniu', async () => {
+    const { msg, sent, svc, c, advance } = setup();
+    msg('Piec', { state: 'OFF' });
+    msg('Salon', { temperature: 19.5 });
+    msg('Sypialnia', { temperature: 20.1 });
+    let st = await svc.evaluate(c);
+    expect(st.currentTemp).toBe(19.8);
+    expect(st.demand).toBe(true);
+    expect(sent.at(-1)).toEqual({ state: 'ON', on_time: 900 });
+
+    msg('Piec', { state: 'ON' });
+    msg('Salon', { temperature: 21.5 });
+    msg('Sypialnia', { temperature: 21.5 });
+    advance(60_000);
+    st = await svc.evaluate(c);
+    expect(st.demand).toBe(false);
+    expect(st.waitingSec).toBeGreaterThan(0); // minimalny czas pracy
+    expect(sent.at(-1)).toEqual({ state: 'ON', on_time: 900 });
+
+    advance(5 * 60_000);
+    st = await svc.evaluate(c);
+    expect(sent.at(-1)).toEqual({ state: 'OFF' });
+  });
+
+  it('martwe czujniki: wyłącza piec i wysyła powiadomienie raz', async () => {
+    const { msg, sent, svc, c, advance } = setup();
+    msg('Piec', { state: 'ON' });
+    msg('Salon', { temperature: 18 });
+    msg('Sypialnia', { temperature: 18 });
+    await svc.evaluate(c);
+    advance(60 * 60_000);
+    const st = await svc.evaluate(c);
+    expect(st.sensorFailure).toBe(true);
+    expect(sent.at(-1)).toEqual({ state: 'OFF' });
+    await svc.evaluate(c);
+    const alerts = b.notifier.list().filter((n) => n.message.includes('Brak odczytu z czujników'));
+    expect(alerts).toHaveLength(1);
+  });
+
+  it('przekaźnik bez obsługi on_time: po 2 min przejście na zwykłe ON i powiadomienie', async () => {
+    const { msg, sent, svc, c, advance } = setup();
+    msg('Piec', { state: 'OFF' });
+    msg('Salon', { temperature: 18 });
+    msg('Sypialnia', { temperature: 18 });
+    await svc.evaluate(c);
+    expect(sent.at(-1)).toEqual({ state: 'ON', on_time: 900 });
+    advance(3 * 60_000);
+    msg('Salon', { temperature: 18 });
+    msg('Sypialnia', { temperature: 18 });
+    await svc.evaluate(c);
+    expect(sent.at(-1)).toEqual({ state: 'ON' });
+    expect(b.notifier.list().some((n) => n.message.includes('on_time'))).toBe(true);
+  });
+
+  it('wyłączenie regulatora wyłącza załączony piec', async () => {
+    const { msg, sent, svc, c } = setup();
+    msg('Piec', { state: 'ON' });
+    await svc.update(c.id, { enabled: false });
+    expect(sent.at(-1)).toEqual({ state: 'OFF' });
+  });
+});

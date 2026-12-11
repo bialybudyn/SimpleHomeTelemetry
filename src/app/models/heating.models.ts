@@ -1,0 +1,179 @@
+/**
+ * Sterowanie piecem (kotłem gazowym) przez przekaźnik z suchym stykiem (np. SONOFF MINI-ZBD
+ * na zaciskach termostatu pokojowego). Współdzielone przez backend (HeatingService) i frontend.
+ */
+
+/** Punkt harmonogramu: od tej godziny obowiązuje ta temperatura (do następnego punktu). */
+export interface HeatingSchedulePoint {
+  time: string; // HH:MM
+  temp: number;
+}
+
+export type HeatingMode = 'auto' | 'manual' | 'off' | 'vacation';
+
+/** Skąd brać zapotrzebowanie na ciepło. */
+export type HeatingDemandSource = 'sensors' | 'trv' | 'both';
+
+export interface HeatingController {
+  id: string;
+  name: string;
+  enabled: boolean;
+  /** Przekaźnik sterujący piecem. */
+  boilerId: string;
+
+  /** Czujniki temperatury w pomieszczeniach. */
+  sensorIds: string[];
+  /** Jak liczyć temperaturę z kilku czujników. */
+  aggregate: 'avg' | 'min';
+  /** Piec rusza, gdy temperatura spadnie o tyle poniżej zadanej (°C). */
+  hysteresis: number;
+
+  mode: HeatingMode;
+  manualTemp: number;
+  /** Harmonogram tygodniowy: indeks 0 = niedziela … 6 = sobota. */
+  schedule: HeatingSchedulePoint[][];
+  /** Nazwane temperatury do szybkiego wstawiania w harmonogram. */
+  presets: { comfort: number; eco: number; night: number };
+
+  /** Boost: podniesienie temperatury do podanej chwili. */
+  boostUntil: string | null;
+  boostDelta: number;
+  boostMinutes: number;
+  /** Urlop: do tej daty utrzymuj vacationTemp. */
+  vacationUntil: string | null;
+  vacationTemp: number;
+
+  // --- bezpieczeństwo ---
+  /** Ochrona przed zamarzaniem: poniżej tej temperatury piec grzeje zawsze. */
+  frostTemp: number;
+  /** Ochrona przed taktowaniem (s). */
+  minOnSec: number;
+  minOffSec: number;
+  /** Powiadomienie, gdy piec pracuje bez przerwy dłużej (min). */
+  maxRunMin: number;
+  /** Brak odczytów dłużej niż tyle minut = czujnik uznany za martwy. */
+  sensorTimeoutMin: number;
+  /** Co robić, gdy żaden czujnik nie podaje temperatury. */
+  failsafe: 'off' | 'duty';
+  /** Tryb awaryjny „duty”: procent każdej godziny pracy pieca. */
+  failsafeDutyPercent: number;
+  /** Sygnał „żyję”: załączanie z on_time, odnawiane przez panel. Gdy panel padnie, przekaźnik sam się wyłączy. */
+  heartbeat: boolean;
+  heartbeatMin: number;
+  /** Powiadomienie, gdy piec grzeje od dłuższego czasu, a temperatura nie rośnie (min, 0 = wyłączone). */
+  noRiseAlertMin: number;
+
+  // --- dodatki ---
+  /** Kontaktrony okien: otwarte dłużej niż windowDelaySec wstrzymuje grzanie. */
+  windowSensorIds: string[];
+  windowDelaySec: number;
+  /** Głowice termostatyczne (np. SONOFF TRVZB). */
+  trvIds: string[];
+  demandSource: HeatingDemandSource;
+  /** Ustawiaj temperaturę zadaną głowic zgodnie z harmonogramem pieca. */
+  syncTrvSetpoints: boolean;
+  /** Tryb letni: powyżej tej temperatury zewnętrznej nie grzej (null = wyłączony). */
+  summerCutoff: number | null;
+  /** Czujnik zewnętrzny; bez niego temperatura z prognozy dla lokalizacji z automatyzacji. */
+  outdoorSensorId: string | null;
+  /** Wcześniejszy start: panel uczy się tempa nagrzewania i włącza piec tak, by zdążyć na godzinę z harmonogramu. */
+  optimumStart: boolean;
+  maxPreheatMin: number;
+  /** Do statystyk: moc kotła (kW) i cena (zł za kWh gazu). */
+  boilerKw: number;
+  pricePerKwh: number;
+}
+
+/** Bieżący stan regulatora (liczony na serwerze). */
+export interface HeatingStatus {
+  id: string;
+  currentTemp: number | null;
+  /** Temperatury z poszczególnych czujników (null = brak świeżego odczytu). */
+  sensors: { id: string; name: string; temp: number | null; stale: boolean }[];
+  targetTemp: number | null;
+  /** Dlaczego taki cel / taka decyzja (do pokazania użytkownikowi). */
+  reason: string;
+  /** Regulator chce grzać. */
+  demand: boolean;
+  /** Stan przekaźnika wg urządzenia. */
+  relayOn: boolean | null;
+  relaySince: string | null;
+  /** Decyzja czeka na minimalny czas pracy/postoju. */
+  waitingSec: number;
+  windowOpen: string[];
+  trvDemand: string[];
+  outdoorTemp: number | null;
+  summer: boolean;
+  preheat: boolean;
+  sensorFailure: boolean;
+  nextChange: { at: string; temp: number } | null;
+  /** Wyuczone tempo nagrzewania (°C/h). */
+  heatRate: number;
+  boostUntil: string | null;
+  updatedAt: string;
+}
+
+export interface HeatingDayStat {
+  day: string; // YYYY-MM-DD
+  onMs: number;
+  starts: number;
+}
+
+export function defaultSchedule(p = { comfort: 21, eco: 18, night: 17 }): HeatingSchedulePoint[][] {
+  const workday = [
+    { time: '00:00', temp: p.night },
+    { time: '05:30', temp: p.comfort },
+    { time: '08:00', temp: p.eco },
+    { time: '15:30', temp: p.comfort },
+    { time: '22:30', temp: p.night },
+  ];
+  const weekend = [
+    { time: '00:00', temp: p.night },
+    { time: '07:30', temp: p.comfort },
+    { time: '23:00', temp: p.night },
+  ];
+  return [weekend, workday, workday, workday, workday, workday, weekend].map((d) => d.map((x) => ({ ...x })));
+}
+
+export function newHeatingController(): HeatingController {
+  const presets = { comfort: 21, eco: 18, night: 17 };
+  return {
+    id: '',
+    name: 'Piec',
+    enabled: true,
+    boilerId: '',
+    sensorIds: [],
+    aggregate: 'avg',
+    hysteresis: 0.3,
+    mode: 'auto',
+    manualTemp: 20,
+    schedule: defaultSchedule(presets),
+    presets,
+    boostUntil: null,
+    boostDelta: 1,
+    boostMinutes: 60,
+    vacationUntil: null,
+    vacationTemp: 12,
+    frostTemp: 7,
+    minOnSec: 300,
+    minOffSec: 300,
+    maxRunMin: 240,
+    sensorTimeoutMin: 45,
+    failsafe: 'off',
+    failsafeDutyPercent: 30,
+    heartbeat: true,
+    heartbeatMin: 15,
+    noRiseAlertMin: 90,
+    windowSensorIds: [],
+    windowDelaySec: 120,
+    trvIds: [],
+    demandSource: 'sensors',
+    syncTrvSetpoints: false,
+    summerCutoff: 16,
+    outdoorSensorId: null,
+    optimumStart: true,
+    maxPreheatMin: 120,
+    boilerKw: 24,
+    pricePerKwh: 0.3,
+  };
+}

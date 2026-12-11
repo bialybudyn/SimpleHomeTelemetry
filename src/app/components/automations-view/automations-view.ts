@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, PLATFORM_ID, inject, signal } from '@angular/core';
+import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { MatIconModule } from '@angular/material/icon';
 import { firstValueFrom } from 'rxjs';
@@ -10,6 +11,10 @@ import type {
   AutomationOp,
   InverterMetric,
 } from '../../models/automation.models';
+import type { HeatingController, HeatingStatus } from '../../models/heating.models';
+import { ACTION_LABELS, MODE_LABELS, type SwitchLink } from '../../models/switch-link.models';
+import { HeatingModal } from '../heating-modal/heating-modal';
+import { SwitchLinkModal } from '../switch-link-modal/switch-link-modal';
 
 const OPS: { v: AutomationOp; label: string }[] = [
   { v: '<', label: '<' },
@@ -45,7 +50,7 @@ function newDraft(): Automation {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-automations-view',
-  imports: [MatIconModule],
+  imports: [MatIconModule, HeatingModal, SwitchLinkModal],
   template: `
     <div class="max-w-5xl mx-auto space-y-4">
       <div class="flex items-center justify-between gap-3">
@@ -53,10 +58,65 @@ function newDraft(): Automation {
           <h2 class="text-lg font-bold text-white flex items-center gap-2"><mat-icon class="text-fuchsia-400">bolt_auto</mat-icon>Automatyzacje</h2>
           <p class="text-xs text-slate-400">Reguły: wyzwalacz → warunki (AND/OR) → akcje. Działają obok alarmów, nie zastępują ich.</p>
         </div>
-        <button (click)="startNew()" class="px-3 py-2 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-sm font-bold flex items-center gap-1.5 cursor-pointer">
-          <mat-icon class="text-sm !w-4 !h-4">add</mat-icon>Nowa automatyzacja
-        </button>
+        <div class="flex flex-wrap gap-2 justify-end">
+          <button (click)="openHeating(null)" class="px-3 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-sm font-bold flex items-center gap-1.5 cursor-pointer" title="Szablon: regulator pieca z harmonogramem">
+            <mat-icon class="text-sm !w-4 !h-4">local_fire_department</mat-icon>Piec
+          </button>
+          <button (click)="openLink(null)" class="px-3 py-2 rounded-xl bg-cyan-700 hover:bg-cyan-600 text-white text-sm font-bold flex items-center gap-1.5 cursor-pointer" title="Szablon: włącznik steruje sterownikiem dopuszkowym">
+            <mat-icon class="text-sm !w-4 !h-4">toggle_on</mat-icon>Włącznik → sterownik
+          </button>
+          <button (click)="startNew()" class="px-3 py-2 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-sm font-bold flex items-center gap-1.5 cursor-pointer">
+            <mat-icon class="text-sm !w-4 !h-4">add</mat-icon>Nowa automatyzacja
+          </button>
+        </div>
       </div>
+
+      <!-- Piece (szablon „Piec”) -->
+      @if (heating().length > 0) {
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          @for (h of heating(); track h.id) {
+            <button (click)="openHeating(h)" class="text-left p-4 rounded-2xl bg-slate-900 border hover:border-orange-700 transition-colors cursor-pointer space-y-2" [class]="statusOf(h.id)?.relayOn ? 'border-orange-800/70' : 'border-slate-800'" [class.opacity-60]="!h.enabled">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <mat-icon [class]="statusOf(h.id)?.relayOn ? 'text-orange-400 animate-pulse' : 'text-slate-500'">local_fire_department</mat-icon>
+                  <span class="font-bold text-white truncate">{{ h.name }}</span>
+                </div>
+                <span class="text-[11px] px-2 py-0.5 rounded-lg border" [class]="statusOf(h.id)?.relayOn ? 'bg-orange-950/50 border-orange-800 text-orange-300' : 'bg-slate-950 border-slate-800 text-slate-400'">
+                  {{ !h.enabled ? 'wyłączony' : statusOf(h.id)?.relayOn ? 'grzeje' : 'nie grzeje' }}
+                </span>
+              </div>
+              @if (statusOf(h.id); as st) {
+                <div class="flex items-baseline gap-3 font-mono">
+                  <span class="text-2xl font-bold text-white">{{ st.currentTemp !== null ? st.currentTemp + '°' : '—' }}</span>
+                  <span class="text-sm text-orange-300">→ {{ st.targetTemp !== null ? st.targetTemp + '°' : 'wył.' }}</span>
+                  <span class="text-[11px] text-slate-500 ml-auto">{{ modeLabel(h) }}</span>
+                </div>
+                <div class="text-[11px] text-slate-400 truncate" [title]="st.reason">{{ st.reason }}</div>
+              } @else {
+                <div class="text-[11px] text-slate-500">{{ modeLabel(h) }}</div>
+              }
+            </button>
+          }
+        </div>
+      }
+
+      <!-- Włączniki (szablon „Włącznik → sterownik”) -->
+      @if (links().length > 0) {
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          @for (l of links(); track l.id) {
+            <button (click)="openLink(l)" class="text-left p-4 rounded-2xl bg-slate-900 border border-slate-800 hover:border-cyan-700 transition-colors cursor-pointer space-y-1.5" [class.opacity-60]="!l.enabled">
+              <div class="flex items-center gap-2 min-w-0">
+                <mat-icon class="text-cyan-400">toggle_on</mat-icon>
+                <span class="font-bold text-white truncate">{{ l.name }}</span>
+                @if (l.zigbeeBound) { <span class="ml-auto text-[10px] px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-800 text-emerald-300" title="Połączone bezpośrednio w sieci Zigbee">bind</span> }
+              </div>
+              <div class="text-[11px] text-slate-400">{{ deviceName(l.sourceId) }} → {{ targetsLabel(l) }}</div>
+              <div class="text-[11px] text-slate-500">{{ linkRulesLabel(l) }}</div>
+              @if (l.lastResult) { <div class="text-[11px] text-slate-400 truncate" [title]="l.lastResult">⟳ {{ l.lastResult }}</div> }
+            </button>
+          }
+        </div>
+      }
 
       @if (telemetry.lastAutomationRun(); as r) {
         <div class="px-3 py-2 rounded-xl bg-fuchsia-950/40 border border-fuchsia-800/60 text-fuchsia-200 text-xs flex items-center gap-2">
@@ -65,9 +125,9 @@ function newDraft(): Automation {
         </div>
       }
 
-      @if (automations().length === 0) {
+      @if (automations().length === 0 && heating().length === 0 && links().length === 0) {
         <div class="p-8 text-center text-slate-500 rounded-2xl bg-slate-900 border border-slate-800">
-          Brak automatyzacji. Kliknij „Nowa automatyzacja”, aby dodać pierwszą regułę.
+          Brak automatyzacji. Dodaj piec, połącz włącznik ze sterownikiem albo utwórz własną regułę.
         </div>
       }
 
@@ -253,6 +313,17 @@ function newDraft(): Automation {
         </div>
       </div>
     }
+
+    @if (heatingOpen()) {
+      @defer (on immediate) {
+        <app-heating-modal [controller]="heatingSel()" [status]="heatingSel() ? statusOf(heatingSel()!.id) : null" (closed)="heatingOpen.set(false)" (changed)="loadTemplates()" />
+      }
+    }
+    @if (linkOpen()) {
+      @defer (on immediate) {
+        <app-switch-link-modal [link]="linkSel()" (closed)="linkOpen.set(false)" (changed)="loadTemplates()" />
+      }
+    }
   `,
   styles: [
     `.lbl { display:block; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:#94a3b8; margin-bottom:.35rem; }
@@ -277,8 +348,70 @@ export class AutomationsView {
   readonly metrics = METRICS;
   readonly days = DAYS;
 
+  readonly heating = signal<HeatingController[]>([]);
+  readonly heatingStatus = signal<HeatingStatus[]>([]);
+  readonly heatingOpen = signal(false);
+  readonly heatingSel = signal<HeatingController | null>(null);
+  readonly links = signal<SwitchLink[]>([]);
+  readonly linkOpen = signal(false);
+  readonly linkSel = signal<SwitchLink | null>(null);
+
   constructor() {
     void this.load();
+    void this.loadTemplates();
+    // Stan pieców odświeżany na bieżąco, gdy zakładka jest otwarta
+    if (isPlatformBrowser(inject(PLATFORM_ID))) {
+      const timer = setInterval(() => void this.loadHeating(), 10_000);
+      inject(DestroyRef).onDestroy(() => clearInterval(timer));
+    }
+  }
+
+  async loadTemplates(): Promise<void> {
+    await Promise.all([this.loadHeating(), this.loadLinks()]);
+  }
+  private async loadHeating(): Promise<void> {
+    try {
+      const res = await firstValueFrom(this.http.get<{ controllers: HeatingController[]; statuses: HeatingStatus[] }>('/api/heating'));
+      this.heating.set(res.controllers ?? []);
+      this.heatingStatus.set(res.statuses ?? []);
+      // Otwarte okienko dostaje świeży obiekt regulatora (np. po zmianie trybu)
+      const sel = this.heatingSel();
+      if (sel) this.heatingSel.set(res.controllers.find((c) => c.id === sel.id) ?? sel);
+    } catch {
+      // brak połączenia — zostają poprzednie dane
+    }
+  }
+  private async loadLinks(): Promise<void> {
+    try {
+      const res = await firstValueFrom(this.http.get<{ links: SwitchLink[] }>('/api/switch-links'));
+      this.links.set(res.links ?? []);
+    } catch {
+      // jw.
+    }
+  }
+  statusOf(id: string): HeatingStatus | null {
+    return this.heatingStatus().find((s) => s.id === id) ?? null;
+  }
+  openHeating(h: HeatingController | null): void {
+    this.heatingSel.set(h);
+    this.heatingOpen.set(true);
+  }
+  openLink(l: SwitchLink | null): void {
+    this.linkSel.set(l);
+    this.linkOpen.set(true);
+  }
+  modeLabel(h: HeatingController): string {
+    if (h.vacationUntil) return `urlop do ${new Date(h.vacationUntil).toLocaleDateString('pl-PL')}`;
+    if (h.boostUntil) return 'boost';
+    return h.mode === 'auto' ? 'harmonogram' : h.mode === 'manual' ? `ręcznie ${h.manualTemp}°C` : 'wyłączony';
+  }
+  targetsLabel(l: SwitchLink): string {
+    return l.targetIds.map((id) => this.deviceName(id)).join(', ');
+  }
+  linkRulesLabel(l: SwitchLink): string {
+    return l.rules
+      .map((r) => (r.trigger.kind === 'action' ? `${ACTION_LABELS[r.trigger.action] ?? r.trigger.action}: ${MODE_LABELS[r.mode]}` : MODE_LABELS[r.mode]))
+      .join(' · ');
   }
 
   private async load(): Promise<void> {

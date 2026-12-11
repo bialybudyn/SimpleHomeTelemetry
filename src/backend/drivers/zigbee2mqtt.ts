@@ -52,6 +52,8 @@ export class Zigbee2MqttDriver implements Driver {
   private client: MqttClient | null = null;
   private nameToId = new Map<string, string>();
   private permitJoinEnd = 0;
+  private txCounter = 0;
+  private readonly pendingRequests = new Map<string, (res: CommandResult) => void>();
   /** Do tej chwili stan urządzeń traktujemy jako zapamiętany przez mostek, a nie świeży pomiar. */
   private cachedStateUntil = 0;
   /**
@@ -241,6 +243,7 @@ export class Zigbee2MqttDriver implements Driver {
         return;
       }
       default:
+        if (sub.startsWith('response/')) this.handleResponse(text);
         return;
     }
   }
@@ -355,10 +358,51 @@ export class Zigbee2MqttDriver implements Driver {
       if (key === 'state' && !writable.has(key) && writable.has('state_l1')) {
         target = 'state_l1';
       }
+      // Załączenie z automatycznym wyłączeniem (on_time) to parametr polecenia "state", nie osobny atrybut
+      if ((key === 'on_time' || key === 'off_wait_time') && (writable.has('state') || writable.has('state_l1'))) {
+        out[key] = value;
+        continue;
+      }
       // Bez exposes (urządzenie nieobsługiwane przez Z2M) przepuszczamy polecenie bez zmian
       if (writable.size === 0 || writable.has(target)) out[target] = value;
     }
     return out;
+  }
+
+  /**
+   * Żądanie do mostka (bridge/request/<name>) z oczekiwaniem na odpowiedź (bridge/response/<name>),
+   * dopasowaną po polu `transaction`.
+   */
+  async bridgeRequest(name: string, payload: Record<string, unknown>, timeoutMs = 15_000): Promise<CommandResult> {
+    const transaction = `sh-${Date.now().toString(36)}-${(this.txCounter++).toString(36)}`;
+    const answer = new Promise<CommandResult>((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingRequests.delete(transaction);
+        resolve({ success: false, message: 'Zigbee2MQTT nie odpowiedział w czasie (urządzenie bateryjne trzeba wybudzić przyciskiem).' });
+      }, timeoutMs);
+      timer.unref?.();
+      this.pendingRequests.set(transaction, (res) => {
+        clearTimeout(timer);
+        resolve(res);
+      });
+    });
+    const sent = await this.publish(`bridge/request/${name}`, { ...payload, transaction });
+    if (!sent.success) {
+      this.pendingRequests.get(transaction)?.(sent);
+      this.pendingRequests.delete(transaction);
+    }
+    return answer;
+  }
+
+  private handleResponse(text: string): void {
+    const parsed = parseJson(text) as Record<string, unknown> | null;
+    const transaction = parsed?.['transaction'];
+    if (typeof transaction !== 'string') return;
+    const done = this.pendingRequests.get(transaction);
+    if (!done) return;
+    this.pendingRequests.delete(transaction);
+    const ok = parsed!['status'] === 'ok';
+    done({ success: ok, message: ok ? 'OK' : String(parsed!['error'] ?? 'Zigbee2MQTT odrzucił żądanie.') });
   }
 
   private async publish(sub: string, payload: Record<string, unknown>): Promise<CommandResult> {

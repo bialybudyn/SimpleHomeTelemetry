@@ -206,6 +206,54 @@ za sucho / komfort / za wilgotno), liczoną z progów zapisanych w czujniku. W s
 zmienisz progi komfortu, jednostkę na ekranie (°C/°F) i korektę temperatury oraz wilgotności.
 Czujnik jest bateryjny i śpi: przed zapisem krótko naciśnij przycisk z tyłu, inaczej zmiana dotrze do niego przy następnym zgłoszeniu.
 
+## Automatyzacje: szablony
+
+Oprócz własnych reguł (wyzwalacz → warunki → akcje) zakładka **Automatyzacje** ma dwa szablony z osobnymi okienkami.
+
+### Piec (kocioł gazowy)
+
+Regulator dla kotła sterowanego stykiem bezpotencjałowym, np. SONOFF MINI-ZBD podłączonym w miejsce
+termostatu pokojowego (wejście ON/OFF kotła). Działa w backendzie co 30 s i po każdym nowym odczycie czujnika.
+
+- **Czujniki:** dowolna liczba czujników temperatury; temperatura to średnia albo najzimniejsze pomieszczenie.
+  Zamiast czujników (albo razem z nimi) zapotrzebowanie mogą zgłaszać **głowice TRVZB** (`running_state = heat`),
+  a panel może ustawiać ich temperaturę zgodnie z harmonogramem pieca.
+- **Histereza:** piec rusza przy temperaturze zadanej minus histereza i staje po jej osiągnięciu.
+- **Harmonogram tygodniowy:** punkty „od godziny — temperatura” dla każdego dnia, temperatury Komfort / Eko / Noc,
+  kopiowanie dnia na dni robocze, weekend albo cały tydzień.
+- **Tryby:** harmonogram, ręczny, wyłączony, **boost** (+1 °C na 60 min, konfigurowalne) i **urlop** do wybranej daty.
+- **Wcześniejszy start:** panel uczy się tempa nagrzewania (°C/h) po każdym cyklu grzania i włącza piec tak,
+  żeby zdążyć na godzinę z harmonogramu (najwyżej 2 h wcześniej).
+- **Otwarte okno:** kontaktron otwarty dłużej niż 2 min wstrzymuje grzanie.
+- **Tryb letni:** przy temperaturze zewnętrznej od 16 °C piec nie grzeje (czujnik zewnętrzny albo prognoza dla lokalizacji z automatyzacji).
+- **Bezpieczeństwo:**
+  - ochrona przed zamarzaniem (poniżej 7 °C grzeje zawsze, także w trybie wyłączonym i latem),
+  - minimalny czas pracy i postoju (5 min), żeby kocioł nie taktował,
+  - brak odczytu czujników przez 45 min: piec wyłączony albo tryb awaryjny (procent każdej godziny),
+  - **sygnał „żyję”:** panel załącza piec z `on_time` (15 min) i odnawia to co 5 min; gdy serwer panelu przestanie
+    działać, przekaźnik sam się wyłączy. Wymaga obsługi `on_time` w firmware przekaźnika: jeśli przekaźnik
+    nie załączy się takim poleceniem w ciągu 2 min, panel przechodzi na zwykłe załączanie i wysyła powiadomienie,
+  - powiadomienia: brak odczytów, praca bez przerwy dłużej niż 4 h, temperatura nie rośnie mimo 90 min grzania
+    (możliwa awaria kotła), spadek poniżej progu zamarzania.
+- **Statystyki:** wykres temperatur z zaznaczoną pracą pieca (24 h / 7 dni), czas pracy i liczba startów dzień po dniu,
+  szacunkowe zużycie gazu (moc kotła × czas pracy, przyjęte 10,5 kWh/m³) i koszt.
+
+Przekaźnikiem pieca steruje regulator: ręczne przełączenie go na Pulpicie zostanie nadpisane przy najbliższej ewaluacji.
+Wyłączenie albo usunięcie regulatora wyłącza piec.
+
+### Włącznik → sterownik dopuszkowy
+
+Łączy włącznik ze sterownikiem dopuszkowym (np. SONOFF ZBMINIL2):
+
+- **przycisk bezprzewodowy** (np. SNZB-01P): każdej akcji (pojedyncze, podwójne, długie kliknięcie) przypisujesz
+  „przełącz”, „włącz” albo „wyłącz”, dla jednego lub kilku sterowników,
+- **włącznik z własnym stanem** (np. włącznik ścienny Zigbee): sterownik w tym samym stanie co włącznik
+  albo **lustro** — przełączenie któregokolwiek z urządzeń przełącza pozostałe.
+
+Połączenie działa przez panel. Opcjonalnie można je zapisać **bezpośrednio w sieci Zigbee** (bind klastra `genOnOff`):
+włącznik steruje wtedy sterownikiem sam, nawet przy wyłączonym serwerze. Przycisk na baterii trzeba wybudzić
+kliknięciem tuż przed połączeniem.
+
 ### Kamery CCTV (RTSP)
 
 Zakładka **CCTV** pokazuje do 9 kamer na żywo w siatce 3×3; kliknięcie kafelka powiększa obraz (Esc zamyka, strzałki przełączają kamery).

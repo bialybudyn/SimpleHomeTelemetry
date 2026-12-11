@@ -14,6 +14,9 @@ import { MotionSnapshots } from './cctv/motion-snapshots';
 import { RulesService } from './rules/service';
 import { PushService } from './push';
 import { UpdateService } from './update';
+import { HeatingService, type OutdoorFetcher } from './heating/service';
+import { SwitchLinkService } from './switch-links/service';
+import { fetchPointWeather } from './weather/grid';
 import { join } from 'node:path';
 
 export interface Backend {
@@ -31,6 +34,8 @@ export interface Backend {
   cctv: CctvService;
   motionSnapshots: MotionSnapshots;
   rules: RulesService;
+  heating: HeatingService;
+  switchLinks: SwitchLinkService;
   update: UpdateService;
   start(): void;
   stop(): void;
@@ -42,7 +47,7 @@ export interface MqttSettings {
   topic?: string;
 }
 
-export function createBackend(dbPath = dataPath('simplehome.db')): Backend {
+export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchOutdoor?: OutdoorFetcher } = {}): Backend {
   const db = new Db(dbPath);
   const events = new EventBus();
   const history = new History(db);
@@ -71,6 +76,15 @@ export function createBackend(dbPath = dataPath('simplehome.db')): Backend {
   const cctv = new CctvService(db, { ffmpegPath: config.ffmpegPath });
   const motionSnapshots = new MotionSnapshots(events, registry, (id) => cctv.snapshot(id));
   const rules = new RulesService(db, registry, notifier, events, () => inverter.live);
+  // Temperatura zewnętrzna dla trybu letniego pieca: prognoza dla lokalizacji z automatyzacji
+  const fetchOutdoor: OutdoorFetcher =
+    opts.fetchOutdoor ??
+    (async () => {
+      const loc = rules.getLocation();
+      return (await fetchPointWeather(loc.lat, loc.lon)).temp;
+    });
+  const heating = new HeatingService(db, registry, notifier, events, fetchOutdoor);
+  const switchLinks = new SwitchLinkService(db, registry, events);
 
   // version.json leży w dist/ obok app/server/server.mjs (zapisuje go install.sh)
   const update = new UpdateService({ versionFile: join(import.meta.dirname, '../../version.json'), dataDir: config.dataDir });
@@ -92,6 +106,8 @@ export function createBackend(dbPath = dataPath('simplehome.db')): Backend {
     cctv,
     motionSnapshots,
     rules,
+    heating,
+    switchLinks,
     update,
     start() {
       z2m.start();
@@ -100,6 +116,8 @@ export function createBackend(dbPath = dataPath('simplehome.db')): Backend {
       watchdog.start();
       inverter.start();
       rules.start();
+      heating.start();
+      switchLinks.start();
       motionSnapshots.start();
       registry.startEnergyIntegration();
       history.prune(config.rawRetentionDays, config.hourlyRetentionDays);
@@ -112,6 +130,8 @@ export function createBackend(dbPath = dataPath('simplehome.db')): Backend {
     stop() {
       if (maintenance) clearInterval(maintenance);
       rules.stop();
+      heating.stop();
+      switchLinks.stop();
       motionSnapshots.stop();
       watchdog.stop();
       inverter.stop();

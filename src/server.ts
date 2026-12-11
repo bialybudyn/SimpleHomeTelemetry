@@ -16,6 +16,7 @@ import { systemRouter } from './backend/routes/system';
 import { weatherRouter } from './backend/routes/weather';
 import { wifiRouter } from './backend/routes/wifi';
 import { rulesRouter } from './backend/routes/rules';
+import { heatingRouter } from './backend/routes/heating';
 import { pushRouter } from './backend/routes/push';
 import { updateRouter } from './backend/routes/update';
 
@@ -64,6 +65,7 @@ if (backend) {
   app.use(cctvRouter(backend));
   app.use(weatherRouter());
   app.use(rulesRouter(backend));
+  app.use(heatingRouter(backend));
   app.use(pushRouter(backend));
   app.use(updateRouter(backend));
 }
