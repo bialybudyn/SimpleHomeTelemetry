@@ -1,0 +1,205 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import express from 'express';
+import type { Server } from 'node:http';
+import { Db } from '../db';
+import { AccountStore, LoginThrottle, SHORT_SESSION_MS } from '../accounts';
+import { PanelAuth, accountsRouter, loginRouter, safeNext } from '../auth';
+
+describe('AccountStore', () => {
+  let now = 1_700_000_000_000;
+  let store: AccountStore;
+  beforeEach(() => {
+    now = 1_700_000_000_000;
+    store = new AccountStore(new Db(':memory:'), () => now);
+  });
+
+  it('pierwsze konto jest administratorem, hasła są hashowane i weryfikowane', async () => {
+    const a = await store.create('Bartek', 'tajnehaslo', 'user');
+    expect(a.role).toBe('admin');
+    expect(store.enabled).toBe(true);
+    expect(await store.verify('bartek', 'tajnehaslo')).toMatchObject({ id: a.id }); // login bez rozróżniania wielkości liter
+    expect(await store.verify('Bartek', 'zlehaslo1')).toBeNull();
+    expect(await store.verify('nikt', 'tajnehaslo')).toBeNull();
+    const row = store['db'].sql.prepare('SELECT hash FROM users').get() as { hash: string };
+    expect(row.hash.startsWith('scrypt$')).toBe(true);
+    expect(row.hash).not.toContain('tajnehaslo');
+  });
+
+  it('waliduje login i hasło, nie dubluje kont', async () => {
+    await expect(store.create('a', 'tajnehaslo', 'admin')).rejects.toThrow(/Login/);
+    await expect(store.create('ok', 'krotkie', 'admin')).rejects.toThrow(/8 znaków/);
+    await store.create('ok', 'tajnehaslo', 'admin');
+    await expect(store.create('OK', 'tajnehaslo', 'user')).rejects.toThrow(/już istnieje/);
+  });
+
+  it('nie pozwala zostać bez administratora', async () => {
+    const admin = await store.create('admin', 'tajnehaslo', 'admin');
+    const user = await store.create('dom', 'tajnehaslo', 'user');
+    expect(() => store.setRole(admin.id, 'user')).toThrow(/jedyny administrator/);
+    expect(() => store.remove(admin.id)).toThrow(/jedynego administratora/);
+    store.setRole(user.id, 'admin');
+    store.setRole(admin.id, 'user');
+    store.remove(admin.id);
+    expect(store.list().map((u) => u.username)).toEqual(['dom']);
+  });
+
+  it('sesje: wygasają, przedłużają się przy użyciu i znikają po zmianie hasła', async () => {
+    const u = await store.create('admin', 'tajnehaslo', 'admin');
+    const short = store.createSession(u.id, { remember: false });
+    const long = store.createSession(u.id, { remember: true });
+    expect(store.sessionUser(short.token)?.id).toBe(u.id);
+    now += SHORT_SESSION_MS - 1000;
+    expect(store.sessionUser(short.token)?.id).toBe(u.id); // aktywność przedłuża
+    now += SHORT_SESSION_MS - 1000;
+    expect(store.sessionUser(short.token)?.id).toBe(u.id);
+    now += SHORT_SESSION_MS + 1;
+    expect(store.sessionUser(short.token)).toBeNull();
+    expect(store.sessionUser(long.token)?.id).toBe(u.id);
+
+    const other = store.createSession(u.id, { remember: true });
+    await store.setPassword(u.id, 'nowehaslo1', long.token);
+    expect(store.sessionUser(long.token)?.id).toBe(u.id); // bieżąca zostaje
+    expect(store.sessionUser(other.token)).toBeNull(); // inne urządzenia wylogowane
+    expect(store.sessionUser('nieznany')).toBeNull();
+  });
+
+  it('zakłada konto z dawnego PANEL_PASSWORD tylko gdy nie ma kont', async () => {
+    expect(await store.seedFromEnv('admin', '')).toBeNull();
+    const acc = await store.seedFromEnv('admin', 'stare-haslo');
+    expect(acc).toMatchObject({ username: 'admin', role: 'admin' });
+    expect(await store.verify('admin', 'stare-haslo')).not.toBeNull();
+    expect(await store.seedFromEnv('admin', 'inne-haslo')).toBeNull();
+  });
+});
+
+describe('LoginThrottle', () => {
+  it('blokuje po 5 błędach i wydłuża blokadę', () => {
+    let now = 0;
+    const t = new LoginThrottle(() => now);
+    for (let i = 0; i < 4; i++) t.fail('ip');
+    expect(t.blockedFor('ip')).toBe(0);
+    t.fail('ip');
+    expect(t.blockedFor('ip')).toBe(60);
+    now += 61_000;
+    for (let i = 0; i < 5; i++) t.fail('ip');
+    expect(t.blockedFor('ip')).toBe(120);
+    t.success('ip');
+    expect(t.blockedFor('ip')).toBe(0);
+  });
+});
+
+describe('safeNext', () => {
+  it('przepuszcza tylko ścieżki panelu', () => {
+    expect(safeNext('/?tab=energy')).toBe('/?tab=energy');
+    expect(safeNext('//evil.com')).toBe('/');
+    expect(safeNext('https://evil.com')).toBe('/');
+    expect(safeNext('/\\evil.com')).toBe('/');
+    expect(safeNext('/login')).toBe('/');
+    expect(safeNext(undefined)).toBe('/');
+  });
+});
+
+describe('logowanie HTTP', () => {
+  let server: Server;
+  let base: string;
+  let store: AccountStore;
+
+  beforeEach(async () => {
+    store = new AccountStore(new Db(':memory:'));
+    const auth = new PanelAuth(store, { secureCookies: false });
+    const app = express();
+    app.use(loginRouter(auth));
+    app.use(auth.middleware());
+    app.use(express.json());
+    app.use(accountsRouter(auth));
+    app.get('/api/devices', (req, res) => res.json({ user: req.account?.username ?? null }));
+    app.get('/api/backup/export', (_req, res) => res.json({ secret: true }));
+    app.get('/', (_req, res) => res.send('panel'));
+    app.get('/icons/icon-192.png', (_req, res) => res.send('png'));
+    await new Promise<void>((r) => {
+      server = app.listen(0, '127.0.0.1', () => r());
+    });
+    base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  });
+  afterEach(() => new Promise<void>((r) => server.close(() => r())));
+
+  const cookieOf = (res: Response) => (res.headers.get('set-cookie') ?? '').split(';')[0];
+  const login = (username: string, password: string) =>
+    fetch(`${base}/login`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ username, password, remember: '1', next: '/?tab=energy' }),
+    });
+
+  it('bez kont panel jest otwarty, a pierwsze konto od razu loguje', async () => {
+    expect((await fetch(`${base}/api/devices`)).status).toBe(200);
+    const res = await fetch(`${base}/api/auth/users`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: 'tajnehaslo' }),
+    });
+    expect(res.status).toBe(200);
+    const cookie = cookieOf(res);
+    expect(cookie).toMatch(/^sh_session=/);
+    expect((await fetch(`${base}/api/devices`)).status).toBe(401);
+    expect(await (await fetch(`${base}/api/devices`, { headers: { cookie } })).json()).toEqual({ user: 'admin' });
+  });
+
+  it('strona panelu przekierowuje na /login, formularz ustawia sesję i wraca pod adres', async () => {
+    await store.create('admin', 'tajnehaslo', 'admin');
+    const page = await fetch(`${base}/?tab=energy`, { redirect: 'manual' });
+    expect(page.status).toBe(302);
+    expect(page.headers.get('location')).toBe('/login?next=%2F%3Ftab%3Denergy');
+    expect(page.headers.get('www-authenticate')).toBeNull(); // brak okienka Basic
+    expect((await fetch(`${base}/icons/icon-192.png`)).status).toBe(200);
+
+    const loginPage = await fetch(`${base}/login`);
+    expect(await loginPage.text()).toContain('name="password"');
+
+    const bad = await login('admin', 'zlehaslo1');
+    expect(bad.status).toBe(401);
+    expect(await bad.text()).toContain('Nieprawidłowy login lub hasło.');
+
+    const ok = await login('admin', 'tajnehaslo');
+    expect(ok.status).toBe(303);
+    expect(ok.headers.get('location')).toBe('/?tab=energy');
+    const setCookie = ok.headers.get('set-cookie') ?? '';
+    expect(setCookie).toContain('HttpOnly');
+    expect(setCookie).toContain('SameSite=Lax');
+    expect(setCookie).toMatch(/Max-Age=\d+/);
+    const cookie = cookieOf(ok);
+    expect(await (await fetch(`${base}/`, { headers: { cookie } })).text()).toBe('panel');
+
+    const out = await fetch(`${base}/api/auth/logout`, { method: 'POST', headers: { cookie } });
+    expect(out.status).toBe(200);
+    expect((await fetch(`${base}/api/devices`, { headers: { cookie } })).status).toBe(401);
+  });
+
+  it('nagłówek Basic dalej działa dla skryptów', async () => {
+    await store.create('admin', 'tajnehaslo', 'admin');
+    const authz = 'Basic ' + Buffer.from('admin:tajnehaslo').toString('base64');
+    expect(await (await fetch(`${base}/api/devices`, { headers: { authorization: authz } })).json()).toEqual({ user: 'admin' });
+  });
+
+  it('zwykły użytkownik nie zarządza kontami ani kopią zapasową; obce Origin odrzucone', async () => {
+    await store.create('admin', 'tajnehaslo', 'admin');
+    await store.create('dom', 'haslodomu1', 'user');
+    const cookie = cookieOf(await login('dom', 'haslodomu1'));
+    expect((await fetch(`${base}/api/devices`, { headers: { cookie } })).status).toBe(200);
+    expect((await fetch(`${base}/api/backup/export`, { headers: { cookie } })).status).toBe(403);
+    expect((await fetch(`${base}/api/auth/users`, { headers: { cookie } })).status).toBe(403);
+    const me = await (await fetch(`${base}/api/auth/me`, { headers: { cookie } })).json();
+    expect(me).toMatchObject({ auth_enabled: true, user: { username: 'dom', role: 'user' } });
+    const csrf = await fetch(`${base}/api/auth/logout`, { method: 'POST', headers: { cookie, origin: 'http://evil.example' } });
+    expect(csrf.status).toBe(403);
+  });
+
+  it('blokuje logowanie po serii błędnych haseł', async () => {
+    await store.create('admin', 'tajnehaslo', 'admin');
+    for (let i = 0; i < 5; i++) await login('admin', 'zlehaslo' + i);
+    const locked = await login('admin', 'tajnehaslo');
+    expect(locked.status).toBe(429);
+    expect(await locked.text()).toContain('Za dużo nieudanych prób');
+  });
+});

@@ -224,7 +224,7 @@ export function systemRouter(b: Backend): Router {
   });
 
   r.get('/api/health', (_req, res) => {
-    res.json({ ok: true, mqtt: b.z2m.status.connected, auth: Boolean(config.panelPassword) });
+    res.json({ ok: true, mqtt: b.z2m.status.connected, auth: b.accounts.enabled });
   });
 
   return r;

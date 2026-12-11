@@ -17,6 +17,7 @@ import { AnalyticsModal } from './components/analytics-modal/analytics-modal';
 import { AnalyticsView } from './components/analytics-view/analytics-view';
 import { TopologyGraph } from './components/topology-graph/topology-graph';
 import { ServerSettings, ServerSubTab } from './components/server-settings/server-settings';
+import { Auth } from './services/auth';
 import { WeatherView } from './components/weather-view/weather-view';
 import { EnergyMonitorView } from './components/energy-monitor-view/energy-monitor-view';
 import { CctvView } from './components/cctv-view/cctv-view';
@@ -65,6 +66,8 @@ interface ZigbeeGroupDef {
 export class App {
   private readonly platformId = inject(PLATFORM_ID);
   readonly telemetry = inject(Telemetry);
+  readonly auth = inject(Auth);
+  readonly settingsSubTab = signal<ServerSubTab | undefined>(undefined);
   readonly weather = inject(Weather);
 
   // Stan modala / rozwinięcia szczegółów ostrzeżenia meteorologicznego
@@ -474,6 +477,13 @@ export class App {
     const next = !this.isWifiCollapsed();
     this.isWifiCollapsed.set(next);
     this.saveBoolean('z2m_wifi_collapsed', next);
+  }
+
+  /** Ustawienia serwera → Konta (z przycisku konta w nagłówku). */
+  openAccounts(): void {
+    this.settingsSubTab.set(undefined);
+    this.setTab('settings');
+    setTimeout(() => this.settingsSubTab.set('accounts'));
   }
 
   setTab(tab: 'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations'): void {

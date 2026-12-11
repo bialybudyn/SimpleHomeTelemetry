@@ -224,6 +224,26 @@
         <mat-icon class="text-sm !w-4 !h-4">wifi</mat-icon>
         <span class="font-bold tracking-wide">Wi-Fi</span>
       </button>
+
+      <!-- Konto: kto jest zalogowany + wylogowanie -->
+      @if (auth.enabled() && auth.user(); as u) {
+        <button
+          (click)="openAccounts()"
+          class="flex items-center gap-1.5 pl-1.5 pr-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200 cursor-pointer"
+          [title]="'Zalogowano jako ' + u.username + ' — konto i hasło'"
+        >
+          <span class="w-6 h-6 rounded-md bg-cyan-950 border border-cyan-800 text-cyan-300 flex items-center justify-center font-black uppercase text-[11px]">{{ u.username.slice(0, 1) }}</span>
+          <span class="font-semibold max-w-[7rem] truncate hidden lg:inline">{{ u.username }}</span>
+        </button>
+        <button
+          (click)="auth.logout()"
+          class="flex items-center justify-center p-2 rounded-lg bg-slate-800 hover:bg-rose-900/50 text-slate-300 hover:text-rose-200 border border-slate-700 cursor-pointer"
+          title="Wyloguj"
+          aria-label="Wyloguj"
+        >
+          <mat-icon class="text-sm !w-4 !h-4">logout</mat-icon>
+        </button>
+      }
     </div>
 
     <!-- Rozwijane menu mobilne (hamburger) -->
@@ -241,6 +261,11 @@
         <button (click)="telemetry.syncMqttDevices(); mobileMenuOpen.set(false)" [disabled]="telemetry.isSyncing()" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-slate-200 bg-slate-800 border border-slate-700 cursor-pointer"><mat-icon class="text-base !w-5 !h-5 text-emerald-400">sync</mat-icon>Sync Z2M</button>
         <button (click)="triggerPairing(); mobileMenuOpen.set(false)" [disabled]="telemetry.isPairing()" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-white bg-cyan-600 cursor-pointer"><mat-icon class="text-base !w-5 !h-5">sensors</mat-icon>{{ telemetry.isPairing() ? 'Zigbee (' + telemetry.pairingRemainingSeconds() + 's)' : 'Parowanie Zigbee' }}</button>
         <button (click)="openWifiModal(); mobileMenuOpen.set(false)" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-white bg-indigo-600 cursor-pointer"><mat-icon class="text-base !w-5 !h-5">wifi</mat-icon>Urządzenia Wi-Fi</button>
+        @if (auth.enabled() && auth.user(); as u) {
+          <div class="h-px bg-slate-800 my-1"></div>
+          <button (click)="openAccounts(); mobileMenuOpen.set(false)" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-slate-200 bg-slate-800 border border-slate-700 cursor-pointer"><mat-icon class="text-base !w-5 !h-5 text-cyan-400">manage_accounts</mat-icon>Konto: {{ u.username }}</button>
+          <button (click)="auth.logout()" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-rose-200 bg-rose-950/40 border border-rose-800/60 cursor-pointer"><mat-icon class="text-base !w-5 !h-5">logout</mat-icon>Wyloguj</button>
+        }
       </div>
     }
 
@@ -1078,7 +1103,7 @@
 
   <!-- ZAKŁADKA 5: USTAWIENIA SERWERA (ZBIORCZE) -->
   @if (activeTab() === 'settings') {
-    <app-server-settings />
+    <app-server-settings [subTab]="settingsSubTab()" />
   }
 
 </main>

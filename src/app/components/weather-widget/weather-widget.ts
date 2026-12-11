@@ -59,7 +59,7 @@ export interface WeatherRainForecast {
                 </span>
                 @if (weather.isFavoriteLocation(loc.id)) {
                   <mat-icon
-                    class="!text-[14px] !w-3.5 !h-3.5 text-amber-400 shrink-0"
+                    class="!text-[14px] !w-3.5 !h-3.5 !text-amber-400 shrink-0"
                     title="Ulubiona lokalizacja IMGW"
                   >star</mat-icon>
                 }
@@ -85,7 +85,7 @@ export interface WeatherRainForecast {
                   }
                 </select>
                 <mat-icon
-                  class="absolute right-1 top-1 text-slate-400 pointer-events-none text-xs !w-3.5 !h-3.5"
+                  class="absolute right-1 top-1 !text-slate-400 pointer-events-none text-xs !w-3.5 !h-3.5"
                 >unfold_more</mat-icon>
               </div>
             }

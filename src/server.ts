@@ -3,7 +3,7 @@ import express from 'express';
 import { join } from 'node:path';
 import { WebSocketServer } from 'ws';
 import { config } from './backend/config';
-import { basicAuthMiddleware, isUpgradeAuthorized } from './backend/auth';
+import { PanelAuth, accountsRouter, loginRouter } from './backend/auth';
 import { createBackend, type Backend } from './backend/context';
 import { initImgw } from './backend/imgw';
 import { startWeatherServices, stopWeatherServices } from './backend/weather/services';
@@ -41,21 +41,19 @@ if (config.tlsCert && config.tlsKey) {
   });
 }
 
-if (config.panelPassword) {
-  const auth = basicAuthMiddleware(config.panelUser, config.panelPassword);
-  // Publiczne zasoby PWA bez logowania: Chrome sprawdzając instalowalność pobiera manifest i
-  // ikony BEZ poświadczeń — przy 401 uznaje aplikację za nieinstalowalną. To statyczne,
-  // niewrażliwe pliki, więc wpuszczamy je przed autoryzacją. Reszta (panel, API) dalej chroniona.
-  const publicPwa = new Set(['/manifest.webmanifest', '/sw.js', '/favicon.ico', '/simplehome-ca.crt']);
-  app.use((req, res, next) => {
-    if (publicPwa.has(req.path) || req.path.startsWith('/icons/') || req.path.startsWith('/fonts/')) return next();
-    return auth(req, res, next);
-  });
-} else if (runBackend) {
-  console.warn('[AUTH] PANEL_PASSWORD nie jest ustawione — panel jest dostępny bez logowania dla całej sieci.');
+const auth = backend ? new PanelAuth(backend.accounts, { secureCookies: !!(config.tlsCert && config.tlsKey) }) : null;
+if (auth) {
+  // Aktualizacja ze starego logowania HTTP Basic: pierwsze konto = dotychczasowe PANEL_USER/PANEL_PASSWORD
+  auth.ready = backend!.accounts.seedFromEnv(config.panelUser, config.panelPassword).then((acc) => {
+    if (acc) console.log(`[AUTH] Utworzono konto administratora „${acc.username}” z PANEL_USER/PANEL_PASSWORD.`);
+    else if (!auth.enabled) console.warn('[AUTH] Brak kont — panel jest dostępny bez logowania. Utwórz konto w Ustawienia serwera → Konta.');
+  }).catch((err) => console.error('[AUTH] Nie udało się utworzyć konta z PANEL_PASSWORD:', err));
+  app.use(loginRouter(auth));
+  app.use(auth.middleware());
 }
 
 app.use(express.json({ limit: '5mb' }));
+if (auth) app.use(accountsRouter(auth));
 
 if (backend) {
   app.use(devicesRouter(backend));
@@ -86,7 +84,7 @@ app.use((req, res, next) => {
 
 if (isMainModule(import.meta.url) && backend) {
   const { server, listener, secure } = createPanelListener(app, { cert: config.tlsCert, key: config.tlsKey });
-  if (!secure && config.panelPassword) {
+  if (!secure && auth?.enabled) {
     console.warn('[HTTP] Brak TLS_CERT/TLS_KEY — login i hasło do panelu idą przez sieć otwartym tekstem.');
   }
   const wss = new WebSocketServer({ noServer: true });
@@ -95,9 +93,9 @@ if (isMainModule(import.meta.url) && backend) {
   // Obraz z kamer: osobne gniazdo, żeby klatki nie szły do wszystkich kart z pulpitem
   const cctvWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 
-  server.on('upgrade', (req, socket, head) => {
+  server.on('upgrade', async (req, socket, head) => {
     const known = req.url === '/ws' || req.url === '/ws/cctv';
-    if (!known || !isUpgradeAuthorized(req, config.panelUser, config.panelPassword)) {
+    if (!known || !(await auth!.upgradeAllowed(req).catch(() => false))) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
       socket.destroy();
       return;

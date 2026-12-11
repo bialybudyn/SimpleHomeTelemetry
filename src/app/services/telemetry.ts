@@ -576,6 +576,8 @@ export class Telemetry {
     };
     this.ws.onclose = () => {
       this.connectionStatus.set('connecting');
+      // Serwer odrzuca gniazdo po wylogowaniu/wygaśnięciu sesji — zapytanie API przekieruje na /login
+      this.http.get('/api/auth/me').subscribe({ error: () => undefined });
       if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
       this.reconnectTimer = setTimeout(() => this.initRealtime(), 5000);
     };

@@ -1,0 +1,308 @@
+import { ChangeDetectionStrategy, Component, PLATFORM_ID, computed, inject, signal } from '@angular/core';
+import { isPlatformBrowser } from '@angular/common';
+import { MatIconModule } from '@angular/material/icon';
+import { Auth, type AccountRole, type PanelAccount, type PanelSession } from '../../services/auth';
+import { ConfirmDialog } from '../../services/confirm-dialog';
+import { formatEuropeanDateTime } from '../../utils/date-format';
+
+/** Konta panelu: własne hasło i sesje, a dla administratora — lista kont. */
+@Component({
+  selector: 'app-accounts-manager',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [MatIconModule],
+  styles: [
+    `
+      .inp {
+        width: 100%;
+        padding: 0.5rem 0.75rem;
+        border-radius: 0.6rem;
+        background: #020617;
+        border: 1px solid #334155;
+        color: #fff;
+        font-size: 0.8rem;
+        outline: none;
+      }
+      .inp:focus {
+        border-color: #06b6d4;
+      }
+      .lbl {
+        display: block;
+        font-size: 0.68rem;
+        font-weight: 600;
+        color: #94a3b8;
+        margin-bottom: 0.25rem;
+      }
+    `,
+  ],
+  template: `
+    <div class="space-y-5">
+      @if (msg(); as m) {
+        <div
+          class="p-3 rounded-xl text-xs border flex items-center gap-2"
+          [class]="m.ok ? 'bg-emerald-950/40 border-emerald-800/60 text-emerald-200' : 'bg-rose-950/40 border-rose-800/60 text-rose-200'"
+        >
+          <mat-icon class="!text-base !w-4 !h-4 shrink-0">{{ m.ok ? 'check_circle' : 'error' }}</mat-icon>{{ m.text }}
+        </div>
+      }
+
+      @if (!auth.enabled()) {
+        <!-- Panel bez kont: każdy w sieci ma pełny dostęp -->
+        <section class="p-5 rounded-2xl bg-amber-950/30 border border-amber-700/50 space-y-4">
+          <div class="flex items-start gap-3">
+            <mat-icon class="text-amber-400 shrink-0">lock_open</mat-icon>
+            <div>
+              <h3 class="text-sm font-bold text-white">Logowanie jest wyłączone</h3>
+              <p class="text-xs text-amber-200/80 mt-1 leading-relaxed">
+                Panel jest otwarty dla każdego w sieci, łącznie z kopią zapasową z kluczami urządzeń. Utwórz konto
+                administratora — od tej chwili panel będzie wymagał zalogowania (Ty zostaniesz zalogowany od razu).
+              </p>
+            </div>
+          </div>
+          <div class="grid sm:grid-cols-3 gap-3">
+            <div><span class="lbl">Login</span><input class="inp" autocomplete="username" [value]="newName()" (input)="newName.set($any($event.target).value)" /></div>
+            <div><span class="lbl">Hasło (min. {{ auth.minPassword() }} znaków)</span><input class="inp" type="password" autocomplete="new-password" [value]="newPass()" (input)="newPass.set($any($event.target).value)" /></div>
+            <div><span class="lbl">Powtórz hasło</span><input class="inp" type="password" autocomplete="new-password" [value]="newPass2()" (input)="newPass2.set($any($event.target).value)" /></div>
+          </div>
+          <button (click)="createUser('admin')" [disabled]="busy()" class="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-bold cursor-pointer">
+            Utwórz administratora i włącz logowanie
+          </button>
+        </section>
+      } @else {
+        <!-- Moje konto -->
+        <section class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+          <div class="flex items-center justify-between gap-3 flex-wrap">
+            <div class="flex items-center gap-3">
+              <span class="w-10 h-10 rounded-xl bg-cyan-950 border border-cyan-800 flex items-center justify-center text-cyan-300 font-black uppercase">
+                {{ (auth.user()?.username || '?').slice(0, 1) }}
+              </span>
+              <div>
+                <div class="text-sm font-bold text-white">{{ auth.user()?.username }}</div>
+                <div class="text-[11px] text-slate-400">{{ auth.user()?.role === 'admin' ? 'Administrator' : 'Użytkownik' }}</div>
+              </div>
+            </div>
+            <button (click)="auth.logout()" class="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 cursor-pointer">
+              <mat-icon class="!text-base !w-4 !h-4">logout</mat-icon>Wyloguj
+            </button>
+          </div>
+
+          <div class="border-t border-slate-800 pt-4">
+            <h4 class="text-xs font-bold text-slate-200 mb-3">Zmiana hasła</h4>
+            <div class="grid sm:grid-cols-3 gap-3">
+              <div><span class="lbl">Obecne hasło</span><input class="inp" type="password" autocomplete="current-password" [value]="curPass()" (input)="curPass.set($any($event.target).value)" /></div>
+              <div><span class="lbl">Nowe hasło (min. {{ auth.minPassword() }})</span><input class="inp" type="password" autocomplete="new-password" [value]="myPass()" (input)="myPass.set($any($event.target).value)" /></div>
+              <div><span class="lbl">Powtórz nowe hasło</span><input class="inp" type="password" autocomplete="new-password" [value]="myPass2()" (input)="myPass2.set($any($event.target).value)" /></div>
+            </div>
+            <div class="flex items-center gap-3 mt-3 flex-wrap">
+              <button (click)="changeMyPassword()" [disabled]="busy()" class="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">Zmień hasło</button>
+              <span class="text-[11px] text-slate-500">Pozostałe urządzenia zostaną wylogowane.</span>
+            </div>
+          </div>
+
+          <div class="border-t border-slate-800 pt-4">
+            <h4 class="text-xs font-bold text-slate-200 mb-2">Zalogowane urządzenia</h4>
+            <div class="space-y-1.5">
+              @for (s of sessions(); track s.id) {
+                <div class="flex items-center gap-3 p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 text-xs">
+                  <mat-icon class="!text-base !w-4 !h-4 text-slate-400 shrink-0">{{ deviceIcon(s.user_agent) }}</mat-icon>
+                  <div class="min-w-0 flex-1">
+                    <div class="text-slate-200 font-semibold truncate">
+                      {{ describeAgent(s.user_agent) }}
+                      @if (s.current) {
+                        <span class="ml-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px]">to urządzenie</span>
+                      }
+                    </div>
+                    <div class="text-[10px] text-slate-500 truncate">{{ s.ip || 'nieznany adres' }} · aktywne {{ fmt(s.last_seen) }}</div>
+                  </div>
+                  @if (!s.current) {
+                    <button (click)="revoke(s)" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-rose-900/50 border border-slate-700 text-[11px] text-slate-300 cursor-pointer shrink-0">Wyloguj</button>
+                  }
+                </div>
+              } @empty {
+                <div class="text-[11px] text-slate-500">Zalogowano nagłówkiem (skrypt) — brak sesji przeglądarki.</div>
+              }
+            </div>
+          </div>
+        </section>
+
+        @if (auth.user()?.role === 'admin') {
+          <!-- Konta (administrator) -->
+          <section class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+            <h3 class="text-sm font-bold text-white flex items-center gap-2"><mat-icon class="!text-base !w-5 !h-5 text-cyan-400">group</mat-icon>Konta panelu</h3>
+            <div class="space-y-2">
+              @for (u of users(); track u.id) {
+                <div class="p-3 rounded-xl bg-slate-950/70 border border-slate-800 text-xs space-y-2">
+                  <div class="flex items-center gap-3 flex-wrap">
+                    <div class="min-w-0 flex-1">
+                      <div class="text-sm font-bold text-white">
+                        {{ u.username }}
+                        @if (u.id === auth.user()?.id) {
+                          <span class="ml-1 text-[10px] text-slate-500 font-normal">(Ty)</span>
+                        }
+                      </div>
+                      <div class="text-[10px] text-slate-500">ostatnie logowanie: {{ u.last_login ? fmt(u.last_login) : 'nigdy' }}</div>
+                    </div>
+                    <select
+                      class="inp !w-auto !py-1.5"
+                      [value]="u.role"
+                      (change)="setRole(u, $any($event.target).value)"
+                      aria-label="Rola"
+                    >
+                      <option value="admin">Administrator</option>
+                      <option value="user">Użytkownik</option>
+                    </select>
+                    <button (click)="resetFor.set(resetFor() === u.id ? null : u.id)" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200 cursor-pointer">Nowe hasło</button>
+                    @if (u.id !== auth.user()?.id) {
+                      <button (click)="remove(u)" class="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/60 border border-slate-700 text-rose-300 cursor-pointer" title="Usuń konto">
+                        <mat-icon class="!text-base !w-4 !h-4">delete</mat-icon>
+                      </button>
+                    }
+                  </div>
+                  @if (resetFor() === u.id) {
+                    <div class="flex items-end gap-2 flex-wrap pt-1">
+                      <div class="flex-1 min-w-[12rem]"><span class="lbl">Nowe hasło dla {{ u.username }} (min. {{ auth.minPassword() }})</span><input class="inp" type="password" autocomplete="new-password" [value]="resetPass()" (input)="resetPass.set($any($event.target).value)" /></div>
+                      <button (click)="resetPassword(u)" [disabled]="busy()" class="px-3 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">Ustaw</button>
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+
+            <div class="border-t border-slate-800 pt-4">
+              <h4 class="text-xs font-bold text-slate-200 mb-3">Dodaj konto</h4>
+              <div class="grid sm:grid-cols-4 gap-3">
+                <div><span class="lbl">Login</span><input class="inp" autocomplete="off" [value]="newName()" (input)="newName.set($any($event.target).value)" /></div>
+                <div><span class="lbl">Hasło (min. {{ auth.minPassword() }})</span><input class="inp" type="password" autocomplete="new-password" [value]="newPass()" (input)="newPass.set($any($event.target).value)" /></div>
+                <div><span class="lbl">Powtórz hasło</span><input class="inp" type="password" autocomplete="new-password" [value]="newPass2()" (input)="newPass2.set($any($event.target).value)" /></div>
+                <div>
+                  <span class="lbl">Rola</span>
+                  <select class="inp" [value]="newRole()" (change)="newRole.set($any($event.target).value)">
+                    <option value="user">Użytkownik</option>
+                    <option value="admin">Administrator</option>
+                  </select>
+                </div>
+              </div>
+              <div class="flex items-center gap-3 mt-3 flex-wrap">
+                <button (click)="createUser(newRole())" [disabled]="busy()" class="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">Dodaj konto</button>
+                <span class="text-[11px] text-slate-500">Użytkownik steruje domem; konta, kopie zapasowe i aktualizacje zostają dla administratora.</span>
+              </div>
+            </div>
+          </section>
+        }
+      }
+    </div>
+  `,
+})
+export class AccountsManager {
+  readonly auth = inject(Auth);
+  private readonly confirm = inject(ConfirmDialog);
+
+  readonly users = signal<PanelAccount[]>([]);
+  readonly sessions = signal<PanelSession[]>([]);
+  readonly busy = signal(false);
+  readonly msg = signal<{ ok: boolean; text: string } | null>(null);
+
+  readonly newName = signal('');
+  readonly newPass = signal('');
+  readonly newPass2 = signal('');
+  readonly newRole = signal<AccountRole>('user');
+  readonly curPass = signal('');
+  readonly myPass = signal('');
+  readonly myPass2 = signal('');
+  readonly resetFor = signal<number | null>(null);
+  readonly resetPass = signal('');
+
+  readonly isAdmin = computed(() => this.auth.user()?.role === 'admin');
+
+  constructor() {
+    if (isPlatformBrowser(inject(PLATFORM_ID))) void this.reload();
+  }
+
+  async reload(): Promise<void> {
+    await this.auth.refresh();
+    if (!this.auth.enabled()) return;
+    this.sessions.set(await this.auth.sessions().catch(() => []));
+    if (this.isAdmin()) this.users.set(await this.auth.users().catch(() => []));
+  }
+
+  fmt(ts: number): string {
+    return formatEuropeanDateTime(new Date(ts).toISOString());
+  }
+
+  describeAgent(ua: string | null): string {
+    if (!ua) return 'Nieznane urządzenie';
+    const os = /Android/i.test(ua) ? 'Android' : /iPhone|iPad/i.test(ua) ? 'iOS' : /Windows/i.test(ua) ? 'Windows' : /Mac OS/i.test(ua) ? 'macOS' : /Linux/i.test(ua) ? 'Linux' : '';
+    const br = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : /curl|python|node/i.test(ua) ? 'Skrypt' : 'Przeglądarka';
+    return os ? `${br} · ${os}` : br;
+  }
+
+  deviceIcon(ua: string | null): string {
+    return ua && /Android|iPhone|Mobile/i.test(ua) ? 'smartphone' : 'computer';
+  }
+
+  private say(ok: boolean, text: string): void {
+    this.msg.set({ ok, text });
+  }
+
+  private async run(fn: () => Promise<{ success: boolean; message?: string }>, okText: string): Promise<boolean> {
+    this.busy.set(true);
+    try {
+      const res = await fn();
+      this.say(res.success, res.success ? okText : res.message || 'Nie udało się.');
+      return res.success;
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async createUser(role: AccountRole): Promise<void> {
+    if (this.newPass() !== this.newPass2()) return this.say(false, 'Hasła nie są takie same.');
+    const first = !this.auth.enabled();
+    const ok = await this.run(() => this.auth.createUser(this.newName(), this.newPass(), role), first ? 'Logowanie włączone — jesteś zalogowany jako administrator.' : `Dodano konto „${this.newName()}”.`);
+    if (!ok) return;
+    this.newName.set('');
+    this.newPass.set('');
+    this.newPass2.set('');
+    await this.reload();
+  }
+
+  async changeMyPassword(): Promise<void> {
+    if (this.myPass() !== this.myPass2()) return this.say(false, 'Nowe hasła nie są takie same.');
+    const ok = await this.run(() => this.auth.changePassword(this.curPass(), this.myPass()), 'Hasło zmienione. Inne urządzenia zostały wylogowane.');
+    if (!ok) return;
+    this.curPass.set('');
+    this.myPass.set('');
+    this.myPass2.set('');
+    await this.reload();
+  }
+
+  async setRole(u: PanelAccount, role: AccountRole): Promise<void> {
+    const ok = await this.run(() => this.auth.updateUser(u.id, { role }), `„${u.username}” ma teraz rolę: ${role === 'admin' ? 'administrator' : 'użytkownik'}.`);
+    await this.reload();
+    if (ok && u.id === this.auth.user()?.id && role !== 'admin') this.users.set([]);
+  }
+
+  async resetPassword(u: PanelAccount): Promise<void> {
+    const ok = await this.run(() => this.auth.updateUser(u.id, { password: this.resetPass() }), `Ustawiono nowe hasło dla „${u.username}”. Jego urządzenia zostały wylogowane.`);
+    if (!ok) return;
+    this.resetPass.set('');
+    this.resetFor.set(null);
+    await this.reload();
+  }
+
+  async remove(u: PanelAccount): Promise<void> {
+    const sure = await this.confirm.ask({
+      title: `Usunąć konto „${u.username}”?`,
+      message: 'Wszystkie jego urządzenia zostaną wylogowane.',
+      confirmLabel: 'Usuń konto',
+      danger: true,
+    });
+    if (!sure) return;
+    await this.run(() => this.auth.deleteUser(u.id), `Usunięto konto „${u.username}”.`);
+    await this.reload();
+  }
+
+  async revoke(s: PanelSession): Promise<void> {
+    await this.run(() => this.auth.revokeSession(s.id), 'Urządzenie wylogowane.');
+    await this.reload();
+  }
+}

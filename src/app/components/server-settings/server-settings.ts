@@ -12,12 +12,15 @@ import { NotificationsConfig } from './notifications-config';
 import { DevicesManager } from './devices-manager';
 import { BackupManager } from '../backup-manager/backup-manager';
 import { UpdateManager } from './update-manager';
+import { AccountsManager } from './accounts-manager';
+import { Auth } from '../../services/auth';
 import { Telemetry } from '../../services/telemetry';
 
 export type ServerSubTab =
   | 'devices'
   | 'backup'
   | 'notifications'
+  | 'accounts'
   | 'update';
 
 interface SubTabItem {
@@ -38,6 +41,7 @@ interface SubTabItem {
     DevicesManager,
     BackupManager,
     UpdateManager,
+    AccountsManager,
   ],
   template: `
     <div class="space-y-6">
@@ -149,6 +153,13 @@ interface SubTabItem {
             @case ('backup') {
               <app-backup-manager></app-backup-manager>
             }
+            @case ('accounts') {
+              @defer {
+                <app-accounts-manager></app-accounts-manager>
+              } @loading (minimum 200ms) {
+                <div class="p-5 text-sm text-slate-400">Wczytywanie…</div>
+              }
+            }
             @case ('update') {
               @defer {
                 <app-update-manager></app-update-manager>
@@ -164,6 +175,7 @@ interface SubTabItem {
 })
 export class ServerSettings {
   readonly telemetry = inject(Telemetry);
+  readonly auth = inject(Auth);
   readonly subTab = input<ServerSubTab>();
 
   readonly activeSubTab = signal<ServerSubTab>('devices');
@@ -203,6 +215,14 @@ export class ServerSettings {
         title: 'Powiadomienia (SMTP & Telegram)',
         subtitle: 'E-mail i Telegram przy alarmach czujników (temperatura, ruch, otwarcie, zalanie, dym) i słabej baterii',
         icon: 'notifications',
+      },
+      {
+        id: 'accounts',
+        title: 'Konta i logowanie',
+        subtitle: this.auth.enabled() ? 'Hasło, zalogowane urządzenia i konta domowników' : 'Logowanie wyłączone — utwórz konto administratora',
+        icon: 'manage_accounts',
+        badge: this.auth.enabled() ? (this.auth.user()?.username ?? undefined) : 'otwarty',
+        badgeClass: this.auth.enabled() ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40' : 'bg-amber-500/20 text-amber-300 border-amber-500/40',
       },
       {
         id: 'update',

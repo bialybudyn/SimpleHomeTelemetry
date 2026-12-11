@@ -18,6 +18,7 @@ import { HeatingService, type OutdoorFetcher } from './heating/service';
 import { SwitchLinkService } from './switch-links/service';
 import { fetchPointWeather } from './weather/grid';
 import { join } from 'node:path';
+import { AccountStore } from './accounts';
 
 export interface Backend {
   db: Db;
@@ -37,6 +38,7 @@ export interface Backend {
   heating: HeatingService;
   switchLinks: SwitchLinkService;
   update: UpdateService;
+  accounts: AccountStore;
   start(): void;
   stop(): void;
 }
@@ -49,6 +51,7 @@ export interface MqttSettings {
 
 export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchOutdoor?: OutdoorFetcher } = {}): Backend {
   const db = new Db(dbPath);
+  const accounts = new AccountStore(db);
   const events = new EventBus();
   const history = new History(db);
   const push = new PushService(db);
@@ -109,6 +112,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     heating,
     switchLinks,
     update,
+    accounts,
     start() {
       z2m.start();
       sonoff.start();

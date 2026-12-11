@@ -100,7 +100,7 @@ Przy przejściu ze starej wersji instalator wyłącza usługę `iot-telemetry`. 
 
 | Zmienna | Domyślnie | Opis |
 |---|---|---|
-| `PANEL_USER` / `PANEL_PASSWORD` | `admin` / losowe | logowanie do panelu; puste hasło wyłącza logowanie |
+| `PANEL_USER` / `PANEL_PASSWORD` | `admin` / losowe | pierwsze konto administratora, zakładane przy starcie, gdy w bazie nie ma jeszcze kont; potem konta zmieniasz w panelu |
 | `MQTT_URL` | `mqtt://127.0.0.1:1883` | broker MQTT |
 | `MQTT_USER` / `MQTT_PASSWORD` | puste | dane logowania do brokera |
 | `MQTT_TOPIC` | `zigbee2mqtt` | temat bazowy Zigbee2MQTT |
@@ -323,8 +323,12 @@ npm run build && DATA_DIR=./data node dist/app/server/server.mjs
 Tryb deweloperski: `NG_DEV_BACKEND=1 npm run dev`. Działa bez WebSocketu, zdarzenia na żywo idą przez SSE.
 
 ## Bezpieczeństwo
-- Ustaw `PANEL_PASSWORD`. Bez hasła każdy w sieci ma pełny dostęp, łącznie z kopią zapasową z kluczami.
-- Panel działa po HTTPS (`TLS_CERT`/`TLS_KEY`), bo logowanie HTTP Basic po zwykłym HTTP wysyła login i hasło otwartym tekstem. Certyfikat od instalatora jest samopodpisany: przeglądarka poprosi o akceptację, a `cert.pem` możesz dodać do zaufanych.
+- Logowanie: strona `/login` i konta w bazie panelu (hasła jako skrót scrypt, sesja w ciasteczku HttpOnly). Działa też w aplikacji zainstalowanej na telefonie. „Zapamiętaj mnie” trzyma sesję 90 dni od ostatniego użycia, bez tego 12 godzin.
+- Konta: **Ustawienia serwera → Konta i logowanie**. Administrator dodaje konta, ustawia hasła i role. Rola „Użytkownik” steruje domem, ale nie zarządza kontami, kopią zapasową ani aktualizacją. Każdy widzi swoje zalogowane urządzenia i może je zdalnie wylogować. Zmiana hasła wylogowuje pozostałe urządzenia.
+- Po 5 błędnych hasłach z jednego adresu logowanie jest blokowane na minutę, przy kolejnych seriach coraz dłużej (do 15 min).
+- Bez żadnego konta panel jest otwarty dla całej sieci, łącznie z kopią zapasową z kluczami. Instalator ustawia `PANEL_PASSWORD`, z którego przy pierwszym starcie powstaje konto administratora.
+- Skrypty i integracje mogą dalej wysyłać nagłówek HTTP Basic z loginem i hasłem konta.
+- Panel działa po HTTPS (`TLS_CERT`/`TLS_KEY`), bo po zwykłym HTTP login i hasło idą przez sieć otwartym tekstem. Certyfikat od instalatora jest samopodpisany: przeglądarka poprosi o akceptację, a `cert.pem` możesz dodać do zaufanych.
 - Klucze urządzeń nie trafiają do przeglądarki. Plik kopii zapasowej je zawiera, więc trzymaj go bezpiecznie.
 - W Zigbee2MQTT włącz `availability: enabled: true` i `advanced.last_seen: ISO_8601` — panel wtedy pokazuje rzeczywistą dostępność urządzeń zamiast zgadywać ją z czasu ostatniej wiadomości.
 - Mosquitto instalowany przez `--with-mosquitto` wymaga logowania. Starsze instalacje z `allow_anonymous true` warto przestawić na hasła.
