@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { Auth, type AccountRole, type PanelAccount, type PanelSession } from '../../services/auth';
 import { ConfirmDialog } from '../../services/confirm-dialog';
 import { formatEuropeanDateTime } from '../../utils/date-format';
@@ -9,7 +9,7 @@ import { formatEuropeanDateTime } from '../../utils/date-format';
 @Component({
   selector: 'app-accounts-manager',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatIconModule],
+  imports: [Icon],
   styles: [
     `
       .inp {

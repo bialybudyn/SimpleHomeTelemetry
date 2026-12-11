@@ -12,7 +12,7 @@ import {
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { firstValueFrom } from 'rxjs';
 import { Chart, registerables } from 'chart.js';
 import type {
@@ -67,7 +67,7 @@ const COLORS = {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-inverter-view',
-  imports: [MatIconModule],
+  imports: [Icon],
   template: `
     <div class="space-y-6">
       <!-- Nagłówek -->

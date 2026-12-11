@@ -12,7 +12,7 @@ import {
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { firstValueFrom } from 'rxjs';
 import { CctvPlayers, CctvStreamCanvas } from './cctv-players';
 import { CctvClient, type CctvQuality as Quality, type CctvStreamStatus as StreamStatus } from './cctv-client';
@@ -36,7 +36,7 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-cctv-view',
-  imports: [MatIconModule, CctvStreamCanvas],
+  imports: [Icon, CctvStreamCanvas],
   providers: [CctvPlayers],
   template: `
     <div class="space-y-4">

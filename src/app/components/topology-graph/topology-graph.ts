@@ -10,7 +10,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import * as d3 from 'd3';
 import { Telemetry } from '../../services/telemetry';
 import { Device, DeviceCategory } from '../../models/telemetry.models';
@@ -48,7 +48,7 @@ interface TopologyLink extends d3.SimulationLinkDatum<TopologyNode> {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-topology-graph',
-  imports: [MatIconModule],
+  imports: [Icon],
   template: `
     <div class="p-6 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-4 relative overflow-hidden shadow-2xl">
       <!-- Nagłówek Sekcji Topologii -->

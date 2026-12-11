@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
 import { InverterView } from '../inverter-view/inverter-view';
 import { PowerSwitchPanel } from '../power-switch-panel/power-switch-panel';
@@ -18,7 +18,7 @@ export const POWER_SWITCH_MODEL = 'BASIC-ZB1GSP';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-energy-monitor-view',
-  imports: [MatIconModule, InverterView, PowerSwitchPanel],
+  imports: [Icon, InverterView, PowerSwitchPanel],
   template: `
     <div class="space-y-4">
       <!-- Falownik -->

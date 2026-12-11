@@ -1,12 +1,12 @@
 import { ChangeDetectionStrategy, Component, HostListener, inject } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { ConfirmDialog } from '../../services/confirm-dialog';
 
 /** Wspólne okienko potwierdzenia — umieszczone raz w app.html. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-confirm-dialog',
-  imports: [MatIconModule],
+  imports: [Icon],
   template: `
     @if (dialog.current(); as c) {
       <div class="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" (click)="dialog.answer(false)">

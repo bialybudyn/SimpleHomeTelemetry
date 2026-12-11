@@ -14,7 +14,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { firstValueFrom } from 'rxjs';
 import { Chart, registerables } from 'chart.js';
 import type { Device, TelemetryPoint, Z2mExpose } from '../../models/telemetry.models';
@@ -77,7 +77,7 @@ const fmt = (v: unknown, digits = 0): string =>
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-power-switch-panel',
-  imports: [MatIconModule],
+  imports: [Icon],
   template: `
     <section class="rounded-2xl bg-slate-900 border border-slate-800 shadow-xl overflow-hidden">
       <!-- Nagłówek: widoczny także po zwinięciu, z szybkim załączaniem -->

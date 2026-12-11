@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, PLATFORM_ID, inject, input, output, signal, effect } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 
 const STORAGE_KEY = 'collapsibleSections';
 
@@ -22,7 +22,7 @@ function readState(): Record<string, boolean> {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-collapsible-section',
-  imports: [MatIconModule],
+  imports: [Icon],
   template: `
     <section class="rounded-2xl bg-slate-900 border border-slate-800 shadow-xl">
       <div class="flex items-center gap-3 p-4 md:px-5">

@@ -11,7 +11,7 @@ import {
   OnDestroy,
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import {
   Weather,
   ImgwWarning,
@@ -30,7 +30,7 @@ import { WeatherExtras } from './weather-extras';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-weather-view',
-  imports: [MatIconModule, CollapsibleSection, WeatherExtras],
+  imports: [Icon, CollapsibleSection, WeatherExtras],
   template: `
     <div class="space-y-6">
 

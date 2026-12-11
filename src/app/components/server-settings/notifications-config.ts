@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject, OnInit, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { PushClient } from '../../services/push';
 
 interface NotificationConfig {
@@ -19,7 +19,7 @@ interface NotificationConfig {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-notifications-config',
-  imports: [MatIconModule],
+  imports: [Icon],
   template: `
     <div class="space-y-6">
       <div class="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">

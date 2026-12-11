@@ -7,7 +7,7 @@ import {
   signal,
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from './utils/icon';
 import { CdkDragDrop, CdkDropList, CdkDrag, CdkDragHandle, moveItemInArray } from '@angular/cdk/drag-drop';
 import { Telemetry } from './services/telemetry';
 import { Weather } from './services/weather';
@@ -42,7 +42,7 @@ interface ZigbeeGroupDef {
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-root',
   imports: [
-    MatIconModule,
+    Icon,
     CdkDropList,
     CdkDrag,
     CdkDragHandle,

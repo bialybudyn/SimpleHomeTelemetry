@@ -20,38 +20,32 @@
   font-display: swap;
 }
 
-.material-icons,
-mat-icon {
-  font-family: 'Material Icons', sans-serif;
-  font-weight: normal;
-  font-style: normal;
-  font-size: 20px;
-  line-height: 1;
-  letter-spacing: normal;
-  text-transform: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  white-space: nowrap;
-  word-wrap: normal;
-  direction: ltr;
-  -webkit-font-feature-settings: 'liga';
-  font-feature-settings: 'liga';
-  -webkit-font-smoothing: antialiased;
-}
-
-/* Angular Material nadaje .mat-icon { overflow:hidden; display:inline-block; width/height:24px }
-   o wyższej specyficzności niż selektor elementu. Efekt: glif pozycjonowany do linii bazowej był
-   przycinany u góry. Naprawa: centrujemy glif (inline-flex) — to usuwa ścinanie — i pozwalamy
-   boksowi dopasować się do glifu (width/height:auto), więc duże ikony też się mieszczą. Tailwind
-   (!w-4 itp.) dalej może wymusić rozmiar; overflow:hidden zostaje, by glif nie wylewał się na tekst. */
-mat-icon.mat-icon {
-  display: inline-flex !important;
-  align-items: center;
-  justify-content: center;
-  width: auto;
-  height: auto;
-  overflow: hidden;
+/* Ikony (własny komponent <mat-icon>, bez CSS z Angular Material). Reguła siedzi w warstwie
+   „base”, żeby klasy Tailwinda na ikonie (text-sm, !w-4, text-cyan-400, hidden) ją nadpisywały —
+   wcześniej font-size:20px poza warstwą wygrywał z text-sm i glif był ucinany w pudełku 16 px. */
+@layer base {
+  .material-icons,
+  mat-icon {
+    font-family: 'Material Icons', sans-serif;
+    font-weight: normal;
+    font-style: normal;
+    font-size: 20px;
+    line-height: 1;
+    letter-spacing: normal;
+    text-transform: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    word-wrap: normal;
+    direction: ltr;
+    user-select: none;
+    -webkit-font-feature-settings: 'liga';
+    font-feature-settings: 'liga';
+    -webkit-font-smoothing: antialiased;
+  }
 }
 
 @layer base {

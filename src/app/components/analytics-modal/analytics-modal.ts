@@ -13,7 +13,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { Device, HistoryResponse, HistoryStats, TelemetryPoint } from '../../models/telemetry.models';
 import { Telemetry } from '../../services/telemetry';
 import { Chart, registerables } from 'chart.js';
@@ -22,7 +22,7 @@ import { formatEuropeanDateTime, formatChartTimeLabel } from '../../utils/date-f
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-analytics-modal',
-  imports: [MatIconModule],
+  imports: [Icon],
   template: `
     @if (device()) {
       <div class="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-150">

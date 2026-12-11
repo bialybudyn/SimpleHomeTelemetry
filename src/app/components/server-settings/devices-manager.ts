@@ -5,7 +5,7 @@ import {
   inject,
   signal,
 } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
 import { Device } from '../../models/telemetry.models';
 
@@ -16,7 +16,7 @@ type SortDirection = 'asc' | 'desc';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-devices-manager',
-  imports: [MatIconModule],
+  imports: [Icon],
   template: `
     <div class="space-y-6">
       <!-- Nagłówek i Statystyki Urządzeń -->

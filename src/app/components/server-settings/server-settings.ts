@@ -7,7 +7,7 @@ import {
   input,
   effect,
 } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { NotificationsConfig } from './notifications-config';
 import { DevicesManager } from './devices-manager';
 import { BackupManager } from '../backup-manager/backup-manager';
@@ -36,7 +36,7 @@ interface SubTabItem {
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-server-settings',
   imports: [
-    MatIconModule,
+    Icon,
     NotificationsConfig,
     DevicesManager,
     BackupManager,

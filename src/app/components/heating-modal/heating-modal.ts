@@ -15,7 +15,7 @@ import {
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { firstValueFrom } from 'rxjs';
 import { Chart, registerables } from 'chart.js';
 import { Telemetry } from '../../services/telemetry';
@@ -60,7 +60,7 @@ export function tempColor(t: number): string {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-heating-modal',
-  imports: [MatIconModule],
+  imports: [Icon],
   template: `
     <div class="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/85 backdrop-blur-md" (click)="closed.emit()">
       <div class="w-full max-w-3xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl flex flex-col max-h-[96vh]" (click)="$event.stopPropagation()">

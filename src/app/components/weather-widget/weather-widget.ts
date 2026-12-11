@@ -5,7 +5,7 @@ import {
   inject,
   output,
 } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { Weather, WeatherLocation, warningInVoivodeship } from '../../services/weather';
 
 export interface WeatherWidgetCloudInfo {
@@ -28,7 +28,7 @@ export interface WeatherRainForecast {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-weather-widget',
-  imports: [MatIconModule],
+  imports: [Icon],
   template: `
     <div
       class="p-4 rounded-2xl bg-gradient-to-br from-slate-900/95 via-slate-900/90 to-slate-950/95 border border-slate-800 hover:border-cyan-500/40 shadow-xl transition-all relative overflow-hidden group"

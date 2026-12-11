@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, OnDestroy, computed, inject, input, signal } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import type { Device, Z2mExpose } from '../../models/telemetry.models';
 import { Telemetry } from '../../services/telemetry';
 import { ConfirmDialog } from '../../services/confirm-dialog';
@@ -19,7 +19,7 @@ const ACCESS_GET = 0b100;
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-zigbee-settings',
-  imports: [MatIconModule],
+  imports: [Icon],
   template: `
     @if (fields().length > 0 || hasInching()) {
       <div class="mb-3 rounded-xl bg-slate-950/70 border border-slate-800/80" (click)="$event.stopPropagation()" (keydown)="$event.stopPropagation()">

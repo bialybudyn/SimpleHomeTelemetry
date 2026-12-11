@@ -13,7 +13,7 @@ import {
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { firstValueFrom } from 'rxjs';
 import { Chart, registerables } from 'chart.js';
 import type * as Leaflet from 'leaflet';
@@ -246,7 +246,7 @@ function radarPixel(lat: number, lon: number): { x: number; y: number } {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-weather-extras',
-  imports: [MatIconModule, CollapsibleSection],
+  imports: [Icon, CollapsibleSection],
   template: `
     <div class="space-y-6">
       <!-- 8. PROGNOZA COSMO -->

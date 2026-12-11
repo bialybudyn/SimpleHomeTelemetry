@@ -12,7 +12,7 @@ import {
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { firstValueFrom } from 'rxjs';
 import { format24hTime, formatEuropeanDate, formatEuropeanDateTime } from '../../utils/date-format';
 import { Telemetry } from '../../services/telemetry';
@@ -46,7 +46,7 @@ interface Popup {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-motion-camera-popups',
-  imports: [MatIconModule, CctvStreamCanvas],
+  imports: [Icon, CctvStreamCanvas],
   providers: [CctvPlayers],
   template: `
     @if (popups().length > 0) {

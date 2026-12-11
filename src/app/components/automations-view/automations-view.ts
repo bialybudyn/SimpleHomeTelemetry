@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, PLATFORM_ID, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { firstValueFrom } from 'rxjs';
 import { Telemetry } from '../../services/telemetry';
 import type {
@@ -50,7 +50,7 @@ function newDraft(): Automation {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-automations-view',
-  imports: [MatIconModule, HeatingModal, SwitchLinkModal],
+  imports: [Icon, HeatingModal, SwitchLinkModal],
   template: `
     <div class="max-w-5xl mx-auto space-y-4">
       <div class="flex items-center justify-between gap-3">

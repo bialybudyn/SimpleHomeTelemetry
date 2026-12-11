@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, input, output, signal } from '@angular/core';
 import { JsonPipe } from '@angular/common';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { Device } from '../../models/telemetry.models';
 import { SonoffDiagnostics, Telemetry } from '../../services/telemetry';
 
@@ -15,7 +15,7 @@ type Brand = 'sonoff' | 'tuya';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-device-config-modal',
-  imports: [MatIconModule, JsonPipe],
+  imports: [Icon, JsonPipe],
   template: `
     <div class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-md" role="dialog" aria-modal="true">
       <div class="w-full max-w-3xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[94vh]">

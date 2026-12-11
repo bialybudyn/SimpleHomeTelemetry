@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, OnDestroy, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { firstValueFrom } from 'rxjs';
 import { formatEuropeanDateTime } from '../../utils/date-format';
 
@@ -49,7 +49,7 @@ interface UpdateRunStatus {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-update-manager',
-  imports: [MatIconModule],
+  imports: [Icon],
   template: `
     <div class="space-y-4">
       <!-- Zainstalowana wersja -->

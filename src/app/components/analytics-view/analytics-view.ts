@@ -10,7 +10,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { Device, HistoryResponse, HistoryStats, TelemetryPoint } from '../../models/telemetry.models';
 import { Telemetry } from '../../services/telemetry';
 import { Chart, ChartDataset, registerables } from 'chart.js';
@@ -39,7 +39,7 @@ export interface MergedBinaryEvent {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-analytics-view',
-  imports: [MatIconModule],
+  imports: [Icon],
   template: `
     <div class="space-y-6">
       <!-- Pasek nagłówka sekcji analityki -->

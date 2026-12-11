@@ -6,14 +6,14 @@ import {
   computed,
 } from '@angular/core';
 import { DatePipe } from '@angular/common';
-import { MatIconModule } from '@angular/material/icon';
+import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
 import { SystemBackupPackage, BackupImportResponse } from '../../models/telemetry.models';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-backup-manager',
-  imports: [MatIconModule, DatePipe],
+  imports: [Icon, DatePipe],
   template: `
     <div class="space-y-6">
       <!-- NAGŁÓWEK GŁÓWNY MODUŁU BACKUPU -->
