@@ -251,6 +251,18 @@ export interface HistoryStats {
   leak_count?: number;
   last_event_time?: string;
   last_event_type?: string;
+  // Przełączniki i gniazdka (z próbek stanu ON/OFF, ważone czasem)
+  /** Ile razy załączono w zakresie. */
+  switch_on_count?: number;
+  /** Łączny czas włączenia w zakresie (ms). */
+  on_time_ms?: number;
+  /** Udział czasu włączenia 0–1. */
+  on_ratio?: number;
+  /** Od kiedy są dane o stanie (późniejsze niż początek zakresu, gdy starsze próbki usunięto). */
+  switch_since?: string;
+  last_state_change?: string;
+  avg_power?: number;
+  max_power?: number;
 }
 
 export interface HistoryResponse {

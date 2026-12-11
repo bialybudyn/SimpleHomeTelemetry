@@ -19,6 +19,7 @@ import { firstValueFrom } from 'rxjs';
 import { Chart, registerables } from 'chart.js';
 import type { Device, TelemetryPoint, Z2mExpose } from '../../models/telemetry.models';
 import { Telemetry } from '../../services/telemetry';
+import { ConfirmDialog } from '../../services/confirm-dialog';
 import { flattenExposes } from '../../../backend/state-mapper';
 
 type Range = '24h' | '7d' | '30d' | '360d';
@@ -329,6 +330,7 @@ const fmt = (v: unknown, digits = 0): string =>
   `,
 })
 export class PowerSwitchPanel implements OnDestroy {
+  private readonly confirmDialog = inject(ConfirmDialog);
   private readonly telemetry = inject(Telemetry);
   private readonly browser = isPlatformBrowser(inject(PLATFORM_ID));
 
@@ -617,11 +619,17 @@ export class PowerSwitchPanel implements OnDestroy {
   async toggleState(): Promise<void> {
     const d = this.device();
     const next = this.isOn() ? 'OFF' : 'ON';
-    const question =
+    const confirmed = await this.confirmDialog.ask(
       next === 'OFF'
-        ? `Wyłączyć „${d.friendly_name}”? Przekaźnik odetnie zasilanie podłączonego obwodu.`
-        : `Załączyć „${d.friendly_name}”?`;
-    if (!confirm(question)) return;
+        ? {
+            title: 'Czy na pewno chcesz wyłączyć przekaźnik?',
+            message: `„${d.friendly_name}” odetnie zasilanie podłączonego obwodu.`,
+            confirmLabel: 'Wyłącz przekaźnik',
+            danger: true,
+          }
+        : { title: `Załączyć „${d.friendly_name}”?`, confirmLabel: 'Załącz', icon: 'power' },
+    );
+    if (!confirmed) return;
     this.busy.set(true);
     const ok = await this.telemetry.sendDeviceCommand(d.ieee_address, { state: next });
     this.busy.set(false);

@@ -14,6 +14,7 @@ import { Device, DeviceCategory } from '../../models/telemetry.models';
 import { formatEuropeanDateTime, formatEuropeanDate, format24hTime } from '../../utils/date-format';
 import { Telemetry } from '../../services/telemetry';
 import { CctvCameras } from '../../services/cctv-cameras';
+import { ConfirmDialog } from '../../services/confirm-dialog';
 import { flattenExposes } from '../../../backend/state-mapper';
 
 @Component({
@@ -1497,6 +1498,7 @@ import { flattenExposes } from '../../../backend/state-mapper';
 export class DeviceCard {
   private readonly telemetry = inject(Telemetry);
   private readonly cctvCameras = inject(CctvCameras);
+  private readonly confirmDialog = inject(ConfirmDialog);
   /** Kamery CCTV do przypisania czujnikowi ruchu (lista pobierana raz dla wszystkich kafelków). */
   readonly cameras = this.cctvCameras.cameras;
   readonly device = input.required<Device>();
@@ -1916,12 +1918,22 @@ export class DeviceCard {
   /** Krótka blokada przycisku po kliknięciu — gniazdka Wi-Fi (ESP) zawieszają się przy serii szybkich poleceń. */
   readonly toggleCooldown = signal<boolean>(false);
 
-  togglePowerState(event: MouseEvent): void {
+  async togglePowerState(event: MouseEvent): Promise<void> {
     event.stopPropagation();
     if (this.toggleCooldown()) return;
+    const nextState = this.isStateOn() ? 'OFF' : 'ON';
+    // Przekaźnik na szynę DIN odcina zasilanie całego obwodu — wyłączenie wymaga potwierdzenia
+    if (nextState === 'OFF' && this.isHighPowerSwitch()) {
+      const ok = await this.confirmDialog.ask({
+        title: 'Czy na pewno chcesz wyłączyć przekaźnik?',
+        message: `„${this.device().friendly_name}” odetnie zasilanie podłączonego obwodu.`,
+        confirmLabel: 'Wyłącz przekaźnik',
+        danger: true,
+      });
+      if (!ok) return;
+    }
     this.toggleCooldown.set(true);
     setTimeout(() => this.toggleCooldown.set(false), 2000);
-    const nextState = this.isStateOn() ? 'OFF' : 'ON';
     this.commandRequested.emit({
       device: this.device(),
       command: { state: nextState },

@@ -136,7 +136,50 @@ export class History {
     }
     points.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 
-    return { points, stats: buildStats(stats, events) };
+    const result = buildStats(stats, events);
+    if (stats.has('state')) Object.assign(result, this.switchStats(device, from, now));
+    return { points, stats: result };
+  }
+
+  /**
+   * Przełączniki i gniazdka: liczba załączeń, czas włączenia i ostatnia zmiana stanu.
+   * Liczone z surowych próbek stanu ważonych czasem (stan sprzed zakresu bierzemy z ostatniej
+   * wcześniejszej próbki). Starszych niż retencja surowych próbek już nie ma — wtedy `switch_since` jest późniejsze niż początek zakresu.
+   */
+  switchStats(device: string, from: number, now = Date.now()): Partial<HistoryStats> {
+    const rows = this.db.sql
+      .prepare("SELECT ts, value FROM samples WHERE device = ? AND key = 'state' AND ts >= ? ORDER BY ts")
+      .all(device, from) as { ts: number; value: number }[];
+    const before = this.db.sql
+      .prepare("SELECT ts, value FROM samples WHERE device = ? AND key = 'state' AND ts < ? ORDER BY ts DESC LIMIT 1")
+      .get(device, from) as { ts: number; value: number } | undefined;
+    if (rows.length === 0 && !before) return {};
+
+    let on = before ? before.value >= 0.5 : null;
+    let since = before ? from : rows[0].ts;
+    let cursor = since;
+    let onTime = 0;
+    let onCount = 0;
+    let lastChange: number | undefined;
+    for (const r of rows) {
+      const v = r.value >= 0.5;
+      if (on === true) onTime += r.ts - cursor;
+      if (on !== null && v !== on) {
+        lastChange = r.ts;
+        if (v) onCount++;
+      }
+      on = v;
+      cursor = r.ts;
+    }
+    if (on === true) onTime += now - cursor;
+    const span = Math.max(1, now - since);
+    return {
+      switch_on_count: onCount,
+      on_time_ms: onTime,
+      on_ratio: Math.round((onTime / span) * 1000) / 1000,
+      switch_since: new Date(since).toISOString(),
+      last_state_change: lastChange ? new Date(lastChange).toISOString() : undefined,
+    };
   }
 
   /**
@@ -218,6 +261,7 @@ function buildStats(
   const r1 = (v: number) => Math.round(v * 10) / 10;
   const t = stats.get('temperature') ?? stats.get('local_temperature');
   const h = stats.get('humidity');
+  const p = stats.get('power');
   const count = [...stats.values()].reduce((acc, s) => Math.max(acc, s.n), 0);
   let lastEvent: string | undefined;
   let motion = 0;
@@ -239,6 +283,8 @@ function buildStats(
     min_hum: h ? r1(h.min) : undefined,
     max_hum: h ? r1(h.max) : undefined,
     avg_hum: h ? r1(h.sum / h.n) : undefined,
+    avg_power: p ? r1(p.sum / p.n) : undefined,
+    max_power: p ? r1(p.max) : undefined,
     motion_count: motion,
     open_count: open,
     leak_count: leak,

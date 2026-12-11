@@ -24,6 +24,7 @@ import { WeatherWidget } from './components/weather-widget/weather-widget';
 import { DeviceConfigModal } from './components/device-config-modal/device-config-modal';
 import { AutomationsView } from './components/automations-view/automations-view';
 import { MotionCameraPopups } from './components/motion-camera-popups/motion-camera-popups';
+import { ConfirmDialogHost } from './components/confirm-dialog/confirm-dialog';
 
 /** Klucze podzakładek (typów) Pulpitu Zigbee. */
 type ZigbeeGroupKey = 'all' | 'climate' | 'sensor' | 'occupancy' | 'contact' | 'water_leak' | 'plug' | 'switch' | 'other';
@@ -56,6 +57,7 @@ interface ZigbeeGroupDef {
     DeviceConfigModal,
     AutomationsView,
     MotionCameraPopups,
+    ConfirmDialogHost,
   ],
   templateUrl: './app.html',
   styleUrl: './app.css',

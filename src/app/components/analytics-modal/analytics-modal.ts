@@ -9,6 +9,7 @@ import {
   input,
   output,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
@@ -353,6 +354,112 @@ import { formatEuropeanDateTime, formatChartTimeLabel } from '../../utils/date-f
                   </div>
                 }
               </div>
+            } @else if (isSwitch()) {
+              <!-- Przełączniki, przekaźniki i gniazdka: stan wł./wył. zamiast temperatury -->
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800/80">
+                  <div class="text-slate-400 mb-1 flex items-center justify-between">
+                    <span>Aktualny stan</span>
+                    <mat-icon class="!w-3.5 !h-3.5 text-xs" [class.text-emerald-400]="device()?.state === 'ON'" [class.text-slate-500]="device()?.state !== 'ON'">power_settings_new</mat-icon>
+                  </div>
+                  <div class="text-xl font-bold font-mono tabular-nums" [class.text-emerald-400]="device()?.state === 'ON'" [class.text-slate-300]="device()?.state !== 'ON'">
+                    {{ device()?.state === 'ON' ? 'WŁĄCZONY' : device()?.state === 'OFF' ? 'WYŁĄCZONY' : 'brak danych' }}
+                  </div>
+                  <div class="text-[11px] text-slate-500 mt-1">
+                    Ostatnia zmiana: <span class="text-slate-300 font-mono">{{ stats()?.last_state_change ? formatPointTime(stats()!.last_state_change!) : 'brak w zakresie' }}</span>
+                  </div>
+                </div>
+
+                <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800/80">
+                  <div class="text-slate-400 mb-1 flex items-center justify-between">
+                    <span>Załączenia</span>
+                    <mat-icon class="text-amber-400 !w-3.5 !h-3.5 text-xs">toggle_on</mat-icon>
+                  </div>
+                  <div class="text-xl font-bold font-mono text-amber-300 tabular-nums">
+                    {{ stats()?.switch_on_count ?? 'brak danych' }}
+                  </div>
+                  <div class="text-[11px] text-slate-500 mt-1">Ile razy włączono w zakresie</div>
+                </div>
+
+                <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800/80">
+                  <div class="text-slate-400 mb-1 flex items-center justify-between">
+                    <span>Czas włączenia</span>
+                    <mat-icon class="text-cyan-400 !w-3.5 !h-3.5 text-xs">schedule</mat-icon>
+                  </div>
+                  <div class="text-xl font-bold font-mono text-cyan-400 tabular-nums">
+                    {{ stats()?.on_time_ms !== undefined ? formatDuration(stats()!.on_time_ms!) : 'brak danych' }}
+                  </div>
+                  <div class="text-[11px] text-slate-500 mt-1">
+                    @if (stats()?.on_ratio !== undefined) {
+                      {{ (stats()!.on_ratio! * 100).toFixed(1) }}% czasu
+                      @if (switchDataShorter()) { · od {{ formatPointTime(stats()!.switch_since!) }} }
+                    } @else {
+                      Brak zapisanych zmian stanu
+                    }
+                  </div>
+                </div>
+
+                <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800/80">
+                  @if (hasPower()) {
+                    <div class="text-slate-400 mb-1 flex items-center justify-between">
+                      <span>Średnia moc</span>
+                      <mat-icon class="text-orange-400 !w-3.5 !h-3.5 text-xs">bolt</mat-icon>
+                    </div>
+                    <div class="text-xl font-bold font-mono text-orange-300 tabular-nums">
+                      {{ stats()?.avg_power !== undefined ? stats()?.avg_power + ' W' : 'brak danych' }}
+                    </div>
+                    <div class="text-[11px] text-slate-500 font-mono mt-1">Max: <span class="text-slate-300">{{ stats()?.max_power !== undefined ? stats()?.max_power + ' W' : '—' }}</span></div>
+                  } @else {
+                    <div class="text-slate-400 mb-1 flex items-center justify-between">
+                      <span>Sygnał (LQI)</span>
+                      <mat-icon class="text-slate-400 !w-3.5 !h-3.5 text-xs">signal_cellular_alt</mat-icon>
+                    </div>
+                    <div class="text-xl font-bold font-mono text-slate-200 tabular-nums">
+                      {{ device()?.linkquality ?? 'brak danych' }}
+                    </div>
+                    <div class="text-[11px] text-slate-500 mt-1">Ostatni odczyt</div>
+                  }
+                </div>
+              </div>
+
+              <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 relative min-h-[300px]">
+                @if (isLoading()) {
+                  <div class="absolute inset-0 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center text-cyan-400 z-10">
+                    <div class="flex items-center gap-2 text-xs font-mono">
+                      <mat-icon class="animate-spin text-base">refresh</mat-icon>
+                      Pobieranie historii z bazy SQLite...
+                    </div>
+                  </div>
+                }
+                @if (statePoints().length > 0) {
+                  <div class="w-full h-[280px]">
+                    <canvas #chartCanvas></canvas>
+                  </div>
+                } @else if (!isLoading()) {
+                  <div class="flex flex-col items-center justify-center h-[260px] text-center p-6 border border-dashed border-slate-800/80 rounded-xl">
+                    <mat-icon class="text-4xl text-slate-600 mb-2">toggle_off</mat-icon>
+                    <p class="text-sm font-semibold text-slate-300">brak zmian stanu</p>
+                    <p class="text-xs text-slate-500 max-w-sm mt-1">W wybranym zakresie ({{ activeRange() }}) nie zapisano stanu włączenia tego urządzenia.</p>
+                  </div>
+                }
+              </div>
+
+              @if (stateChanges().length > 0) {
+                <div class="space-y-1.5">
+                  <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Ostatnie przełączenia</div>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-56 overflow-y-auto pr-1">
+                    @for (c of stateChanges(); track c.timestamp) {
+                      <div class="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-950/70 border border-slate-800/80 text-xs">
+                        <span class="flex items-center gap-1.5 font-bold" [class.text-emerald-400]="c.on" [class.text-slate-400]="!c.on">
+                          <mat-icon class="!text-[16px] !w-4 !h-4">{{ c.on ? 'toggle_on' : 'toggle_off' }}</mat-icon>
+                          {{ c.on ? 'Włączono' : 'Wyłączono' }}
+                        </span>
+                        <span class="font-mono text-slate-400">{{ formatPointTime(c.timestamp) }}</span>
+                      </div>
+                    }
+                  </div>
+                </div>
+              }
             } @else {
               <!-- Standardowe karty statystyk dla czujników temperatury i klimatyzacji -->
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
@@ -441,6 +548,16 @@ import { formatEuropeanDateTime, formatChartTimeLabel } from '../../utils/date-f
                 <span class="text-slate-600">·</span>
                 <span class="text-slate-400">Brak syntetycznych danych (rejestr 1:1)</span>
               </div>
+            } @else if (isSwitch()) {
+              <div class="flex items-center gap-2">
+                <span class="inline-block w-2 h-2 rounded-full bg-emerald-400"></span>
+                <span>Stan: włączony / wyłączony{{ longRange() ? ' (udział włączenia w godzinie)' : '' }}</span>
+                @if (hasPower()) {
+                  <span class="text-slate-600">·</span>
+                  <span class="inline-block w-2 h-2 rounded-full bg-orange-400"></span>
+                  <span>Prawa oś: Moc (W)</span>
+                }
+              </div>
             } @else {
               <div class="flex items-center gap-2">
                 <span class="inline-block w-2 h-2 rounded-full bg-cyan-400"></span>
@@ -505,6 +622,55 @@ export class AnalyticsModal {
     return cat === 'contact' || cat === 'occupancy' || cat === 'water_leak';
   });
 
+  /** Przełącznik, przekaźnik, gniazdko lub wentylator: historia stanu wł./wył., a nie temperatury. */
+  readonly isSwitch = computed(() => {
+    const d = this.device();
+    if (!d || this.isEventSensor()) return false;
+    const cat = this.category();
+    if (cat === 'switch' || cat === 'plug' || cat === 'fan') return true;
+    // Urządzenie bez kategorii, ze stanem i bez czujnika temperatury
+    return cat === 'sensor' && d.state != null && d.last_temperature == null;
+  });
+
+  readonly hasPower = computed(() => {
+    const d = this.device();
+    return d?.power != null || this.historyPoints().some((p) => p.power != null);
+  });
+
+  /** Zakres dłuższy niż 7 dni: serwer zwraca średnie godzinowe (stan = udział włączenia). */
+  readonly longRange = computed(() => ['30d', '90d', '360d', '720d'].includes(this.activeRange()));
+
+  /** Punkty ze stanem urządzenia (wykres przełącznika). */
+  readonly statePoints = computed(() => this.historyPoints().filter((p) => p.values?.['state'] !== undefined));
+
+  /** Zmiany stanu (bez powtórzeń tej samej wartości), od najnowszej. */
+  readonly stateChanges = computed(() => {
+    if (this.longRange()) return [];
+    const out: { timestamp: string; on: boolean }[] = [];
+    let prev: boolean | null = null;
+    for (const p of this.statePoints()) {
+      const on = (p.values?.['state'] ?? 0) >= 0.5;
+      if (on !== prev) out.push({ timestamp: p.timestamp, on });
+      prev = on;
+    }
+    return out.reverse().slice(0, 30);
+  });
+
+  /** Dane o stanie zaczynają się później niż wybrany zakres (starsze próbki usunięto). */
+  readonly switchDataShorter = computed(() => {
+    const since = this.stats()?.switch_since;
+    const span = { '6h': 6, '24h': 24, '7d': 168, '30d': 720, '90d': 2160, '360d': 8640, '720d': 17280 }[this.activeRange()] ?? 24;
+    return !!since && Date.parse(since) > Date.now() - span * 3600_000 + 3600_000;
+  });
+
+  formatDuration(ms: number): string {
+    const min = Math.round(ms / 60_000);
+    if (min < 60) return `${min} min`;
+    const h = Math.floor(min / 60);
+    if (h < 48) return `${h} h ${min % 60} min`;
+    return `${Math.floor(h / 24)} d ${h % 24} h`;
+  }
+
   readonly reversedHistory = computed(() => {
     return [...this.historyPoints()].reverse();
   });
@@ -551,6 +717,17 @@ export class AnalyticsModal {
         this.loadHistory(dev.ieee_address, range);
       }
     });
+
+    // Wykres rysujemy, gdy płótno już istnieje (pojawia się dopiero razem z danymi)
+    effect(() => {
+      const canvas = this.chartCanvas();
+      const points = this.historyPoints();
+      if (!canvas) {
+        untracked(() => this.destroyChart());
+        return;
+      }
+      untracked(() => (this.isSwitch() ? this.renderSwitchChart(points, this.activeRange()) : this.renderChart(points, this.activeRange())));
+    });
   }
 
   setRange(range: string): void {
@@ -580,11 +757,127 @@ export class AnalyticsModal {
         this.isLoading.set(false);
         this.stats.set(res.stats || null);
         this.historyPoints.set(res.history || []);
-        this.renderChart(res.history || [], range);
       },
       error: (err: unknown) => {
         this.isLoading.set(false);
         console.error('Błąd pobierania historii:', err);
+      },
+    });
+  }
+
+  private destroyChart(): void {
+    this.chartInstance?.destroy();
+    this.chartInstance = null;
+  }
+
+  /** Stan wł./wył. jako linia schodkowa (0–100%) i moc na prawej osi, jeśli urządzenie ją mierzy. */
+  private renderSwitchChart(history: TelemetryPoint[], range: string): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    const canvasRef = this.chartCanvas();
+    if (!canvasRef) return;
+    this.destroyChart();
+    const ctx = canvasRef.nativeElement.getContext('2d');
+    if (!ctx) return;
+
+    const pts = history.filter((p) => p.values?.['state'] !== undefined || p.power != null);
+    // Ostatni znany stan ciągniemy do „teraz”, żeby wykres nie kończył się na ostatniej zmianie
+    const lastState = [...pts].reverse().find((p) => p.values?.['state'] !== undefined)?.values?.['state'];
+    const now = new Date().toISOString();
+    const series = lastState !== undefined ? [...pts, { timestamp: now, values: { state: lastState } } as unknown as TelemetryPoint] : pts;
+
+    const labels = series.map((p) => formatChartTimeLabel(p.timestamp, range));
+    const stateData = series.map((p) => (p.values?.['state'] !== undefined ? Math.round(p.values['state'] * 100) : null));
+    const powerData = series.map((p) => p.power ?? null);
+    const showPower = powerData.some((v) => v !== null);
+
+    const grad = ctx.createLinearGradient(0, 0, 0, 280);
+    grad.addColorStop(0, 'rgba(52, 211, 153, 0.30)');
+    grad.addColorStop(1, 'rgba(52, 211, 153, 0.02)');
+
+    this.chartInstance = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [
+          {
+            label: this.longRange() ? 'Włączony (% godziny)' : 'Stan',
+            data: stateData,
+            borderColor: '#34d399',
+            backgroundColor: grad,
+            borderWidth: 2,
+            stepped: this.longRange() ? false : 'before',
+            pointRadius: 0,
+            pointHoverRadius: 4,
+            fill: true,
+            spanGaps: true,
+            yAxisID: 'yState',
+          },
+          ...(showPower
+            ? [{
+                label: 'Moc (W)',
+                data: powerData,
+                borderColor: '#fb923c',
+                backgroundColor: 'transparent',
+                borderWidth: 1.8,
+                pointRadius: 0,
+                pointHoverRadius: 4,
+                tension: 0.3,
+                spanGaps: true,
+                yAxisID: 'yPower',
+              }]
+            : []),
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { position: 'top', align: 'end', labels: { color: '#94a3b8', usePointStyle: true, boxWidth: 8 } },
+          tooltip: {
+            backgroundColor: '#020617',
+            borderColor: '#334155',
+            borderWidth: 1,
+            callbacks: {
+              label: (item) => {
+                if (item.dataset.yAxisID === 'yPower') return ` Moc: ${item.formattedValue} W`;
+                const v = Number(item.raw);
+                if (this.longRange()) return ` Włączony: ${v}% czasu`;
+                return v >= 50 ? ' Stan: WŁĄCZONY' : ' Stan: WYŁĄCZONY';
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            grid: { color: 'rgba(51, 65, 85, 0.2)' },
+            ticks: { color: '#64748b', font: { family: "'JetBrains Mono', monospace", size: 10 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 8 },
+          },
+          yState: {
+            type: 'linear',
+            position: 'left',
+            min: 0,
+            max: 100,
+            grid: { color: 'rgba(51, 65, 85, 0.2)' },
+            ticks: {
+              color: '#34d399',
+              font: { family: "'JetBrains Mono', monospace", size: 11 },
+              stepSize: this.longRange() ? 25 : 100,
+              callback: (v) => (this.longRange() ? `${v}%` : Number(v) >= 50 ? 'WŁ' : 'WYŁ'),
+            },
+          },
+          ...(showPower
+            ? {
+                yPower: {
+                  type: 'linear' as const,
+                  position: 'right' as const,
+                  beginAtZero: true,
+                  grid: { drawOnChartArea: false },
+                  ticks: { color: '#fb923c', font: { family: "'JetBrains Mono', monospace", size: 11 }, callback: (v: string | number) => `${v} W` },
+                },
+              }
+            : {}),
+        },
       },
     });
   }

@@ -23,7 +23,7 @@ Działa każde urządzenie i każdy koordynator, które obsługuje [Zigbee2MQTT]
 | Czujka dymu | urządzenia z atrybutem `smoke` | alarm dymu, powiadomienie krytyczne |
 | Głowica termostatyczna | SONOFF TRVZB | temperatura zadana, tryb, harmonogram tygodniowy, wykrywanie otwartego okna, blokada, kalibracja |
 | Gniazdko | SONOFF S26R2ZB, S40ZB, Tuya TS011F | załącz / wyłącz, moc i energia (gdy gniazdko mierzy) |
-| Przekaźnik | SONOFF BASIC-ZB1GSP (DIN, 32 A), ZBMINIR2, przekaźniki wielokanałowe (np. Tuya TS0002) | załącz / wyłącz; BASIC-ZB1GSP: sekcja w Monitorze Energii (moc, napięcie, prąd, liczniki, ochrony, tryb impulsowy) |
+| Przekaźnik / łącznik | SONOFF BASIC-ZB1GSP (DIN, 32 A), ZBMINIR2, ZBMINIL2 (bez przewodu N), przekaźniki wielokanałowe (np. Tuya TS0002) | załącz / wyłącz, analityka: liczba załączeń, czas włączenia, wykres stanu i lista przełączeń; BASIC-ZB1GSP: potwierdzenie wyłączenia i sekcja w Monitorze Energii (moc, napięcie, prąd, liczniki, ochrony, tryb impulsowy) |
 
 ### Wi-Fi
 
@@ -178,7 +178,7 @@ Każdy sparowany przekaźnik BASIC-ZB1GSP ma w zakładce **Monitor Energii** wł
 
 - moc, napięcie, prąd i liczniki energii (dziś, wczoraj, miesiąc, łącznie) na żywo,
 - wykres mocy i napięcia (24 h, 7 dni, 30 dni, rok) oraz zużycie dzienne liczone z licznika `total_energy`,
-- załączanie i wyłączanie (wyłączenie wymaga potwierdzenia),
+- załączanie i wyłączanie — wyłączenie (na Pulpicie i w Monitorze Energii) wymaga potwierdzenia w okienku „Czy na pewno chcesz wyłączyć przekaźnik?”,
 - ustawienia: stan po zaniku zasilania, dioda sieci, ochrona nadprądowa, nadnapięciowa i mocy z progami, tryb impulsowy.
   Panel pokazuje tylko te ustawienia, które Zigbee2MQTT zgłasza dla danego urządzenia, sprawdza zakresy i zapisuje zmiany po potwierdzeniu.
 
