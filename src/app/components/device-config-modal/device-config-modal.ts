@@ -237,13 +237,19 @@ type Brand = 'sonoff' | 'tuya';
               @if (!qrDataUrl()) {
                 <div class="flex flex-wrap gap-2">
                   <input class="field font-mono max-w-xs" placeholder="Kod użytkownika" [value]="userCode()" (input)="userCode.set(val($event))" />
-                  <button (click)="generateQr()" [disabled]="busy() || !userCode()" class="btn-primary">Generuj kod QR</button>
+                  <button (click)="generateQr()" [disabled]="busy()" class="btn-primary">{{ qrBusy() ? 'Łączenie z Tuya…' : 'Generuj kod QR' }}</button>
                 </div>
               } @else {
                 <div class="flex flex-col items-center gap-2">
                   <img [src]="qrDataUrl()" alt="Kod QR Tuya" class="w-56 h-56 rounded-xl bg-white p-2" />
                   <span class="text-slate-400 text-center">Zeskanuj w aplikacji Smart Life / Tuya Smart (ikona skanera w prawym górnym rogu) i potwierdź logowanie. Kod ważny ok. 3 minut.</span>
                   <button (click)="cancelQr()" class="btn-secondary">Anuluj</button>
+                </div>
+              }
+              <!-- Wynik tuż pod przyciskiem — komunikat na górze okna bywał niewidoczny po przewinięciu -->
+              @if (qrMsg(); as m) {
+                <div class="p-3 rounded-xl border text-xs leading-relaxed break-words" [class]="m.ok ? 'bg-emerald-950/40 border-emerald-800 text-emerald-300' : 'bg-rose-950/40 border-rose-800 text-rose-300'" role="status">
+                  {{ m.message }}
                 </div>
               }
             </section>
@@ -344,6 +350,8 @@ export class DeviceConfigModal implements OnInit {
   // Tuya QR
   readonly userCode = signal('');
   readonly qrDataUrl = signal('');
+  readonly qrMsg = signal<{ ok: boolean; message: string } | null>(null);
+  readonly qrBusy = signal(false);
   private qrTimer: ReturnType<typeof setInterval> | null = null;
 
   readonly brandDevices = computed(() => {
@@ -479,43 +487,62 @@ export class DeviceConfigModal implements OnInit {
   }
 
   generateQr(): void {
+    // Wartość prosto z pola: menedżer haseł potrafi je wypełnić bez zdarzenia „input”
+    const field = document.querySelector<HTMLInputElement>('input[placeholder="Kod użytkownika"]');
+    const code = (field?.value || this.userCode()).trim();
+    if (!code) {
+      this.qrMsg.set({ ok: false, message: 'Wpisz kod użytkownika z aplikacji Smart Life (Ja → ⚙ → Konto i bezpieczeństwo → Kod użytkownika).' });
+      return;
+    }
+    this.userCode.set(code);
     this.busy.set(true);
-    const code = this.userCode().trim();
+    this.qrBusy.set(true);
+    this.qrMsg.set(null);
     this.telemetry.generateTuyaQr(code).subscribe({
       next: (res) => {
         this.busy.set(false);
+        this.qrBusy.set(false);
         if (!res.success || !res.token || !res.qr_data_url) {
-          this.done(false, res.error || 'Nie udało się wygenerować kodu QR.');
+          this.qrMsg.set({ ok: false, message: res.error || 'Nie udało się wygenerować kodu QR.' });
           return;
         }
         this.qrDataUrl.set(res.qr_data_url);
         this.pollQr(res.token, code);
       },
-      error: (err) => this.done(false, err?.error?.error || err?.error?.detail || err?.error?.message || `Serwer panelu nie odpowiedział (HTTP ${err?.status ?? '?'}).`),
+      error: (err) => {
+        this.busy.set(false);
+        this.qrBusy.set(false);
+        this.qrMsg.set({ ok: false, message: err?.error?.error || err?.error?.detail || err?.error?.message || `Serwer panelu nie odpowiedział (HTTP ${err?.status ?? '?'}).` });
+      },
     });
   }
 
   private pollQr(token: string, code: string): void {
-    this.cancelQr();
+    this.stopPolling();
+    this.qrMsg.set({ ok: true, message: 'Kod gotowy — zeskanuj go w aplikacji i potwierdź logowanie.' });
     this.qrTimer = setInterval(() => {
       this.telemetry.checkTuyaQrStatus(token, code).subscribe({
         next: (status) => {
           if (status.status === 'waiting') return;
           this.cancelQr();
-          this.done(status.status === 'authorized', status.message);
+          this.qrMsg.set({ ok: status.status === 'authorized', message: status.message });
           this.telemetry.fetchDevices();
         },
         error: (err) => {
           this.cancelQr();
-          this.done(false, err?.error?.detail || `Nie udało się sprawdzić kodu QR (HTTP ${err?.status ?? '?'}).`);
+          this.qrMsg.set({ ok: false, message: err?.error?.detail || `Nie udało się sprawdzić kodu QR (HTTP ${err?.status ?? '?'}).` });
         },
       });
     }, 3000);
   }
 
-  cancelQr(): void {
+  private stopPolling(): void {
     if (this.qrTimer) clearInterval(this.qrTimer);
     this.qrTimer = null;
+  }
+
+  cancelQr(): void {
+    this.stopPolling();
     this.qrDataUrl.set('');
   }
 }

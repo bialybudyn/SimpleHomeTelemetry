@@ -32,3 +32,4 @@ describe('Tuya Device Sharing — zgodność z SDK', () => {
     expect(aexGcmDecrypt('QUJDREVGR0hKS01OTI2QUUm1zBibNv9DN8MAi1KjmN69s551MgD7C8XX', 'a16d6b11e241554f')).toBe('[{"id":"abc"}]');
   });
 });
+
