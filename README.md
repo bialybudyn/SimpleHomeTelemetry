@@ -16,14 +16,14 @@ Działa każde urządzenie i każdy koordynator, które obsługuje [Zigbee2MQTT]
 
 | Rodzaj | Modele z własnym widokiem | Co panel pokazuje i robi |
 |---|---|---|
-| Czujnik temperatury i wilgotności | SONOFF SNZB-02, SNZB-02D (z wyświetlaczem), Tuya TS0201 | temperatura, wilgotność, bateria, historia i wykresy, alarm progów temperatury |
+| Czujnik temperatury i wilgotności | SONOFF SNZB-02, SNZB-02D (z wyświetlaczem), SNZB-02DR2 (AirGuard TH, ekran 3,6″), Tuya TS0201 | temperatura, wilgotność, bateria, historia i wykresy, alarm progów temperatury; SNZB-02DR2: strefa komfortu (❄️/🔥, ☀️/💧) na kafelku, ustawienia progów komfortu, jednostki na ekranie i kalibracji |
 | Czujnik ruchu / obecności | SONOFF SNZB-03 (PIR), czujniki obecności mmWave (atrybut `presence`) | ruch / brak ruchu, licznik zdarzeń, alarm, **kamera CCTV otwierana po wykryciu ruchu** |
 | Czujnik otwarcia (kontaktron) | SONOFF SNZB-04 | otwarte / zamknięte, alarm otwarcia |
 | Czujnik zalania | SONOFF SNZB-05 | alarm zalania |
 | Czujka dymu | urządzenia z atrybutem `smoke` | alarm dymu, powiadomienie krytyczne |
 | Głowica termostatyczna | SONOFF TRVZB | temperatura zadana, tryb, harmonogram tygodniowy, wykrywanie otwartego okna, blokada, kalibracja |
 | Gniazdko | SONOFF S26R2ZB, S40ZB, Tuya TS011F | załącz / wyłącz, moc i energia (gdy gniazdko mierzy) |
-| Przekaźnik / łącznik | SONOFF BASIC-ZB1GSP (DIN, 32 A), ZBMINIR2, ZBMINIL2 (bez przewodu N), przekaźniki wielokanałowe (np. Tuya TS0002) | załącz / wyłącz, analityka: liczba załączeń, czas włączenia, wykres stanu i lista przełączeń; BASIC-ZB1GSP: potwierdzenie wyłączenia i sekcja w Monitorze Energii (moc, napięcie, prąd, liczniki, ochrony, tryb impulsowy) |
+| Przekaźnik / łącznik | SONOFF BASIC-ZB1GSP (DIN, 32 A), MINI-ZBD (suchy styk), ZBMINIR2, ZBMINIL2 (bez przewodu N), przekaźniki wielokanałowe (np. Tuya TS0002) | załącz / wyłącz, analityka: liczba załączeń, czas włączenia, wykres stanu i lista przełączeń; BASIC-ZB1GSP: potwierdzenie wyłączenia i sekcja w Monitorze Energii (moc, napięcie, prąd, liczniki, ochrony, tryb impulsowy); MINI-ZBD / ZBMINIR2: ustawienia na kafelku (wejście S1/S2, odłączenie łącznika, tryb impulsowy, opóźnione załączenie, turbo radia), MINI-ZBD: stan styku NO–COM i przycisk **impulsu** (np. brama garażowa) |
 
 ### Wi-Fi
 
@@ -181,6 +181,30 @@ Każdy sparowany przekaźnik BASIC-ZB1GSP ma w zakładce **Monitor Energii** wł
 - załączanie i wyłączanie — wyłączenie (na Pulpicie i w Monitorze Energii) wymaga potwierdzenia w okienku „Czy na pewno chcesz wyłączyć przekaźnik?”,
 - ustawienia: stan po zaniku zasilania, dioda sieci, ochrona nadprądowa, nadnapięciowa i mocy z progami, tryb impulsowy.
   Panel pokazuje tylko te ustawienia, które Zigbee2MQTT zgłasza dla danego urządzenia, sprawdza zakresy i zapisuje zmiany po potwierdzeniu.
+
+### SONOFF MINI-ZBD (suchy styk: brama, kocioł, elektrozawór)
+
+MINI-ZBD ma styk bezpotencjałowy NO/COM/NC, więc nadaje się do sterowania wejściami innych urządzeń:
+sterownika bramy, kotła (styk termostatu pokojowego), siłowników i elektrozaworów DC.
+Zigbee2MQTT obsługuje go tą samą definicją co ZBMINIR2. Na kafelku panel pokazuje stan styku
+(„NO–COM zwarty / rozwarty”; styk NC–COM działa odwrotnie), a w sekcji **Ustawienia przekaźnika**:
+
+- **Wejście S1/S2**: łącznik zwykły, przycisk dzwonkowy (impuls) lub styk podążający za łącznikiem,
+- **Odłącz łącznik od przekaźnika**: S1/S2 tylko wysyła zdarzenie (`action`), styk przełącza panel lub automatyka,
+- **Tryb impulsowy (inching)**: przekaźnik sam wraca do stanu spoczynku po zadanym czasie (0,5–3599,5 s),
+- stan po zaniku zasilania, opóźnione załączenie, tryb turbo radia, dioda sieci.
+
+Brama garażowa: włącz tryb impulsowy z opcją „wyłącz po czasie od załączenia” i czasem np. 1 s.
+Przycisk na kafelku zmieni się wtedy na **IMPULS 1 s** i przed wysłaniem zapyta o potwierdzenie.
+Impuls odmierza sam przekaźnik, więc styk rozłączy się nawet przy zerwanym połączeniu z panelem.
+
+### SONOFF SNZB-02DR2 (AirGuard TH)
+
+Czujnik z ekranem 3,6″ działa jak pozostałe czujniki temperatury (historia, wykresy, alarm progów).
+Dodatkowo kafelek pokazuje ocenę komfortu tak jak ikony na ekranie czujnika (za zimno / komfort / za ciepło,
+za sucho / komfort / za wilgotno), liczoną z progów zapisanych w czujniku. W sekcji **Ustawienia czujnika**
+zmienisz progi komfortu, jednostkę na ekranie (°C/°F) i korektę temperatury oraz wilgotności.
+Czujnik jest bateryjny i śpi: przed zapisem krótko naciśnij przycisk z tyłu, inaczej zmiana dotrze do niego przy następnym zgłoszeniu.
 
 ### Kamery CCTV (RTSP)
 

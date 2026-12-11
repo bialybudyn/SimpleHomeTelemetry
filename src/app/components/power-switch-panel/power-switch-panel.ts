@@ -297,8 +297,9 @@ const fmt = (v: unknown, digits = 0): string =>
                 <div class="flex flex-wrap items-center gap-3" [class.opacity-50]="inching().inching_control !== 'ENABLE'">
                   <select class="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-white"
                     (change)="setInching({ inching_mode: $any($event.target).value })">
-                    <option value="ON" [selected]="inching().inching_mode === 'ON'">wyłącz po czasie od załączenia</option>
-                    <option value="OFF" [selected]="inching().inching_mode === 'OFF'">załącz po czasie od wyłączenia</option>
+                    <!-- Wg zigbee-herdsman-converters: OFF = wyłącz po czasie od załączenia, ON = załącz po czasie od wyłączenia -->
+                    <option value="OFF" [selected]="inching().inching_mode === 'OFF'">wyłącz po czasie od załączenia</option>
+                    <option value="ON" [selected]="inching().inching_mode === 'ON'">załącz po czasie od wyłączenia</option>
                   </select>
                   <span class="flex items-center gap-1">
                     <input type="number" class="w-24 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-white font-mono text-right"
@@ -393,7 +394,7 @@ export class PowerSwitchPanel implements OnDestroy {
     return {
       inching_control: d.inching_control ?? cur.inching_control ?? 'DISABLE',
       inching_time: d.inching_time ?? cur.inching_time ?? 1,
-      inching_mode: d.inching_mode ?? cur.inching_mode ?? 'ON',
+      inching_mode: d.inching_mode ?? cur.inching_mode ?? 'OFF',
     };
   });
 
@@ -582,7 +583,7 @@ export class PowerSwitchPanel implements OnDestroy {
     if (key === INCHING_KEY) {
       const i = value as Inching;
       return i.inching_control === 'ENABLE'
-        ? `tryb impulsowy: ${i.inching_mode === 'ON' ? 'wyłącz' : 'załącz'} po ${i.inching_time} s`
+        ? `tryb impulsowy: ${i.inching_mode === 'OFF' ? 'wyłącz' : 'załącz'} po ${i.inching_time} s`
         : 'tryb impulsowy: wyłączony';
     }
     const s = SETTINGS.find((x) => x.key === key);

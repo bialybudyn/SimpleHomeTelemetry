@@ -16,11 +16,20 @@ import { Telemetry } from '../../services/telemetry';
 import { CctvCameras } from '../../services/cctv-cameras';
 import { ConfirmDialog } from '../../services/confirm-dialog';
 import { flattenExposes } from '../../../backend/state-mapper';
+import { ZigbeeSettings } from '../zigbee-settings/zigbee-settings';
+import {
+  ComfortLevel,
+  DISPLAY_TH_SENSOR_SETTINGS,
+  DRY_CONTACT_RELAY_SETTINGS,
+  ZigbeeSettingDef,
+  comfortLevel,
+  impulseSeconds,
+} from '../zigbee-settings/zigbee-settings.defs';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-device-card',
-  imports: [MatIconModule],
+  imports: [MatIconModule, ZigbeeSettings],
   template: `
     <div
       tabindex="0"
@@ -948,28 +957,63 @@ import { flattenExposes } from '../../../backend/state-mapper';
         } @else {
           <div class="space-y-3 mb-4">
             <div class="p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 flex items-center justify-between gap-3">
-              <div>
-                <div class="text-[11px] font-medium text-slate-400">Przekaźnik obwodu</div>
-                <div class="text-base font-bold font-mono tracking-tight mt-0.5" [class.text-emerald-400]="isStateOn()" [class.text-slate-500]="!isStateOn()">
-                  {{ isStateUnknown() ? 'STAN NIEZNANY' : isStateOn() ? 'ZAŁĄCZONY' : 'ROZŁĄCZONY' }}
+              <div class="min-w-0">
+                <div class="text-[11px] font-medium text-slate-400 flex items-center gap-1.5">
+                  @if (isDryContact()) {
+                    <mat-icon class="text-xs !w-3.5 !h-3.5 text-cyan-400">{{ impulseTime() !== null ? 'garage' : 'settings_input_component' }}</mat-icon>
+                    <span>{{ impulseTime() !== null ? 'Suchy styk · tryb impulsowy' : 'Suchy styk (bezpotencjałowy)' }}</span>
+                  } @else {
+                    <span>Przekaźnik obwodu</span>
+                  }
+                </div>
+                <div class="text-base font-bold font-mono tracking-tight mt-0.5 flex items-center gap-2 flex-wrap" [class.text-emerald-400]="isStateOn()" [class.text-slate-500]="!isStateOn()">
+                  <span>{{ isStateUnknown() ? 'STAN NIEZNANY' : isStateOn() ? 'ZAŁĄCZONY' : 'ROZŁĄCZONY' }}</span>
+                  @if (isDryContact() && !isStateUnknown()) {
+                    <span
+                      class="text-[10px] font-normal px-1.5 py-0.5 rounded border"
+                      [class.bg-emerald-500/10]="isStateOn()"
+                      [class.border-emerald-500/30]="isStateOn()"
+                      [class.text-emerald-300]="isStateOn()"
+                      [class.bg-slate-900]="!isStateOn()"
+                      [class.border-slate-800]="!isStateOn()"
+                      [class.text-slate-500]="!isStateOn()"
+                      title="Styk NO–COM: zwarty przy załączonym przekaźniku. Styk NC–COM działa odwrotnie."
+                    >
+                      {{ isStateOn() ? 'NO–COM ZWARTY' : 'NO–COM ROZWARTY' }}
+                    </span>
+                  }
                 </div>
               </div>
 
               <button
                 (click)="togglePowerState($event)"
-                class="px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
+                class="px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-md cursor-pointer shrink-0"
                 [class.bg-emerald-600]="isStateOn()"
                 [class.hover:bg-emerald-500]="isStateOn()"
                 [class.text-white]="isStateOn()"
-                [class.bg-slate-800]="!isStateOn()"
-                [class.hover:bg-slate-700]="!isStateOn()"
-                [class.text-slate-300]="!isStateOn()"
-                title="Przełącz przekaźnik"
+                [class.bg-slate-800]="!isStateOn() && impulseTime() === null"
+                [class.hover:bg-slate-700]="!isStateOn() && impulseTime() === null"
+                [class.text-slate-300]="!isStateOn() && impulseTime() === null"
+                [class.bg-cyan-700]="!isStateOn() && impulseTime() !== null"
+                [class.hover:bg-cyan-600]="!isStateOn() && impulseTime() !== null"
+                [class.text-cyan-50]="!isStateOn() && impulseTime() !== null"
+                [title]="impulseTime() !== null ? 'Załącz styk na ' + impulseTime() + ' s (np. impuls do sterownika bramy)' : 'Przełącz przekaźnik'"
               >
-                <mat-icon class="text-sm !w-4 !h-4">toggle_on</mat-icon>
-                <span>{{ isStateOn() ? 'ROZŁĄCZ' : 'ZAŁĄCZ' }}</span>
+                @if (impulseTime() !== null && !isStateOn()) {
+                  <mat-icon class="text-sm !w-4 !h-4">touch_app</mat-icon>
+                  <span>IMPULS {{ impulseTime() }} s</span>
+                } @else {
+                  <mat-icon class="text-sm !w-4 !h-4">toggle_on</mat-icon>
+                  <span>{{ isStateOn() ? 'ROZŁĄCZ' : 'ZAŁĄCZ' }}</span>
+                }
               </button>
             </div>
+            @if (isDryContact() && isDetachedRelay()) {
+              <div class="p-2 rounded-lg bg-amber-950/30 border border-amber-900/60 text-[11px] text-amber-300 flex items-center gap-1.5">
+                <mat-icon class="text-sm !w-4 !h-4 shrink-0">link_off</mat-icon>
+                <span>Łącznik S1/S2 odłączony od przekaźnika — styk przełącza tylko panel lub automatyka.</span>
+              </div>
+            }
             <div class="p-2.5 rounded-lg bg-slate-950/60 border border-slate-800/80 text-xs font-mono text-slate-400 flex items-center justify-between">
               <span>Model:</span>
               <span class="text-cyan-400 font-semibold">{{ device().model || '—' }}</span>
@@ -1187,6 +1231,33 @@ import { flattenExposes } from '../../../backend/state-mapper';
             </div>
           </div>
         </div>
+      }
+
+      <!-- Strefa komfortu jak ikony na wyświetlaczu (SONOFF SNZB-02DR2 AirGuard TH) -->
+      @if (category() === 'sensor' && (tempComfort() || humComfort())) {
+        <div class="-mt-2 mb-4 grid grid-cols-2 gap-3 text-[10px] font-mono">
+          <div class="px-2 py-1 rounded-lg border flex items-center gap-1" [class]="comfortClass(tempComfort())" [title]="comfortRangeTitle('comfort_temperature_min', 'comfort_temperature_max', '°C')">
+            @if (tempComfort(); as c) {
+              <span>{{ c === 'low' ? '❄️ za zimno' : c === 'high' ? '🔥 za ciepło' : '🙂 komfort' }}</span>
+            } @else {
+              <span>—</span>
+            }
+          </div>
+          <div class="px-2 py-1 rounded-lg border flex items-center gap-1" [class]="comfortClass(humComfort())" [title]="comfortRangeTitle('comfort_humidity_min', 'comfort_humidity_max', '%')">
+            @if (humComfort(); as c) {
+              <span>{{ c === 'low' ? '☀️ za sucho' : c === 'high' ? '💧 za wilgotno' : '🙂 komfort' }}</span>
+            } @else {
+              <span>—</span>
+            }
+          </div>
+        </div>
+      }
+
+      <!-- Ustawienia zapisywane w urządzeniu przez Zigbee2MQTT (MINI-ZBD/ZBMINIR2, SNZB-02DR2) -->
+      @if (zigbeeSettingDefs().length > 0) {
+        @defer (on idle) {
+          <app-zigbee-settings [device]="device()" [defs]="zigbeeSettingDefs()" [title]="category() === 'switch' ? 'Ustawienia przekaźnika' : 'Ustawienia czujnika'" />
+        }
       }
 
       <!-- Alarmy dźwiękowe i powiadomienia (dla wybranych kategorii) -->
@@ -1718,6 +1789,51 @@ export class DeviceCard {
     return this.category() === 'switch' && (d.power !== undefined || d.voltage !== undefined || d.current !== undefined || d.energy !== undefined);
   });
 
+  /** SONOFF MINI-ZBD: przekaźnik ze stykiem bezpotencjałowym NO/NC/COM (brama, kocioł, elektrozawór). */
+  readonly isDryContact = computed<boolean>(() => {
+    const d = this.device();
+    const m = (d.model || '').toLowerCase();
+    return this.category() === 'switch' && (m.includes('mini-zbd') || (d.friendly_name || '').toLowerCase().includes('mini-zbd'));
+  });
+
+  /** Czas impulsu, gdy przekaźnik sam wyłącza się po załączeniu (tryb inching). */
+  readonly impulseTime = computed<number | null>(() => (this.category() === 'switch' ? impulseSeconds(this.device().raw_state) : null));
+
+  readonly isDetachedRelay = computed<boolean>(() => this.device().raw_state?.['detach_relay_mode'] === true);
+
+  /** Ustawienia zapisywane w urządzeniu; komponent pokaże tylko te, które urządzenie zgłasza. */
+  readonly zigbeeSettingDefs = computed<ZigbeeSettingDef[]>(() => {
+    const d = this.device();
+    if (d.driver !== 'zigbee2mqtt' || !d.exposes?.length) return [];
+    if (this.category() === 'switch' && !this.isBasicZb1gsp()) return DRY_CONTACT_RELAY_SETTINGS;
+    if (this.category() === 'sensor') return DISPLAY_TH_SENSOR_SETTINGS;
+    return [];
+  });
+
+  readonly tempComfort = computed<ComfortLevel>(() => {
+    const r = this.device().raw_state ?? {};
+    return comfortLevel(this.device().last_temperature, r['comfort_temperature_min'], r['comfort_temperature_max']);
+  });
+
+  readonly humComfort = computed<ComfortLevel>(() => {
+    const r = this.device().raw_state ?? {};
+    return comfortLevel(this.device().last_humidity, r['comfort_humidity_min'], r['comfort_humidity_max']);
+  });
+
+  comfortClass(level: ComfortLevel): string {
+    if (level === 'low') return 'bg-sky-950/40 border-sky-800/60 text-sky-300';
+    if (level === 'high') return 'bg-orange-950/40 border-orange-800/60 text-orange-300';
+    if (level === 'ok') return 'bg-emerald-950/30 border-emerald-800/50 text-emerald-300';
+    return 'bg-slate-950/60 border-slate-800 text-slate-500';
+  }
+
+  comfortRangeTitle(minKey: string, maxKey: string, unit: string): string {
+    const r = this.device().raw_state ?? {};
+    const min = r[minKey];
+    const max = r[maxKey];
+    return typeof min === 'number' && typeof max === 'number' ? `Strefa komfortu ustawiona w czujniku: ${min}–${max} ${unit}` : '';
+  }
+
   // Sterowniki podają już V i A (Tuya: skala i mA przeliczane w backendzie) — bez zgadywania jednostek
   readonly formattedVoltage = computed<string>(() => {
     const v = this.device().voltage;
@@ -1783,6 +1899,7 @@ export class DeviceCard {
         return 'Gniazdko';
       case 'switch':
         if (this.isBasicZb1gsp()) return 'Przekaźnik DIN 32A';
+        if (this.isDryContact()) return 'Suchy styk';
         return 'Wyłącznik';
       case 'contact':
         return 'Kontaktron';
@@ -1929,6 +2046,17 @@ export class DeviceCard {
         message: `„${this.device().friendly_name}” odetnie zasilanie podłączonego obwodu.`,
         confirmLabel: 'Wyłącz przekaźnik',
         danger: true,
+      });
+      if (!ok) return;
+    }
+    // Tryb impulsowy (np. brama garażowa): każde załączenie rusza napęd — pytamy przed wysłaniem
+    const impulse = this.impulseTime();
+    if (nextState === 'ON' && impulse !== null) {
+      const ok = await this.confirmDialog.ask({
+        title: `Wysłać impuls do „${this.device().friendly_name}”?`,
+        message: `Styk zostanie zwarty na ${impulse} s i sam się rozłączy.`,
+        confirmLabel: 'Wyślij impuls',
+        icon: 'touch_app',
       });
       if (!ok) return;
     }
