@@ -13,7 +13,8 @@ import type { TuyaDpSpec } from '../../app/models/telemetry.models';
 const URL_PATH = 'apigw.iotbing.com';
 const CONF_CLIENT_ID = 'HA_3y9q4ak7g4ephrvke';
 const CONF_SCHEMA = 'haauthorize';
-const APP_QR_CODE_HEADER = 'tuyaSmart--qrLogin/?token=';
+// Dokładnie jak w integracji Tuya w Home Assistant — z ukośnikiem przed „?” aplikacja nie rozpoznaje kodu
+const APP_QR_CODE_HEADER = 'tuyaSmart--qrLogin?token=';
 
 export interface TuyaDeviceExtracted {
   id: string;
@@ -46,15 +47,20 @@ function randomNonce(e = 32): string {
   return n;
 }
 
-function aesGcmEncrypt(rawData: string, secret: string): string {
+/**
+ * Format z tuya-device-sharing-sdk: base64(nonce) + base64(szyfrogram‖tag) — DWA sklejone napisy base64,
+ * nie jeden. Serwer odrzuca inny zapis, więc pobranie urządzeń po zeskanowaniu QR się nie udawało.
+ */
+export function aesGcmEncrypt(rawData: string, secret: string): string {
   const nonce = Buffer.from(randomNonce(12), 'utf8');
   const cipher = crypto.createCipheriv('aes-128-gcm', Buffer.from(secret, 'utf8'), nonce);
   const enc = Buffer.concat([cipher.update(rawData, 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
-  return Buffer.concat([nonce, enc, tag]).toString('base64');
+  return nonce.toString('base64') + Buffer.concat([enc, tag]).toString('base64');
 }
 
-function aexGcmDecrypt(cipherDataB64: string, secret: string): string {
+/** Odpowiedź serwera: base64(nonce‖szyfrogram‖tag) — jeden napis (tak dekoduje SDK). */
+export function aexGcmDecrypt(cipherDataB64: string, secret: string): string {
   const buf = Buffer.from(cipherDataB64, 'base64');
   const nonce = buf.subarray(0, 12);
   const tag = buf.subarray(buf.length - 16);
@@ -66,7 +72,7 @@ function aexGcmDecrypt(cipherDataB64: string, secret: string): string {
   return decrypted;
 }
 
-function secretGenerating(rid: string, sid: string, hashKey: string): string {
+export function secretGenerating(rid: string, sid: string, hashKey: string): string {
   let message = hashKey;
   const mod = 16;
   if (sid) {
@@ -83,7 +89,7 @@ function secretGenerating(rid: string, sid: string, hashKey: string): string {
   return hmac.digest('hex').substring(0, 16);
 }
 
-function restfulSign(
+export function restfulSign(
   hashKey: string,
   queryEncdata: string,
   bodyEncdata: string,
@@ -103,6 +109,22 @@ function restfulSign(
   return hmac.digest('hex');
 }
 
+/** JSON z odpowiedzi Tuya albo czytelny błąd (np. strona HTML zamiast JSON-a przy blokadzie sieci). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function parseTuyaJson(res: { status: number; data: string }): any {
+  try {
+    return JSON.parse(res.data);
+  } catch {
+    throw new Error(`serwer Tuya odpowiedział HTTP ${res.status}: ${res.data.replace(/\s+/g, ' ').slice(0, 120) || '(pusto)'}`);
+  }
+}
+
+function tuyaError(parsed: Record<string, any>, fallback: string): string {
+  const msg = parsed['msg'] || parsed['errorMsg'] || fallback;
+  const code = parsed['code'] ?? parsed['errorCode'];
+  return code !== undefined && code !== null && code !== '' ? `${msg} (kod ${code})` : msg;
+}
+
 function makeHttpRequest(
   urlStr: string,
   method = 'GET',
@@ -117,7 +139,10 @@ function makeHttpRequest(
       path: url.pathname + url.search,
       method,
       headers: {
-        'User-Agent': 'HomeAssistant/2024.1 (TuyaSharingClient)',
+        'User-Agent': 'python-requests/2.32.3',
+        Accept: '*/*',
+        // POST bez treści też musi mieć Content-Length: 0 (bramka Tuya nie lubi „chunked”)
+        'Content-Length': String(body ? Buffer.byteLength(body) : 0),
         ...headers,
       },
       timeout: 10000,
@@ -168,11 +193,12 @@ export async function generateTuyaQrCode(userCode: string): Promise<{
 
   try {
     const res = await makeHttpRequest(endpoint, 'POST');
-    const parsed = JSON.parse(res.data);
+    const parsed = parseTuyaJson(res);
 
-    if (!parsed.success) {
-      const msg = parsed.msg || 'Błędny User Code lub błąd Tuya API';
-      return { success: false, error: msg };
+    if (!parsed['success']) {
+      const msg = tuyaError(parsed, 'Błędny kod użytkownika lub błąd Tuya API');
+      console.warn('[TUYA] Kod QR odrzucony:', msg);
+      return { success: false, error: `Tuya odrzuciła kod użytkownika: ${msg}. Sprawdź kod w aplikacji (Ja → ⚙ → Konto i bezpieczeństwo → Kod użytkownika).` };
     }
 
     const token = parsed.result?.qrcode;
@@ -182,6 +208,7 @@ export async function generateTuyaQrCode(userCode: string): Promise<{
 
     const qrContent = APP_QR_CODE_HEADER + token;
     const qrDataUrl = await QRCode.toDataURL(qrContent, {
+      errorCorrectionLevel: 'Q',
       width: 320,
       margin: 2,
       color: {
@@ -206,9 +233,10 @@ export async function generateTuyaQrCode(userCode: string): Promise<{
     };
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : String(err);
+    console.warn('[TUYA] Generowanie kodu QR:', errorMsg);
     return {
       success: false,
-      error: `Nie udało się połączyć z bramą Tuya: ${errorMsg}`,
+      error: `Nie udało się połączyć z serwerem Tuya (${URL_PATH}): ${errorMsg}. Serwer panelu musi mieć dostęp do internetu.`,
     };
   }
 }
@@ -249,9 +277,9 @@ export async function checkTuyaQrStatus(
 
   try {
     const res = await makeHttpRequest(endpoint, 'GET');
-    const parsed = JSON.parse(res.data);
+    const parsed = parseTuyaJson(res);
 
-    if (!parsed.success) {
+    if (!parsed['success']) {
       return {
         status: 'waiting',
         message: 'Oczekiwanie na zeskanowanie kodu QR i zatwierdzenie w aplikacji Tuya...',
@@ -270,11 +298,18 @@ export async function checkTuyaQrStatus(
     pendingSessions.delete(token);
 
     // Pobranie listy urządzeń i Local Key
-    const extractedDevices = await fetchTuyaDevices(authResult);
+    const { devices: extractedDevices, error: fetchError } = await fetchTuyaDevices(authResult);
+    if (fetchError && extractedDevices.length === 0) {
+      return { status: 'error', message: `Konto Tuya zalogowane, ale nie udało się pobrać urządzeń: ${fetchError}` };
+    }
+    const withoutKey = extractedDevices.filter((d) => !d.local_key).length;
 
     return {
       status: 'authorized',
-      message: `Pomyślnie zalogowano konto Tuya (${authResult.username || 'Użytkownik'})! Wykryto urządzeń: ${extractedDevices.length}`,
+      message:
+        `Zalogowano konto Tuya (${authResult.username || 'Użytkownik'}). Zaimportowano urządzeń: ${extractedDevices.length - withoutKey}` +
+        (withoutKey ? `, pominięto ${withoutKey} bez klucza lokalnego (np. urządzenia podrzędne bramki)` : '') +
+        (fetchError ? `. Część danych nie dotarła: ${fetchError}` : '.'),
       username: authResult.username,
       devices: extractedDevices,
     };
@@ -331,9 +366,10 @@ async function customerApiRequest(
 
   const fullUrl = `${host}${path}${urlParams}`;
   const response = await makeHttpRequest(fullUrl, 'GET', headers);
-  const parsed = JSON.parse(response.data);
+  const parsed = parseTuyaJson(response);
 
-  if (!parsed.success) {
+  if (!parsed['success']) {
+    console.warn(`[TUYA] ${path}: ${tuyaError(parsed, 'błąd API')}`);
     return parsed;
   }
 
@@ -370,11 +406,12 @@ async function fetchDpMap(authResult: Record<string, unknown>, deviceId: string)
  */
 async function fetchTuyaDevices(
   authResult: Record<string, unknown>,
-): Promise<TuyaDeviceExtracted[]> {
+): Promise<{ devices: TuyaDeviceExtracted[]; error?: string }> {
   const devicesList: TuyaDeviceExtracted[] = [];
 
   try {
     const homesResp = await customerApiRequest(authResult, '/v1.0/m/life/users/homes');
+    if (!homesResp?.['success']) return { devices: [], error: tuyaError(homesResp ?? {}, 'nie udało się pobrać listy domów') };
     const rawHomes = homesResp?.['result'];
     const homes = Array.isArray(rawHomes) ? (rawHomes as Record<string, unknown>[]) : [];
 
@@ -386,6 +423,7 @@ async function fetchTuyaDevices(
         homeId: String(homeId),
       });
 
+      if (!devResp?.['success']) return { devices: devicesList, error: tuyaError(devResp ?? {}, 'nie udało się pobrać urządzeń') };
       const rawDevs = devResp?.['result'];
       const devicesArr = Array.isArray(rawDevs) ? (rawDevs as Record<string, unknown>[]) : [];
       for (const d of devicesArr) {
@@ -405,7 +443,8 @@ async function fetchTuyaDevices(
     }
   } catch (err) {
     console.warn('[TUYA FETCH] Błąd podczas pobierania domów/urządzeń Tuya:', err);
+    return { devices: devicesList, error: err instanceof Error ? err.message : String(err) };
   }
 
-  return devicesList;
+  return { devices: devicesList };
 }

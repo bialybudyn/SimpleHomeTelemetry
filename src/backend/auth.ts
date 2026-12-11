@@ -187,7 +187,10 @@ function sameOrigin(req: Request): boolean {
   const origin = req.headers.origin;
   if (!origin) return true; // stare przeglądarki/skrypty nie wysyłają Origin; SameSite=Lax i tak blokuje ciasteczko
   try {
-    return new URL(origin).host === req.headers.host;
+    const host = new URL(origin).host;
+    // Za reverse proxy (nginx, Caddy) Host bywa podmieniony — wtedy oryginał jest w X-Forwarded-Host
+    const forwarded = String(req.headers['x-forwarded-host'] ?? '').split(',')[0].trim();
+    return host === req.headers.host || (forwarded !== '' && host === forwarded);
   } catch {
     return false;
   }

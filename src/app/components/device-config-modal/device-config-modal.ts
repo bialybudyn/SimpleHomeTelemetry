@@ -242,7 +242,7 @@ type Brand = 'sonoff' | 'tuya';
               } @else {
                 <div class="flex flex-col items-center gap-2">
                   <img [src]="qrDataUrl()" alt="Kod QR Tuya" class="w-56 h-56 rounded-xl bg-white p-2" />
-                  <span class="text-slate-400">Oczekiwanie na zatwierdzenie w aplikacji…</span>
+                  <span class="text-slate-400 text-center">Zeskanuj w aplikacji Smart Life / Tuya Smart (ikona skanera w prawym górnym rogu) i potwierdź logowanie. Kod ważny ok. 3 minut.</span>
                   <button (click)="cancelQr()" class="btn-secondary">Anuluj</button>
                 </div>
               }
@@ -491,18 +491,24 @@ export class DeviceConfigModal implements OnInit {
         this.qrDataUrl.set(res.qr_data_url);
         this.pollQr(res.token, code);
       },
-      error: () => this.done(false, 'Błąd połączenia z serwerem.'),
+      error: (err) => this.done(false, err?.error?.error || err?.error?.detail || err?.error?.message || `Serwer panelu nie odpowiedział (HTTP ${err?.status ?? '?'}).`),
     });
   }
 
   private pollQr(token: string, code: string): void {
     this.cancelQr();
     this.qrTimer = setInterval(() => {
-      this.telemetry.checkTuyaQrStatus(token, code).subscribe((status) => {
-        if (status.status === 'waiting') return;
-        this.cancelQr();
-        this.done(status.status === 'authorized', status.message);
-        this.telemetry.fetchDevices();
+      this.telemetry.checkTuyaQrStatus(token, code).subscribe({
+        next: (status) => {
+          if (status.status === 'waiting') return;
+          this.cancelQr();
+          this.done(status.status === 'authorized', status.message);
+          this.telemetry.fetchDevices();
+        },
+        error: (err) => {
+          this.cancelQr();
+          this.done(false, err?.error?.detail || `Nie udało się sprawdzić kodu QR (HTTP ${err?.status ?? '?'}).`);
+        },
       });
     }, 3000);
   }
