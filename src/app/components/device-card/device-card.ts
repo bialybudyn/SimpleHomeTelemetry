@@ -625,7 +625,7 @@ import {
           <div class="p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 flex items-center justify-between gap-3">
             <div>
               <div class="text-[11px] font-medium text-slate-400 flex items-center gap-1.5">
-                <mat-icon class="text-cyan-400 text-xs !w-3.5 !h-3.5" [class.animate-spin]="isStateOn()">mode_fan</mat-icon>
+                <mat-icon class="text-cyan-400 text-xs !w-3.5 !h-3.5" [class.animate-spin]="isStateOn()">toys</mat-icon>
                 <span>Bieg nawiewu (1-12)</span>
               </div>
               <div class="flex items-baseline gap-1 mt-0.5">
@@ -751,7 +751,7 @@ import {
                 [class.text-emerald-400]="device().has_local_key"
                 [class.text-amber-400]="!device().has_local_key"
               >
-                {{ device().has_local_key ? 'verified_user' : 'vpn_key_alert' }}
+                {{ device().has_local_key ? 'verified_user' : 'vpn_key_off' }}
               </mat-icon>
               <div class="truncate">
                 @if (device().has_local_key) {
@@ -1123,7 +1123,7 @@ import {
                 [class.bg-emerald-500/10]="!isSmokeAlarm()"
                 [class.text-emerald-400]="!isSmokeAlarm()"
               >
-                <mat-icon>{{ isSmokeAlarm() ? 'local_fire_department' : 'detector_smoke' }}</mat-icon>
+                <mat-icon>{{ isSmokeAlarm() ? 'local_fire_department' : 'sensors' }}</mat-icon>
               </div>
               <div>
                 <span class="text-xs font-bold block" [class.text-red-300]="isSmokeAlarm()" [class.text-slate-300]="!isSmokeAlarm()">

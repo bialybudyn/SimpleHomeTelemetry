@@ -291,7 +291,7 @@ function radarPixel(lat: number, lon: number): { x: number; y: number } {
               </p>
             </div>
           } @else if (f.status.busy) {
-            <div class="text-sm text-slate-400 flex items-center gap-2"><mat-icon class="animate-spin">progress_activity</mat-icon>{{ f.status.progress || 'Pobieranie prognozy z IMGW…' }}</div>
+            <div class="text-sm text-slate-400 flex items-center gap-2"><mat-icon class="animate-spin">autorenew</mat-icon>{{ f.status.progress || 'Pobieranie prognozy z IMGW…' }}</div>
           } @else if (!f.coords) {
             <div class="text-sm text-slate-400">Nie znam współrzędnych tej miejscowości — wybierz miejscowość ze stacją meteo IMGW.</div>
           } @else {
@@ -433,7 +433,7 @@ function radarPixel(lat: number, lon: number): { x: number; y: number } {
               </p>
             </div>
           } @else if (c.status.busy || !c.status.generatedAt) {
-            <div class="text-sm text-slate-400 flex items-center gap-2"><mat-icon class="animate-spin">progress_activity</mat-icon>Pobieranie archiwum IMGW (pierwszy raz trwa chwilę)…</div>
+            <div class="text-sm text-slate-400 flex items-center gap-2"><mat-icon class="animate-spin">autorenew</mat-icon>Pobieranie archiwum IMGW (pierwszy raz trwa chwilę)…</div>
           } @else {
             <div class="text-sm text-slate-400">{{ c.status.error || 'Brak stacji synoptycznej z wieloletnią serią pomiarów dla tej miejscowości.' }}</div>
           }

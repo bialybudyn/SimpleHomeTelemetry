@@ -55,7 +55,7 @@ function newDraft(): Automation {
     <div class="max-w-5xl mx-auto space-y-4">
       <div class="flex items-center justify-between gap-3">
         <div>
-          <h2 class="text-lg font-bold text-white flex items-center gap-2"><mat-icon class="text-fuchsia-400">bolt_auto</mat-icon>Automatyzacje</h2>
+          <h2 class="text-lg font-bold text-white flex items-center gap-2"><mat-icon class="text-fuchsia-400">auto_mode</mat-icon>Automatyzacje</h2>
           <p class="text-xs text-slate-400">Reguły: wyzwalacz → warunki (AND/OR) → akcje. Działają obok alarmów, nie zastępują ich.</p>
         </div>
         <div class="flex flex-wrap gap-2 justify-end">

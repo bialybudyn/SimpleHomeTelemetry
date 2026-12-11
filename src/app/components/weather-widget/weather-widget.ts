@@ -41,25 +41,25 @@ export interface WeatherRainForecast {
       @if (weather.selectedLocation(); as loc) {
         <!-- Pasek górny: Nazwa miejscowości + Województwo + Przycisk przejścia do IMGW -->
         <div class="flex items-center justify-between gap-3 mb-3 relative z-10">
-          <div class="flex items-center gap-2 min-w-0">
+          <div class="flex items-center gap-2 min-w-0 flex-1">
             <span
               class="w-7 h-7 rounded-lg bg-cyan-950 border border-cyan-800/80 flex items-center justify-center text-cyan-400 shrink-0"
             >
               <mat-icon class="text-sm !w-4 !h-4">location_on</mat-icon>
             </span>
-            <div class="truncate">
-              <div class="flex items-center gap-1.5 truncate">
-                <span class="text-sm font-bold text-white tracking-tight truncate">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="text-sm font-bold text-white tracking-tight truncate min-w-[2.5rem]">
                   {{ loc.name }}
                 </span>
                 <span
-                  class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 border border-slate-700/80 truncate shrink-0"
+                  class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 border border-slate-700/80 truncate min-w-0 hidden sm:inline"
                 >
                   {{ loc.voivodeship }}
                 </span>
                 @if (weather.isFavoriteLocation(loc.id)) {
                   <mat-icon
-                    class="text-xs !w-3.5 !h-3.5 text-amber-400 shrink-0"
+                    class="!text-[14px] !w-3.5 !h-3.5 text-amber-400 shrink-0"
                     title="Ulubiona lokalizacja IMGW"
                   >star</mat-icon>
                 }
@@ -118,7 +118,7 @@ export interface WeatherRainForecast {
               <span class="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-semibold block truncate">
                 Zachmurzenie
               </span>
-              <span class="text-xs font-bold text-white block truncate">
+              <span class="text-xs font-bold text-white block leading-tight">
                 {{ cloudInfo().label }}
               </span>
               <span class="text-[10px] text-slate-400 block truncate">
@@ -189,19 +189,19 @@ export interface WeatherRainForecast {
               [class]="rainForecast().intensityColor"
             >
               <mat-icon class="text-xl !w-5 !h-5">
-                {{ rainForecast().hasRain ? 'rainy' : 'water_drop' }}
+                {{ rainForecast().hasRain ? 'umbrella' : 'water_drop' }}
               </mat-icon>
             </div>
             <div class="min-w-0">
               <span class="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-semibold block truncate">
                 Przewidywane opady
               </span>
-              <div class="flex items-baseline gap-1.5">
-                <span class="text-xs font-black text-white tracking-tight truncate">
+              <div class="flex flex-wrap items-baseline gap-x-1.5 leading-tight">
+                <span class="text-xs font-black text-white tracking-tight">
                   {{ rainForecast().intensityLabel }}
                 </span>
                 @if (rainForecast().rainAmount > 0) {
-                  <span class="text-[11px] font-bold text-cyan-400">
+                  <span class="text-[11px] font-bold text-cyan-400 whitespace-nowrap">
                     {{ rainForecast().rainAmount }} mm
                   </span>
                 }
@@ -219,7 +219,7 @@ export interface WeatherRainForecast {
           <div
             class="mt-2.5 p-2 rounded-xl bg-amber-950/40 border border-amber-600/60 text-amber-200 text-xs flex items-center justify-between gap-2 animate-in fade-in"
           >
-            <div class="flex items-center gap-2 min-w-0">
+            <div class="flex items-center gap-2 min-w-0 flex-1">
               <mat-icon class="text-amber-400 text-sm !w-4 !h-4 animate-pulse shrink-0">warning</mat-icon>
               <span class="text-[11px] font-medium truncate">
                 <strong>Ostrzeżenie IMGW:</strong> {{ locationWarnings()[0].zdarzenie }} (Stopień {{ locationWarnings()[0].stopien }})
@@ -301,7 +301,7 @@ export class WeatherWidget {
 
     if (rain > 0) {
       return {
-        icon: 'rainy',
+        icon: 'umbrella',
         label: 'Całkowite (Deszcz)',
         description: `Opady ${rain} mm`,
         colorClass: 'bg-blue-950/60 border-blue-700/60 text-blue-300',
@@ -329,7 +329,7 @@ export class WeatherWidget {
 
     if (hum >= 50 || press < 1010) {
       return {
-        icon: 'partly_cloudy_day',
+        icon: 'filter_drama',
         label: 'Umiarkowane (4/8)',
         description: 'Przejaśnienia',
         colorClass: 'bg-amber-950/40 border-amber-700/60 text-amber-300',

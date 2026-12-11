@@ -256,7 +256,7 @@ import { WeatherExtras } from './weather-extras';
                   }
                   <div class="border-t border-slate-800 px-3 py-2 space-y-1">
                     @if (osmLoading()) {
-                      <div class="text-slate-400 flex items-center gap-2"><mat-icon class="animate-spin text-sm !w-4 !h-4">progress_activity</mat-icon>Szukam w OpenStreetMap…</div>
+                      <div class="text-slate-400 flex items-center gap-2"><mat-icon class="animate-spin text-sm !w-4 !h-4">autorenew</mat-icon>Szukam w OpenStreetMap…</div>
                     } @else if (osmResults(); as results) {
                       <div class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">OpenStreetMap — kliknij, aby zapisać jako swoje miejsce</div>
                       @for (r of results; track r.lat + ',' + r.lon) {
@@ -484,7 +484,7 @@ import { WeatherExtras } from './weather-extras';
           <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800 relative overflow-hidden shadow-md group hover:border-cyan-500/50 transition-all">
             <div class="flex items-center justify-between text-slate-400 mb-1">
               <span class="text-[11px] uppercase tracking-wider font-semibold">Suma opadu</span>
-              <mat-icon class="text-base text-cyan-400 !w-4 !h-4">rainy</mat-icon>
+              <mat-icon class="text-base text-cyan-400 !w-4 !h-4">umbrella</mat-icon>
             </div>
             <div class="text-2xl font-black text-white tracking-tight flex items-baseline gap-1">
               <span>{{ loc.rain !== null ? loc.rain : '0' }}</span>

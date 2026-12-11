@@ -879,7 +879,7 @@ export class DevicesManager {
 
   getCategoryIcon(dev: Device): string {
     const cat = dev.category;
-    if (cat === 'fan') return 'mode_fan';
+    if (cat === 'fan') return 'toys';
     if (cat === 'plug') return 'power';
     if (cat === 'switch') return 'toggle_on';
     if (cat === 'climate') return 'thermostat';
