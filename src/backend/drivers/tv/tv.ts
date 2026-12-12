@@ -602,7 +602,7 @@ export class TvDriver implements Driver {
       this.registry.upsert(id, { last_error: null, ...(model ? { model } : {}) }, { silent: true });
       this.registry.setAvailability(id, true);
       const known = this.registry.get(id)?.tv_apps ?? [];
-      const apps = [...ATV_COMMON_APPS, ...known.filter((a) => !ATV_COMMON_APPS.some((c) => c.id === a.id))];
+      const apps = [...ATV_COMMON_APPS, ...known.filter((a) => !ATV_COMMON_APPS.some((c) => c.id === a.id) && !ATV_SYSTEM_APPS[a.id])];
       this.registry.applyState(id, { tv_inputs: ATV_INPUTS, tv_apps: apps }, { cached: true });
       this.atvApply(id, { ...st });
     } catch (err) {
@@ -640,12 +640,13 @@ export class TvDriver implements Driver {
       const dev = this.registry.get(id);
       const apps = dev?.tv_apps ?? [];
       const known = apps.find((a) => a.id === s['app']);
-      const title = (s['appLabel'] as string | undefined) || known?.title || prettyPackage(s['app']);
+      const system = ATV_SYSTEM_APPS[s['app']];
+      const title = system ?? ((s['appLabel'] as string | undefined) || known?.title || prettyPackage(s['app']));
       state['tv_app'] = s['app'];
       state['tv_app_title'] = isLiveTv(s['app']) ? 'Telewizja' : title;
       state['tv_input'] = isLiveTv(s['app']) ? 'TV' : null;
-      // Lista aplikacji rośnie o te, które telewizor faktycznie uruchamiał
-      if (!known && !isLiveTv(s['app'])) state['tv_apps'] = [...apps, { id: s['app'], title }].slice(0, 120);
+      // Lista aplikacji rośnie o te, które telewizor faktycznie uruchamiał (bez ekranu głównego i ustawień)
+      if (!known && !system && !isLiveTv(s['app'])) state['tv_apps'] = [...apps, { id: s['app'], title }].slice(0, 120);
     }
     if (Object.keys(state).length) this.registry.applyState(id, state);
   }
@@ -787,6 +788,19 @@ function clamp(n: number, min: number, max: number): number {
 function signatureOf(dev: Device): string {
   return [dev.tv_brand, dev.ip_address, dev.tv_api, dev.tv_client_key, dev.tv_auth_user, dev.tv_auth_key, dev.tv_cert].join('|');
 }
+
+/** Ekrany systemowe Android TV — czytelna nazwa, bez dopisywania do listy aplikacji. */
+const ATV_SYSTEM_APPS: Record<string, string> = {
+  'com.google.android.tvlauncher': 'Ekran główny',
+  'com.google.android.apps.tv.launcherx': 'Ekran główny',
+  'com.android.tv.settings': 'Ustawienia',
+  'com.google.android.tvrecommendations': 'Ekran główny',
+  'com.android.systemui': 'System',
+  'com.google.android.katniss': 'Asystent Google',
+  'org.droidtv.settings': 'Ustawienia',
+  'org.droidtv.home': 'Ekran główny',
+  'com.google.android.backdrop': 'Wygaszacz ekranu',
+};
 
 /** Telewizja naziemna/satelitarna w Android TV (różne pakiety producentów). */
 function isLiveTv(pkg: string): boolean {
