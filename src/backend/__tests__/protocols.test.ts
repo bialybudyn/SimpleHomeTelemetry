@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyFlatFields, buildGetPayload, categoryFromExposes, numericSamples, resolveTopic } from '../state-mapper';
 import { buildSonoffRequests, decryptParams, encryptParams, normalizeSonoffParams, paramsFromTxt } from '../drivers/sonoff-protocol';
-import { commandToDps, DEFAULT_PLUG_DP_MAP, dpMapFromCloud, dpMapFromSpecification, effectiveDpMap, normalizeTuyaDps } from '../drivers/tuya-protocol';
+import { commandToDps, DEFAULT_PLUG_DP_MAP, dpMapFromCloud, dpMapFromSpecification, effectiveDpMap, fanCapabilities, normalizeTuyaDps } from '../drivers/tuya-protocol';
 import type { Device, Z2mExpose } from '../../app/models/telemetry.models';
 
 const plugExposes: Z2mExpose[] = [
@@ -176,5 +176,27 @@ describe('Tuya DP', () => {
     // Zapisana mapa ma pierwszeństwo, nieznany produkt -> brak mapy
     expect(effectiveDpMap({ ...dev, tuya_dp_map: { '5': { code: 'switch' } } })).toEqual({ '5': { code: 'switch' } });
     expect(effectiveDpMap({ tuya_dp_map: {}, tuya_product_name: 'inny' })).toBeNull();
+  });
+
+  it('grzanie, temperatura, tryby i funkcje kafelka (019HUFM)', () => {
+    const map = effectiveDpMap({ tuya_dp_map: null, tuya_product_name: '019HUFM-(Heating/Cooling) Air Purifying Fan-UV' });
+    expect(normalizeTuyaDps({ '9': 25, '103': true, '102': false, '12': 60 }, map)).toMatchObject({
+      fan_target_temp: 25,
+      fan_heat: true,
+      fan_beep: false,
+      fan_timer_left: 60,
+    });
+    expect(commandToDps({ fan_target_temp: 26, fan_heat: false, fan_mode: 'heavy', fan_beep: true }, map)).toEqual({
+      '9': 26,
+      '103': false,
+      '3': 'heavy',
+      '102': true,
+    });
+    const caps = fanCapabilities(map);
+    expect(caps?.speed_max).toBe(9);
+    expect(caps?.modes).toEqual(['close', 'fresh', 'sleep', 'heavy']);
+    expect(caps?.features).toEqual(expect.arrayContaining(['fan_oscillation', 'fan_uv', 'fan_heat', 'fan_target_temp', 'fan_beep']));
+    expect(caps?.features).not.toContain('fan_ionizer');
+    expect(fanCapabilities(null)).toBeUndefined();
   });
 });

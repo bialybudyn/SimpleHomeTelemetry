@@ -95,6 +95,13 @@ export interface Device {
   fan_ionizer?: boolean | null;             // Jonizacja powietrza (7w1)
   fan_humidifier?: boolean | null;          // Nawilżacz ultradźwiękowy (7w1)
   fan_uv?: boolean | null;                  // Lampa UV sterylizująca (7w1)
+  fan_timer_left?: number | null;           // Pozostały czas timera (min)
+  fan_target_temp?: number | null;          // Zadana temperatura grzania (°C)
+  fan_heat?: boolean | null;                // Grzanie
+  fan_heat_level?: string | null;           // Poziom grzania
+  fan_beep?: boolean | null;                // Dźwięk przycisków
+  /** Funkcje wentylatora z mapy DP (Tuya); brak = kafelek pokazuje wszystkie przyciski. */
+  fan_caps?: { features: string[]; modes?: string[]; speed_max?: number } | null;
 
   // Czujniki temperatury i wilgotności (Sonoff SNZB-02 / SNZB-02D / Tuya TS0201)
   last_temperature: number | null;

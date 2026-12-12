@@ -22,6 +22,7 @@ const DIRECT_KEYS = new Set<string>([
   'ac_current_max_overload', 'ac_current_max_overload_enable', 'ac_voltage_max_overload', 'ac_voltage_max_overload_enable',
   'ac_power_max_overload', 'ac_power_max_overload_enable',
   'fan_speed', 'fan_mode', 'fan_oscillation', 'fan_timer', 'fan_ionizer', 'fan_humidifier', 'fan_uv',
+  'fan_timer_left', 'fan_target_temp', 'fan_heat', 'fan_heat_level', 'fan_beep',
   'smoke_status', 'smoke_alarm', 'tamper_alarm',
 ]);
 

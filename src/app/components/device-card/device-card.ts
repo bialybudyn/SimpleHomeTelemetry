@@ -626,14 +626,14 @@ import {
             <div>
               <div class="text-[11px] font-medium text-slate-400 flex items-center gap-1.5">
                 <mat-icon class="text-cyan-400 text-xs !w-3.5 !h-3.5" [class.animate-spin]="isStateOn()">toys</mat-icon>
-                <span>Bieg nawiewu (1-12)</span>
+                <span>Bieg nawiewu (1-{{ fanSpeedMax() }})</span>
               </div>
               <div class="flex items-baseline gap-1 mt-0.5">
                 <span class="text-2xl font-bold font-mono text-white tabular-nums tracking-tight">
                   {{ isStateOn() ? (device().fan_speed ?? '—') : 'OFF' }}
                 </span>
                 @if (isStateOn()) {
-                  <span class="text-xs font-mono text-cyan-400">/ 12</span>
+                  <span class="text-xs font-mono text-cyan-400">/ {{ fanSpeedMax() }}</span>
                 }
               </div>
             </div>
@@ -669,7 +669,8 @@ import {
           </div>
 
           <!-- Funkcje 7w1: Jonizacja, Nawilżacz, Lampa UV, Oscylacja -->
-          <div class="grid grid-cols-4 gap-1.5 text-[10px] font-mono">
+          <div class="grid gap-1.5 text-[10px] font-mono" [style.grid-template-columns]="'repeat(' + fanFeatureCount() + ', minmax(0, 1fr))'">
+            @if (hasFanFeature('fan_oscillation')) {
             <button
               (click)="toggleFanFeature('fan_oscillation', $event)"
               class="p-2 rounded-lg border flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
@@ -684,7 +685,9 @@ import {
               <mat-icon class="text-xs !w-3.5 !h-3.5">sync</mat-icon>
               <span>Obrót</span>
             </button>
+            }
 
+            @if (hasFanFeature('fan_ionizer')) {
             <button
               (click)="toggleFanFeature('fan_ionizer', $event)"
               class="p-2 rounded-lg border flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
@@ -699,7 +702,9 @@ import {
               <mat-icon class="text-xs !w-3.5 !h-3.5">air</mat-icon>
               <span>Jonizator</span>
             </button>
+            }
 
+            @if (hasFanFeature('fan_humidifier')) {
             <button
               (click)="toggleFanFeature('fan_humidifier', $event)"
               class="p-2 rounded-lg border flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
@@ -714,7 +719,9 @@ import {
               <mat-icon class="text-xs !w-3.5 !h-3.5">water_drop</mat-icon>
               <span>Nawilżacz</span>
             </button>
+            }
 
+            @if (hasFanFeature('fan_uv')) {
             <button
               (click)="toggleFanFeature('fan_uv', $event)"
               class="p-2 rounded-lg border flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
@@ -729,18 +736,98 @@ import {
               <mat-icon class="text-xs !w-3.5 !h-3.5">wb_iridescent</mat-icon>
               <span>Lampa UV</span>
             </button>
+            }
           </div>
+
+          <!-- Tryby nawiewu (z mapy DP urządzenia) -->
+          @if (fanModes().length) {
+            <div class="grid gap-1.5 text-[10px] font-mono" [style.grid-template-columns]="'repeat(' + fanModes().length + ', minmax(0, 1fr))'">
+              @for (mode of fanModes(); track mode) {
+                <button
+                  (click)="setFanMode(mode, $event)"
+                  class="p-2 rounded-lg border flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
+                  [class.bg-cyan-950/60]="device().fan_mode === mode"
+                  [class.border-cyan-700/80]="device().fan_mode === mode"
+                  [class.text-cyan-300]="device().fan_mode === mode"
+                  [class.bg-slate-950]="device().fan_mode !== mode"
+                  [class.border-slate-800]="device().fan_mode !== mode"
+                  [class.text-slate-400]="device().fan_mode !== mode"
+                  [title]="'Tryb: ' + fanModeLabel(mode)"
+                >
+                  <mat-icon class="text-xs !w-3.5 !h-3.5">{{ fanModeIcon(mode) }}</mat-icon>
+                  <span>{{ fanModeLabel(mode) }}</span>
+                </button>
+              }
+            </div>
+          }
+
+          <!-- Grzanie i zadana temperatura -->
+          @if (hasFanFeature('fan_heat')) {
+            <div class="p-2.5 rounded-xl bg-slate-950/90 border border-slate-800 flex items-center justify-between gap-2 text-xs font-mono">
+              <button
+                (click)="toggleFanFeature('fan_heat', $event)"
+                class="px-2.5 h-7 rounded-md border font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                [class.bg-orange-950/60]="device().fan_heat"
+                [class.border-orange-700/80]="device().fan_heat"
+                [class.text-orange-300]="device().fan_heat"
+                [class.bg-slate-900]="!device().fan_heat"
+                [class.border-slate-800]="!device().fan_heat"
+                [class.text-slate-400]="!device().fan_heat"
+                title="Włącz / wyłącz grzanie"
+              >
+                <mat-icon class="text-xs !w-3.5 !h-3.5">wb_sunny</mat-icon>
+                <span>Grzanie</span>
+              </button>
+              @if (hasFanFeature('fan_target_temp')) {
+                <div class="flex items-center gap-1.5" [class.opacity-50]="!device().fan_heat">
+                  <button
+                    (click)="adjustFanTargetTemp(-1, $event)"
+                    [disabled]="!device().fan_heat"
+                    class="w-7 h-7 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center font-bold text-sm transition-colors cursor-pointer disabled:cursor-not-allowed"
+                    title="Obniż zadaną temperaturę"
+                  >-</button>
+                  <span class="text-sm font-bold text-white tabular-nums w-12 text-center">{{ device().fan_target_temp ?? '—' }}°C</span>
+                  <button
+                    (click)="adjustFanTargetTemp(1, $event)"
+                    [disabled]="!device().fan_heat"
+                    class="w-7 h-7 rounded-md bg-orange-600 hover:bg-orange-500 text-white flex items-center justify-center font-bold text-sm transition-colors cursor-pointer disabled:cursor-not-allowed"
+                    title="Podnieś zadaną temperaturę"
+                  >+</button>
+                </div>
+              }
+            </div>
+          }
 
           <!-- Pomiary telemetryczne wentylatora (Moc, Temperatura otoczenia) -->
           <div class="grid grid-cols-2 gap-2 text-xs font-mono">
-            <div class="p-2 rounded-lg bg-slate-950/60 border border-slate-800/80 flex items-center justify-between">
-              <span class="text-slate-400 text-[11px]">Moc pobierana:</span>
-              <span class="text-emerald-400 font-bold">{{ device().power ?? '—' }} W</span>
-            </div>
-            <div class="p-2 rounded-lg bg-slate-950/60 border border-slate-800/80 flex items-center justify-between">
-              <span class="text-slate-400 text-[11px]">Tryb:</span>
-              <span class="text-cyan-300 font-bold capitalize">{{ device().fan_mode ?? '—' }}</span>
-            </div>
+            @if (device().fan_caps && device().last_temperature !== null && device().last_temperature !== undefined) {
+              <div class="p-2 rounded-lg bg-slate-950/60 border border-slate-800/80 flex items-center justify-between">
+                <span class="text-slate-400 text-[11px]">Temperatura:</span>
+                <span class="text-amber-300 font-bold">{{ device().last_temperature }}°C</span>
+              </div>
+            } @else {
+              <div class="p-2 rounded-lg bg-slate-950/60 border border-slate-800/80 flex items-center justify-between">
+                <span class="text-slate-400 text-[11px]">Moc pobierana:</span>
+                <span class="text-emerald-400 font-bold">{{ device().power ?? '—' }} W</span>
+              </div>
+            }
+            @if (hasFanFeature('fan_beep')) {
+              <button
+                (click)="toggleFanFeature('fan_beep', $event)"
+                class="p-2 rounded-lg bg-slate-950/60 border border-slate-800/80 flex items-center justify-between cursor-pointer hover:border-slate-700 transition-colors"
+                title="Dźwięk przycisków urządzenia"
+              >
+                <span class="text-slate-400 text-[11px]">Dźwięk:</span>
+                <mat-icon class="text-sm !w-4 !h-4" [class.text-emerald-400]="device().fan_beep" [class.text-slate-500]="!device().fan_beep">
+                  {{ device().fan_beep ? 'volume_up' : 'volume_off' }}
+                </mat-icon>
+              </button>
+            } @else {
+              <div class="p-2 rounded-lg bg-slate-950/60 border border-slate-800/80 flex items-center justify-between">
+                <span class="text-slate-400 text-[11px]">Tryb:</span>
+                <span class="text-cyan-300 font-bold capitalize">{{ device().fan_mode ? fanModeLabel(device().fan_mode!) : '—' }}</span>
+              </div>
+            }
           </div>
 
           <!-- Status integracji Tuya Local Key i sterowania domowego -->
@@ -1971,17 +2058,68 @@ export class DeviceCard {
     });
   }
 
+  /** Funkcje z mapy DP; urządzenie bez mapy (np. stary wpis) pokazuje wszystkie przyciski jak dotąd. */
+  hasFanFeature(feature: string): boolean {
+    const caps = this.device().fan_caps;
+    if (!caps) return ['fan_oscillation', 'fan_ionizer', 'fan_humidifier', 'fan_uv'].includes(feature);
+    return caps.features.includes(feature);
+  }
+
+  fanFeatureCount(): number {
+    return Math.max(1, ['fan_oscillation', 'fan_ionizer', 'fan_humidifier', 'fan_uv'].filter((f) => this.hasFanFeature(f)).length);
+  }
+
+  fanSpeedMax(): number {
+    return this.device().fan_caps?.speed_max ?? 12;
+  }
+
+  fanModes(): string[] {
+    return this.device().fan_caps?.modes ?? [];
+  }
+
+  private static readonly FAN_MODE_LABELS: Record<string, [string, string]> = {
+    close: ['Normalny', 'mode_fan'],
+    normal: ['Normalny', 'mode_fan'],
+    fresh: ['Naturalny', 'eco'],
+    nature: ['Naturalny', 'eco'],
+    natural: ['Naturalny', 'eco'],
+    sleep: ['Sen', 'bedtime'],
+    heavy: ['Mocny', 'storm'],
+    strong: ['Mocny', 'storm'],
+    auto: ['Auto', 'hdr_auto'],
+  };
+
+  fanModeLabel(mode: string): string {
+    return DeviceCard.FAN_MODE_LABELS[mode]?.[0] ?? mode;
+  }
+
+  fanModeIcon(mode: string): string {
+    return DeviceCard.FAN_MODE_LABELS[mode]?.[1] ?? 'tune';
+  }
+
+  setFanMode(mode: string, event: MouseEvent): void {
+    event.stopPropagation();
+    this.commandRequested.emit({ device: this.device(), command: { fan_mode: mode } });
+  }
+
+  adjustFanTargetTemp(delta: number, event: MouseEvent): void {
+    event.stopPropagation();
+    const current = Number(this.device().fan_target_temp ?? 22);
+    const next = Math.min(35, Math.max(5, current + delta));
+    this.commandRequested.emit({ device: this.device(), command: { fan_target_temp: next } });
+  }
+
   adjustFanSpeed(delta: number, event: MouseEvent): void {
     event.stopPropagation();
     const current = Number(this.device().fan_speed ?? 1);
-    const next = Math.min(12, Math.max(1, current + delta));
+    const next = Math.min(this.fanSpeedMax(), Math.max(1, current + delta));
     this.commandRequested.emit({
       device: this.device(),
       command: { fan_speed: next, state: 'ON' },
     });
   }
 
-  toggleFanFeature(feature: 'fan_oscillation' | 'fan_ionizer' | 'fan_humidifier' | 'fan_uv', event: MouseEvent): void {
+  toggleFanFeature(feature: 'fan_oscillation' | 'fan_ionizer' | 'fan_humidifier' | 'fan_uv' | 'fan_heat' | 'fan_beep', event: MouseEvent): void {
     event.stopPropagation();
     const currentVal = Boolean(this.device()[feature]);
     this.commandRequested.emit({

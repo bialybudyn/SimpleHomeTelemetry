@@ -32,6 +32,11 @@ const CODE_TO_ATTR: Record<string, string> = {
   switch_vertical: 'fan_oscillation_vertical',
   shake: 'fan_oscillation',
   countdown_set: 'fan_timer',
+  countdown_left: 'fan_timer_left',
+  temp_set: 'fan_target_temp',
+  switch_heat: 'fan_heat',
+  heat_level: 'fan_heat_level',
+  beep: 'fan_beep',
   anion: 'fan_ionizer',
   humidifier: 'fan_humidifier',
   switch_uv: 'fan_uv',
@@ -78,6 +83,30 @@ const PRODUCT_DP_MAPS: Record<string, Record<string, TuyaDpSpec>> = {
 export function effectiveDpMap(dev: { tuya_dp_map?: Record<string, TuyaDpSpec> | null; tuya_product_name?: string | null }): Record<string, TuyaDpSpec> | null {
   if (hasDpMap(dev.tuya_dp_map)) return dev.tuya_dp_map;
   return (dev.tuya_product_name && PRODUCT_DP_MAPS[dev.tuya_product_name.trim()]) || null;
+}
+
+/** Co kafelek wentylatora może pokazać dla danej mapy DP (przyciski tylko dla istniejących funkcji). */
+export interface FanCapabilities {
+  features: string[];
+  modes?: string[];
+  speed_max?: number;
+}
+
+export function fanCapabilities(dpMap: Record<string, TuyaDpSpec> | null | undefined): FanCapabilities | undefined {
+  if (!hasDpMap(dpMap)) return undefined;
+  const caps: FanCapabilities = { features: [] };
+  for (const spec of Object.values(dpMap)) {
+    const attr = attrForCode(spec.code);
+    if (!attr.startsWith('fan_') && attr !== 'state') continue;
+    if (!caps.features.includes(attr)) caps.features.push(attr);
+    const range = (spec.values as { range?: unknown; max?: unknown } | undefined)?.range;
+    if (attr === 'fan_mode' && Array.isArray(range)) caps.modes = range.map(String);
+    if (attr === 'fan_speed') {
+      const max = Array.isArray(range) ? Math.max(...range.map(Number)) : Number((spec.values as { max?: unknown } | undefined)?.max);
+      if (Number.isFinite(max) && max > 0) caps.speed_max = max;
+    }
+  }
+  return caps;
 }
 
 function scaleOf(spec: TuyaDpSpec): number {

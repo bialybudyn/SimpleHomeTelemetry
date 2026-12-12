@@ -3,6 +3,7 @@ import type { EventBus } from './events';
 import type { History } from './history';
 import type { Notifier } from './notifications';
 import { applyFlatFields, numericSamples } from './state-mapper';
+import { effectiveDpMap, fanCapabilities } from './drivers/tuya-protocol';
 import type { Device, DeviceAuditLog, DeviceDriver } from '../app/models/telemetry.models';
 
 export interface CommandResult {
@@ -313,6 +314,7 @@ export class DeviceRegistry {
     copy.has_sonoff_key = Boolean(dev.sonoff_api_key);
     for (const f of SECRET_FIELDS) delete copy[f];
     copy.connection_status = this.isOnline(dev) ? (dev.connection_status ?? 'online') : 'offline';
+    if (dev.driver === 'tuya') copy.fan_caps = fanCapabilities(effectiveDpMap(dev)) ?? null;
     return copy;
   }
 
