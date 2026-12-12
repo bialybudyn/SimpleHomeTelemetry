@@ -271,9 +271,11 @@ export class TvDriver implements Driver {
       if (typeof vol['muted'] === 'boolean') state['tv_muted'] = vol['muted'];
       if (typeof vol['muteStatus'] === 'boolean') state['tv_muted'] = vol['muteStatus'];
       if (typeof vol['maxVolume'] === 'number') state['tv_volume_max'] = vol['maxVolume'];
-      const out = vol['soundOutput'] ?? p['scenario'];
-      if (typeof out === 'string') state['tv_sound_output'] = out;
+      if (typeof vol['soundOutput'] === 'string') state['tv_sound_output'] = vol['soundOutput'];
       if (Object.keys(state).length) this.registry.applyState(id, state);
+    });
+    c.subscribe('ssap://audio/getSoundOutput', (p) => {
+      if (typeof p['soundOutput'] === 'string') this.registry.applyState(id, { tv_sound_output: p['soundOutput'] });
     });
     c.subscribe('ssap://com.webos.applicationManager/getForegroundAppInfo', (p) => {
       const appId = typeof p['appId'] === 'string' ? p['appId'] : '';
