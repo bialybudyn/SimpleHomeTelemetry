@@ -2078,14 +2078,14 @@ export class DeviceCard {
   }
 
   private static readonly FAN_MODE_LABELS: Record<string, [string, string]> = {
-    close: ['Normalny', 'mode_fan'],
-    normal: ['Normalny', 'mode_fan'],
+    close: ['Normalny', 'toys'],
+    normal: ['Normalny', 'toys'],
     fresh: ['Naturalny', 'eco'],
     nature: ['Naturalny', 'eco'],
     natural: ['Naturalny', 'eco'],
     sleep: ['Sen', 'bedtime'],
-    heavy: ['Mocny', 'storm'],
-    strong: ['Mocny', 'storm'],
+    heavy: ['Mocny', 'air'],
+    strong: ['Mocny', 'air'],
     auto: ['Auto', 'hdr_auto'],
   };
 

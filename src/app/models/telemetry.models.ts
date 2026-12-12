@@ -1,6 +1,15 @@
-export type DeviceCategory = 'climate' | 'fan' | 'plug' | 'switch' | 'sensor' | 'smoke' | 'contact' | 'occupancy' | 'water_leak';
+export type DeviceCategory = 'climate' | 'fan' | 'plug' | 'switch' | 'sensor' | 'smoke' | 'contact' | 'occupancy' | 'water_leak' | 'tv';
 
-export type DeviceDriver = 'zigbee2mqtt' | 'sonoff' | 'tuya';
+export type DeviceDriver = 'zigbee2mqtt' | 'sonoff' | 'tuya' | 'tv';
+
+/** Rodzina protokołu telewizora. */
+export type TvBrand = 'lg' | 'philips';
+
+export interface TvSource {
+  id: string;
+  title: string;
+  connected?: boolean;
+}
 
 /** Pojedyncza cecha z listy "exposes" Zigbee2MQTT (spłaszczona). */
 export interface Z2mExpose {
@@ -100,6 +109,36 @@ export interface Device {
   fan_heat?: boolean | null;                // Grzanie
   fan_heat_level?: string | null;           // Poziom grzania
   fan_beep?: boolean | null;                // Dźwięk przycisków
+  // Telewizory (LG webOS / Philips JointSPACE)
+  tv_brand?: TvBrand | null;
+  /** Wersja API: LG 'ws' | 'wss', Philips '6' | '5' | '1'. */
+  tv_api?: string | null;
+  mac_address?: string | null;
+  /** Klucz parowania LG (client-key) — sekret, nie trafia do przeglądarki. */
+  tv_client_key?: string | null;
+  /** Philips: login i hasło digest z parowania — sekret. */
+  tv_auth_user?: string | null;
+  tv_auth_key?: string | null;
+  has_tv_pairing?: boolean;
+  /** 'on' | 'standby' | 'off' (poza siecią). */
+  tv_power?: 'on' | 'standby' | 'off' | string | null;
+  tv_volume?: number | null;
+  tv_volume_max?: number | null;
+  tv_muted?: boolean | null;
+  /** Aktywna aplikacja lub wejście (id). */
+  tv_app?: string | null;
+  tv_app_title?: string | null;
+  tv_input?: string | null;
+  tv_channel?: string | null;
+  tv_channel_name?: string | null;
+  tv_program?: string | null;
+  tv_sound_output?: string | null;
+  tv_ambilight?: boolean | null;
+  tv_inputs?: TvSource[] | null;
+  tv_apps?: TvSource[] | null;
+  /** Funkcje dostępne dla tego telewizora (wg marki i API). */
+  tv_caps?: string[] | null;
+
   /** Funkcje wentylatora z mapy DP (Tuya); brak = kafelek pokazuje wszystkie przyciski. */
   fan_caps?: { features: string[]; modes?: string[]; speed_max?: number } | null;
 

@@ -1,5 +1,7 @@
 <!-- GÓRNY PASEK STANU (3-strefowy Top Bar) -->
-<header class="sticky top-0 z-30 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-4 lg:px-8 py-3.5">
+<div class="sticky top-0 z-40">
+<app-alarm-banner />
+<header class="bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-4 lg:px-8 py-3.5">
   <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
     
     <!-- Strefa 1: Marka & Koordynator -->
@@ -292,6 +294,7 @@
     </div>
   }
 </header>
+</div>
 
 <!-- TOAST ALERT DLA BATERII < 15% -->
 @if (telemetry.actionMessage(); as msg) {
@@ -1073,6 +1076,9 @@
             </div>
           </div>
         }
+
+        <!-- Telewizory (LG webOS / Philips) — osobna sekcja Pulpitu Wi-Fi -->
+        <app-tv-section (cardClicked)="openAnalytics($event)" (renameRequested)="openRenameDialog($event)" />
       }
     </div>
 

@@ -15,6 +15,7 @@ import { handleCctvSocket } from './backend/cctv/socket';
 import { systemRouter } from './backend/routes/system';
 import { weatherRouter } from './backend/routes/weather';
 import { wifiRouter } from './backend/routes/wifi';
+import { tvRouter } from './backend/routes/tv';
 import { rulesRouter } from './backend/routes/rules';
 import { heatingRouter } from './backend/routes/heating';
 import { pushRouter } from './backend/routes/push';
@@ -58,6 +59,7 @@ if (auth) app.use(accountsRouter(auth));
 if (backend) {
   app.use(devicesRouter(backend));
   app.use(wifiRouter(backend));
+  app.use(tvRouter(backend));
   app.use(systemRouter(backend));
   app.use(inverterRouter(backend));
   app.use(cctvRouter(backend));

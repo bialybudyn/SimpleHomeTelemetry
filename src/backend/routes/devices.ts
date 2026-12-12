@@ -5,7 +5,7 @@ import type { Device, DeviceCategory, TuyaDpSpec } from '../../app/models/teleme
 
 const id = (req: Request) => String(req.params['id'] ?? '');
 
-const CATEGORIES: DeviceCategory[] = ['climate', 'fan', 'plug', 'switch', 'sensor', 'smoke', 'contact', 'occupancy', 'water_leak'];
+const CATEGORIES: DeviceCategory[] = ['climate', 'fan', 'plug', 'switch', 'sensor', 'smoke', 'contact', 'occupancy', 'water_leak', 'tv'];
 
 export function devicesRouter(b: Backend): Router {
   const r = Router();
@@ -152,6 +152,7 @@ export function devicesRouter(b: Backend): Router {
 
     const updated = b.registry.upsert(dev.ieee_address, { ...patch, last_error: null });
     if (updated.driver === 'tuya') b.tuya.sync(updated);
+    if (updated.driver === 'tv') b.tv.sync(updated);
     b.registry.audit('control', updated, `Zmieniono konfigurację: ${Object.keys(patch).join(', ') || 'brak zmian'}.`);
     res.json({ success: true, message: 'Zapisano konfigurację.', device: pub(updated) });
   });
@@ -166,6 +167,7 @@ export function devicesRouter(b: Backend): Router {
     const dev = b.registry.restore(id(req));
     if (!dev) return void res.status(404).json({ success: false, message: 'Nie znaleziono urządzenia.' });
     if (dev.driver === 'tuya') b.tuya.sync(dev);
+    if (dev.driver === 'tv') b.tv.sync(dev);
     res.json({ success: true, message: 'Przywrócono urządzenie.', device: pub(dev) });
   });
 
@@ -185,6 +187,7 @@ export function devicesRouter(b: Backend): Router {
       note = ' Urządzenie pozostaje sparowane w Zigbee2MQTT, więc wróci na listę przy najbliższej synchronizacji.';
     }
     if (dev.driver === 'tuya') b.tuya.forget(dev.ieee_address);
+    if (dev.driver === 'tv') b.tv.forget(dev.ieee_address);
     b.registry.purge(dev.ieee_address);
     res.json({ success: true, message: `Usunięto urządzenie i jego historię.${note}` });
   };
@@ -202,6 +205,7 @@ export function devicesRouter(b: Backend): Router {
       else if (action === 'restore') b.registry.restore(devId);
       else if (action === 'permanent_delete') {
         if (dev.driver === 'tuya') b.tuya.forget(devId);
+        if (dev.driver === 'tv') b.tv.forget(devId);
         b.registry.purge(devId);
       } else continue;
       processed++;
@@ -212,8 +216,10 @@ export function devicesRouter(b: Backend): Router {
 
   const purgeAll = (_req: Request, res: Response) => {
     b.tuya.stop();
+    b.tv.stop();
     b.registry.purgeAll();
     b.tuya.start();
+    b.tv.start();
     // Ponowne połączenie z brokerem sprawia, że lista urządzeń Zigbee2MQTT (retained) wraca od razu,
     // a nie dopiero przy następnej zmianie w sieci Zigbee; gniazdka Sonoff zgłoszą się przez mDNS.
     b.z2m.reconfigure({});

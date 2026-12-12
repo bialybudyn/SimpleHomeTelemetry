@@ -7,6 +7,7 @@ import { DeviceRegistry } from './registry';
 import { Zigbee2MqttDriver } from './drivers/zigbee2mqtt';
 import { SonoffDriver } from './drivers/sonoff';
 import { TuyaDriver } from './drivers/tuya';
+import { TvDriver } from './drivers/tv/tv';
 import { Watchdog } from './watchdog';
 import { InverterService } from './inverter/service';
 import { CctvService } from './cctv/service';
@@ -30,6 +31,7 @@ export interface Backend {
   z2m: Zigbee2MqttDriver;
   sonoff: SonoffDriver;
   tuya: TuyaDriver;
+  tv: TvDriver;
   watchdog: Watchdog;
   inverter: InverterService;
   cctv: CctvService;
@@ -71,9 +73,11 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   );
   const sonoff = new SonoffDriver(registry);
   const tuya = new TuyaDriver(registry);
+  const tv = new TvDriver(registry);
   registry.registerDriver(z2m);
   registry.registerDriver(sonoff);
   registry.registerDriver(tuya);
+  registry.registerDriver(tv);
   const watchdog = new Watchdog(registry, notifier, () => z2m.status);
   const inverter = new InverterService(db, registry, notifier, { retentionDays: config.inverterRetentionDays });
   const cctv = new CctvService(db, { ffmpegPath: config.ffmpegPath });
@@ -104,6 +108,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     z2m,
     sonoff,
     tuya,
+    tv,
     watchdog,
     inverter,
     cctv,
@@ -117,6 +122,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       z2m.start();
       sonoff.start();
       tuya.start();
+      tv.start();
       watchdog.start();
       inverter.start();
       rules.start();
@@ -143,6 +149,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       z2m.stop();
       sonoff.stop();
       tuya.stop();
+      tv.stop();
       registry.stopEnergyIntegration();
       registry.flush();
     },

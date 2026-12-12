@@ -103,6 +103,39 @@ export class Telemetry {
   readonly lastAutomationRun = signal<{ id: string; name: string; result: string; timestamp: string } | null>(null);
 
   readonly isMuted = signal<boolean>(false);
+
+  /**
+   * Alarmy na czerwonym banerze: niepotwierdzone alarmy krytyczne z tej sesji albo z 30 minut przed
+   * otwarciem strony (żeby odświeżenie nie gubiło świeżego alarmu, a stare nie zalały ekranu).
+   * Powtórzenia tego samego alarmu z jednego urządzenia są zgrupowane.
+   */
+  private readonly alarmWindowStart = Date.now() - 30 * 60_000;
+  readonly activeAlarms = computed<ActiveAlarm[]>(() => {
+    const groups = new Map<string, ActiveAlarm>();
+    for (const n of this.notifications()) {
+      if (n.level !== 'critical' || n.acknowledged) continue;
+      const ts = Date.parse(n.timestamp);
+      if (!Number.isFinite(ts) || ts < this.alarmWindowStart) continue;
+      const key = `${n.device_ieee}:${n.type}`;
+      const g = groups.get(key);
+      if (g) {
+        g.ids.push(n.id);
+        g.count++;
+        if (ts > Date.parse(g.timestamp)) Object.assign(g, { timestamp: n.timestamp, message: n.message });
+      } else {
+        groups.set(key, { key, ids: [n.id], count: 1, device_ieee: n.device_ieee, device_name: n.device_name, type: n.type, message: n.message, timestamp: n.timestamp });
+      }
+    }
+    return [...groups.values()].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+  });
+
+  /** Potwierdza alarmy z banera (wszystkie zgrupowane powiadomienia). */
+  acknowledgeAlarms(ids: number[]): void {
+    const set = new Set(ids);
+    this.notifications.update((list) => list.map((n) => (set.has(n.id) ? { ...n, acknowledged: true } : n)));
+    for (const id of ids) this.http.post(`/api/notifications/${id}/acknowledge`, {}).subscribe({ error: () => this.fetchNotifications() });
+  }
+
   /** Ostatnia klatka z chwili wykrycia ruchu (okienka kamer na Pulpicie). */
   readonly lastMotionSnapshot = signal<MotionSnapshotInfo | null>(null);
 
@@ -488,6 +521,7 @@ export class Telemetry {
   }
 
   fetchNotifications(): void {
+    // (używane też przez baner alarmów — activeAlarms liczy się z tej listy)
     this.http.get<{ notifications: SystemNotification[] }>('/api/notifications').subscribe({
       next: (res) => this.notifications.set(res?.notifications ?? []),
       error: (err) => console.debug('Błąd pobierania powiadomień:', err),
@@ -802,4 +836,15 @@ export class Telemetry {
       console.debug('Failed to play alarm audio:', err);
     }
   }
+}
+
+export interface ActiveAlarm {
+  key: string;
+  ids: number[];
+  count: number;
+  device_ieee: string;
+  device_name: string;
+  type: string;
+  message: string;
+  timestamp: string;
 }

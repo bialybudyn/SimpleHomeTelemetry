@@ -23,6 +23,8 @@ const DIRECT_KEYS = new Set<string>([
   'ac_power_max_overload', 'ac_power_max_overload_enable',
   'fan_speed', 'fan_mode', 'fan_oscillation', 'fan_timer', 'fan_ionizer', 'fan_humidifier', 'fan_uv',
   'fan_timer_left', 'fan_target_temp', 'fan_heat', 'fan_heat_level', 'fan_beep',
+  'tv_power', 'tv_volume', 'tv_volume_max', 'tv_muted', 'tv_app', 'tv_app_title', 'tv_input', 'tv_channel', 'tv_channel_name',
+  'tv_program', 'tv_sound_output', 'tv_ambilight', 'tv_inputs', 'tv_apps', 'tv_caps',
   'smoke_status', 'smoke_alarm', 'tamper_alarm',
 ]);
 

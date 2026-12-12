@@ -30,7 +30,7 @@ export interface Driver {
 }
 
 /** Pola, których nie wolno wysłać do przeglądarki. */
-const SECRET_FIELDS = ['local_key', 'sonoff_api_key'] as const;
+const SECRET_FIELDS = ['local_key', 'sonoff_api_key', 'tv_client_key', 'tv_auth_key'] as const;
 
 /** Ustawienia alarmów należące do panelu, a nie do urządzenia. */
 export const PANEL_SETTING_KEYS = [
@@ -312,6 +312,7 @@ export class DeviceRegistry {
     const copy: Device = { ...dev };
     copy.has_local_key = Boolean(dev.local_key);
     copy.has_sonoff_key = Boolean(dev.sonoff_api_key);
+    if (dev.driver === 'tv') copy.has_tv_pairing = Boolean(dev.tv_client_key || dev.tv_auth_key || dev.tv_api === '1' || dev.tv_api === '5');
     for (const f of SECRET_FIELDS) delete copy[f];
     copy.connection_status = this.isOnline(dev) ? (dev.connection_status ?? 'online') : 'offline';
     if (dev.driver === 'tuya') copy.fan_caps = fanCapabilities(effectiveDpMap(dev)) ?? null;

@@ -26,6 +26,8 @@ import { DeviceConfigModal } from './components/device-config-modal/device-confi
 import { AutomationsView } from './components/automations-view/automations-view';
 import { MotionCameraPopups } from './components/motion-camera-popups/motion-camera-popups';
 import { ConfirmDialogHost } from './components/confirm-dialog/confirm-dialog';
+import { TvSection } from './components/tv-section/tv-section';
+import { AlarmBanner } from './components/alarm-banner/alarm-banner';
 
 /** Klucze podzakładek (typów) Pulpitu Zigbee. */
 type ZigbeeGroupKey = 'all' | 'climate' | 'sensor' | 'occupancy' | 'contact' | 'water_leak' | 'plug' | 'switch' | 'other';
@@ -59,6 +61,8 @@ interface ZigbeeGroupDef {
     AutomationsView,
     MotionCameraPopups,
     ConfirmDialogHost,
+    TvSection,
+    AlarmBanner,
   ],
   templateUrl: './app.html',
   styleUrl: './app.css',
@@ -258,7 +262,7 @@ export class App {
   // Sprawdzanie czy urządzenie jest urządzeniem Wi-Fi (nie Zigbee)
   isWifiDevice(d: Device): boolean {
     // Protokół ustawia serwer; nazwa urządzenia nie decyduje o tym, na którym pulpicie jest kafelek
-    return d.protocol === 'wifi' || d.driver === 'sonoff' || d.driver === 'tuya';
+    return d.protocol === 'wifi' || d.driver === 'sonoff' || d.driver === 'tuya' || d.driver === 'tv';
   }
 
   // --- PULPIT ZIGBEE: Urządzenia i Kolejność Drag & Drop ---
@@ -347,7 +351,8 @@ export class App {
 
   // --- PULPIT WI-FI: Urządzenia i Kolejność Drag & Drop ---
   readonly allWifiDevices = computed(() => {
-    return this.telemetry.devices().filter((d) => this.isWifiDevice(d));
+    // Telewizory mają własną sekcję pod kafelkami Wi-Fi
+    return this.telemetry.devices().filter((d) => this.isWifiDevice(d) && d.driver !== 'tv' && d.category !== 'tv');
   });
 
   readonly sortedWifiDevices = computed(() => {
