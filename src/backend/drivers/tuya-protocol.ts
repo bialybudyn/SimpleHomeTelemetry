@@ -50,6 +50,34 @@ export const DEFAULT_PLUG_DP_MAP: Record<string, TuyaDpSpec> = {
   '20': { code: 'cur_voltage', type: 'Integer', values: { scale: 1, unit: 'V' } },
 };
 
+/**
+ * Profile DP produktów, dla których chmura Tuya nie podaje mapy (ani /status, ani specyfikacji).
+ * Klucz: nazwa produktu z chmury (`tuya_product_name`). Układ ustalony doświadczalnie — zmiany
+ * w aplikacji Smart Life obserwowane na żywo w DP urządzenia.
+ */
+const PRODUCT_DP_MAPS: Record<string, Record<string, TuyaDpSpec>> = {
+  // Wentylator z oczyszczaniem, UV i grzaniem/chłodzeniem (u użytkownika: „Mars”)
+  '019HUFM-(Heating/Cooling) Air Purifying Fan-UV': {
+    '1': { code: 'switch', type: 'Boolean' },
+    '2': { code: 'fan_speed_enum', type: 'Enum', values: { range: ['1', '2', '3', '4', '5', '6', '7', '8', '9'] } },
+    '3': { code: 'mode', type: 'Enum', values: { range: ['close', 'fresh', 'sleep', 'heavy'] } },
+    '8': { code: 'switch_uv', type: 'Boolean' },
+    '9': { code: 'temp_set', type: 'Integer', values: { scale: 0, unit: '℃' } },
+    '10': { code: 'temp_current', type: 'Integer', values: { scale: 0, unit: '℃' } },
+    '11': { code: 'countdown_set', type: 'Enum' },
+    '12': { code: 'countdown_left', type: 'Integer', values: { scale: 0, unit: 'min' } },
+    '13': { code: 'fault', type: 'Bitmap' },
+    '103': { code: 'switch_heat', type: 'Boolean' },
+    '106': { code: 'heat_level', type: 'Enum' },
+  },
+};
+
+/** Mapa DP do użycia: zapisana w urządzeniu, a gdy jej brak — wbudowany profil produktu. */
+export function effectiveDpMap(dev: { tuya_dp_map?: Record<string, TuyaDpSpec> | null; tuya_product_name?: string | null }): Record<string, TuyaDpSpec> | null {
+  if (hasDpMap(dev.tuya_dp_map)) return dev.tuya_dp_map;
+  return (dev.tuya_product_name && PRODUCT_DP_MAPS[dev.tuya_product_name.trim()]) || null;
+}
+
 function scaleOf(spec: TuyaDpSpec): number {
   const v = spec.values as { scale?: number } | undefined;
   return typeof v?.scale === 'number' ? v.scale : 0;
@@ -136,11 +164,26 @@ export function commandToDps(command: Record<string, unknown>, dpMap: Record<str
     let v: unknown = value;
     if (key === 'state' || key.startsWith('state_l')) v = String(value).toUpperCase() === 'ON' || value === true;
     else if (spec.type === 'Integer' && typeof value === 'number') v = Math.round(value * Math.pow(10, scaleOf(spec)));
-    else if (spec.type === 'Enum') v = String(value);
+    else if (spec.type === 'Enum') v = clampEnum(String(value), spec);
     else if (spec.type === 'Boolean') v = Boolean(value);
     dps[dpId] = v;
   }
   return dps;
+}
+
+/**
+ * Wartość spoza zakresu Enum z samych liczb (np. bieg 12 z kafelka przy wentylatorze 1–9)
+ * dociągamy do najbliższej dozwolonej — inaczej urządzenie odrzuca polecenie.
+ */
+function clampEnum(value: string, spec: TuyaDpSpec): string {
+  const range = (spec.values as { range?: unknown } | undefined)?.range;
+  if (!Array.isArray(range) || range.length === 0 || range.includes(value)) return value;
+  const nums = range.map(Number);
+  const n = Number(value);
+  if (!Number.isFinite(n) || nums.some((x) => !Number.isFinite(x))) return value;
+  let best = 0;
+  for (let i = 1; i < nums.length; i++) if (Math.abs(nums[i] - n) < Math.abs(nums[best] - n)) best = i;
+  return String(range[best]);
 }
 
 /**

@@ -1,6 +1,6 @@
 import TuyAPI from 'tuyapi';
 import type { CommandResult, DeviceRegistry, Driver } from '../registry';
-import { commandToDps, normalizeTuyaDps } from './tuya-protocol';
+import { commandToDps, effectiveDpMap, normalizeTuyaDps } from './tuya-protocol';
 import type { Device } from '../../app/models/telemetry.models';
 
 const MIN_BACKOFF_MS = 10_000;
@@ -71,7 +71,7 @@ export class TuyaDriver implements Driver {
     const onData = (data: { dps?: Record<string, unknown> }) => {
       if (!data?.dps) return;
       const current = this.registry.get(id);
-      this.registry.applyState(id, normalizeTuyaDps(data.dps, current?.tuya_dp_map));
+      this.registry.applyState(id, normalizeTuyaDps(data.dps, current ? effectiveDpMap(current) : null));
     };
     api.on('data', onData);
     api.on('dp-refresh', onData);
@@ -137,7 +137,7 @@ export class TuyaDriver implements Driver {
   async sendCommand(dev: Device, command: Record<string, unknown>): Promise<CommandResult> {
     const conn = this.conns.get(dev.ieee_address);
     if (!conn?.connected) return { success: false, message: 'Brak połączenia z urządzeniem Tuya (sprawdź IP, Local Key i wersję protokołu).' };
-    const dps = commandToDps(command, dev.tuya_dp_map);
+    const dps = commandToDps(command, effectiveDpMap(dev));
     if (Object.keys(dps).length === 0) {
       return { success: false, message: 'Nie znam numeru DP dla tego polecenia — uzupełnij mapę DP urządzenia.' };
     }
@@ -155,7 +155,7 @@ export class TuyaDriver implements Driver {
     try {
       const res = await conn.api.get({ schema: true });
       if (res && typeof res === 'object' && 'dps' in res) {
-        this.registry.applyState(dev.ieee_address, normalizeTuyaDps((res as { dps: Record<string, unknown> }).dps, dev.tuya_dp_map));
+        this.registry.applyState(dev.ieee_address, normalizeTuyaDps((res as { dps: Record<string, unknown> }).dps, effectiveDpMap(dev)));
       }
       return { success: true, message: 'Odczytano stan urządzenia.' };
     } catch (err) {
