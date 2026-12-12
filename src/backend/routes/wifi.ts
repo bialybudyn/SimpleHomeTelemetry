@@ -2,7 +2,7 @@ import { Router } from 'express';
 import type { Backend } from '../context';
 import { sonoffId } from '../drivers/sonoff';
 import { tuyaId } from '../drivers/tuya';
-import { DEFAULT_PLUG_DP_MAP } from '../drivers/tuya-protocol';
+import { DEFAULT_PLUG_DP_MAP, hasDpMap } from '../drivers/tuya-protocol';
 import { randomBytes } from 'node:crypto';
 import { ewelinkExchangeCode, ewelinkListDevices, ewelinkOauthUrl, type EwelinkCloudDevice } from '../drivers/ewelink-cloud';
 import { checkTuyaQrStatus, generateTuyaQrCode } from '../drivers/tuya-cloud';
@@ -229,7 +229,7 @@ export function wifiRouter(b: Backend): Router {
           tuya_dev_id: d.id,
           tuya_product_name: d.product_name,
           local_key: d.local_key,
-          tuya_dp_map: d.dp_map ?? existing?.tuya_dp_map ?? null,
+          tuya_dp_map: hasDpMap(d.dp_map) ? d.dp_map : hasDpMap(existing?.tuya_dp_map) ? existing.tuya_dp_map : null,
           tuya_protocol_version: existing?.tuya_protocol_version ?? '3.3',
           is_deleted: false,
           last_error: null,

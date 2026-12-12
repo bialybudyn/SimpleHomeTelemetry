@@ -7,7 +7,7 @@
 import * as https from 'https';
 import * as crypto from 'crypto';
 import QRCode from 'qrcode';
-import { dpMapFromCloud } from './tuya-protocol';
+import { dpMapFromCloud, dpMapFromSpecification, hasDpMap } from './tuya-protocol';
 import type { TuyaDpSpec } from '../../app/models/telemetry.models';
 
 const URL_PATH = 'apigw.iotbing.com';
@@ -394,10 +394,22 @@ async function fetchDpMap(authResult: Record<string, unknown>, deviceId: string)
     const resp = await customerApiRequest(authResult, `/v1.0/m/life/devices/${encodeURIComponent(deviceId)}/status`);
     const result = resp?.['result'] as Record<string, unknown> | undefined;
     const relations = result?.['dpStatusRelationDTOS'];
-    if (Array.isArray(relations)) return dpMapFromCloud(relations as Array<Record<string, unknown>>);
+    if (Array.isArray(relations)) {
+      const map = dpMapFromCloud(relations as Array<Record<string, unknown>>);
+      if (hasDpMap(map)) return map;
+    }
   } catch (err) {
-    console.warn(`[TUYA] Nie udało się pobrać mapy DP dla ${deviceId}:`, err);
+    console.warn(`[TUYA] Nie udało się pobrać statusu DP dla ${deviceId}:`, err);
   }
+  // Nietypowe urządzenia (np. wentylatory z grzaniem/UV) nie mają kodów w /status — próbujemy specyfikacji
+  try {
+    const resp = await customerApiRequest(authResult, `/v1.1/m/life/${encodeURIComponent(deviceId)}/specifications`);
+    const map = dpMapFromSpecification(resp?.['result'] as Record<string, unknown> | undefined);
+    if (hasDpMap(map)) return map;
+  } catch (err) {
+    console.warn(`[TUYA] Nie udało się pobrać specyfikacji DP dla ${deviceId}:`, err);
+  }
+  console.warn(`[TUYA] Chmura nie podała mapy DP dla ${deviceId} — włącznik zadziała na DP 1, resztę uzupełnij ręcznie.`);
   return undefined;
 }
 

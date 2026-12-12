@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyFlatFields, buildGetPayload, categoryFromExposes, numericSamples, resolveTopic } from '../state-mapper';
 import { buildSonoffRequests, decryptParams, encryptParams, normalizeSonoffParams, paramsFromTxt } from '../drivers/sonoff-protocol';
-import { commandToDps, DEFAULT_PLUG_DP_MAP, dpMapFromCloud, normalizeTuyaDps } from '../drivers/tuya-protocol';
+import { commandToDps, DEFAULT_PLUG_DP_MAP, dpMapFromCloud, dpMapFromSpecification, normalizeTuyaDps } from '../drivers/tuya-protocol';
 import type { Device, Z2mExpose } from '../../app/models/telemetry.models';
 
 const plugExposes: Z2mExpose[] = [
@@ -122,5 +122,38 @@ describe('Tuya DP', () => {
   it('bez mapy: surowe dp_<id> i dps', () => {
     expect(commandToDps({ dp_101: true, dps: { '5': 2 } }, null)).toEqual({ '101': true, '5': 2 });
     expect(commandToDps({ fan_speed: 3 }, null)).toEqual({});
+  });
+
+  it('bez mapy (także pustej {}): włącznik na DP 1', () => {
+    for (const map of [null, undefined, {}]) {
+      expect(commandToDps({ state: 'ON' }, map)).toEqual({ '1': true });
+      expect(commandToDps({ state: 'OFF', fan_speed: 3 }, map)).toEqual({ '1': false });
+      expect(normalizeTuyaDps({ '1': true, '2': '4' }, map)).toEqual({ dp_1: true, dp_2: '4', state: 'ON' });
+    }
+    // DP 1 nie-Boolean nie udaje włącznika
+    expect(normalizeTuyaDps({ '1': '3' }, {})).toEqual({ dp_1: '3' });
+  });
+
+  it('mapa DP ze specyfikacji (functions + status z dp_id)', () => {
+    const map = dpMapFromSpecification({
+      category: 'fs',
+      functions: [
+        { code: 'switch', dp_id: 1, type: 'Boolean', values: '{}' },
+        { code: 'fan_speed_enum', dp_id: 2, type: 'Enum', values: '{"range":["1","2","3","4"]}' },
+      ],
+      status: [
+        { code: 'switch', dp_id: 1, type: 'Boolean', values: '{}' },
+        { code: 'temp_current', dp_id: 10, type: 'Integer', values: '{"scale":0,"unit":"℃"}' },
+        { code: 'bez_dp', type: 'Boolean' },
+      ],
+    });
+    expect(map).toEqual({
+      '1': { code: 'switch', type: 'Boolean', values: {} },
+      '2': { code: 'fan_speed_enum', type: 'Enum', values: { range: ['1', '2', '3', '4'] } },
+      '10': { code: 'temp_current', type: 'Integer', values: { scale: 0, unit: '℃' } },
+    });
+    expect(normalizeTuyaDps({ '1': false, '2': '4', '10': 19 }, map)).toMatchObject({ state: 'OFF', fan_speed: '4', temperature: 19 });
+    expect(commandToDps({ fan_speed: 3, state: 'ON' }, map)).toEqual({ '2': '3', '1': true });
+    expect(dpMapFromSpecification(undefined)).toEqual({});
   });
 });

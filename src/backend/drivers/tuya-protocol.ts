@@ -68,11 +68,27 @@ export function attrForCode(code: string): string {
   return code;
 }
 
+/** Czy mapa DP coś zawiera — pusty obiekt `{}` (np. z nieudanego importu) traktujemy jak brak mapy. */
+export function hasDpMap(dpMap: Record<string, TuyaDpSpec> | null | undefined): dpMap is Record<string, TuyaDpSpec> {
+  return Boolean(dpMap && Object.keys(dpMap).length > 0);
+}
+
+/**
+ * DP używany jako włącznik, gdy urządzenie nie ma mapy DP. W urządzeniach Tuya (gniazdka, wentylatory,
+ * oczyszczacze, grzejniki) zasilanie to prawie zawsze DP 1 typu Boolean.
+ */
+const FALLBACK_SWITCH_DP = '1';
+
 /** DP -> znormalizowany stan. */
 export function normalizeTuyaDps(dps: Record<string, unknown>, dpMap: Record<string, TuyaDpSpec> | null | undefined): Record<string, unknown> {
   const out: Record<string, unknown> = {};
+  const mapped = hasDpMap(dpMap);
   for (const [dpId, raw] of Object.entries(dps)) {
     out[`dp_${dpId}`] = raw;
+    if (!mapped) {
+      if (dpId === FALLBACK_SWITCH_DP && typeof raw === 'boolean') out['state'] = raw ? 'ON' : 'OFF';
+      continue;
+    }
     const spec = dpMap?.[dpId];
     if (!spec) continue;
     const attr = attrForCode(spec.code);
@@ -104,6 +120,8 @@ export function commandToDps(command: Record<string, unknown>, dpMap: Record<str
     if (!byAttr.has(attr)) byAttr.set(attr, [dpId, spec]);
     if (attr === 'state_l1' && !byAttr.has('state')) byAttr.set('state', [dpId, spec]);
   }
+
+  if (!hasDpMap(dpMap)) byAttr.set('state', [FALLBACK_SWITCH_DP, { code: 'switch', type: 'Boolean' }]);
 
   for (const [key, value] of Object.entries(command)) {
     if (key === 'dps' || value === undefined) continue;
@@ -144,6 +162,36 @@ export function dpMapFromCloud(relations: Array<Record<string, unknown>>): Recor
       }
     }
     map[String(dpId)] = { code, type: typeof r['valueType'] === 'string' ? r['valueType'] : undefined, values };
+  }
+  return map;
+}
+
+
+/**
+ * Przetwarza odpowiedź `/v1.1/m/life/{id}/specifications` (functions + status, każdy wpis z `dp_id`)
+ * na mapę DP. Zapas dla urządzeń, którym `/status` nie zwraca kodów — np. nietypowe wentylatory
+ * i oczyszczacze. `functions` (sterowalne) mają pierwszeństwo przed `status` (tylko odczyt).
+ */
+export function dpMapFromSpecification(result: Record<string, unknown> | null | undefined): Record<string, TuyaDpSpec> {
+  const map: Record<string, TuyaDpSpec> = {};
+  for (const key of ['functions', 'status']) {
+    const list = result?.[key];
+    if (!Array.isArray(list)) continue;
+    for (const item of list as Array<Record<string, unknown>>) {
+      const dpId = item['dp_id'] ?? item['dpId'];
+      const code = item['code'];
+      if (dpId === undefined || dpId === null || typeof code !== 'string' || !code) continue;
+      if (map[String(dpId)]) continue;
+      let values: unknown = item['values'];
+      if (typeof values === 'string') {
+        try {
+          values = JSON.parse(values);
+        } catch {
+          // zostawiamy tekst
+        }
+      }
+      map[String(dpId)] = { code, type: typeof item['type'] === 'string' ? item['type'] : undefined, values };
+    }
   }
   return map;
 }
