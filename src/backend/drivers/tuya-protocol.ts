@@ -60,15 +60,17 @@ const PRODUCT_DP_MAPS: Record<string, Record<string, TuyaDpSpec>> = {
   '019HUFM-(Heating/Cooling) Air Purifying Fan-UV': {
     '1': { code: 'switch', type: 'Boolean' },
     '2': { code: 'fan_speed_enum', type: 'Enum', values: { range: ['1', '2', '3', '4', '5', '6', '7', '8', '9'] } },
-    '3': { code: 'mode', type: 'Enum', values: { range: ['close', 'fresh', 'sleep', 'heavy'] } },
-    '8': { code: 'switch_uv', type: 'Boolean' },
+    '3': { code: 'mode', type: 'Enum', values: { range: ['close', 'fresh', 'sleep', 'heavy'] } }, // brak/natural/sleep/heavy wind
+    '8': { code: 'switch_horizontal', type: 'Boolean' }, // „Horizontal wind”
     '9': { code: 'temp_set', type: 'Integer', values: { scale: 0, unit: '℃' } },
     '10': { code: 'temp_current', type: 'Integer', values: { scale: 0, unit: '℃' } },
     '11': { code: 'countdown_set', type: 'Enum' },
     '12': { code: 'countdown_left', type: 'Integer', values: { scale: 0, unit: 'min' } },
     '13': { code: 'fault', type: 'Bitmap' },
-    '103': { code: 'switch_heat', type: 'Boolean' },
-    '106': { code: 'heat_level', type: 'Enum' },
+    '102': { code: 'beep', type: 'Boolean' }, // dźwięk przycisków
+    '103': { code: 'switch_heat', type: 'Boolean' }, // „Heat”
+    '106': { code: 'heat_level', type: 'Enum', values: { range: ['1', '2', '4'] } }, // zmienia się tylko przy grzaniu
+    '107': { code: 'switch_uv', type: 'Boolean' }, // „UVC Lamp”
   },
 };
 

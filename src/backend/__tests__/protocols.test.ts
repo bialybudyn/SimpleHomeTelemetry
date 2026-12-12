@@ -160,17 +160,19 @@ describe('Tuya DP', () => {
   it('wbudowany profil produktu bez mapy z chmury (wentylator 019HUFM)', () => {
     const dev = { tuya_dp_map: null, tuya_product_name: '019HUFM-(Heating/Cooling) Air Purifying Fan-UV' };
     const map = effectiveDpMap(dev);
-    expect(normalizeTuyaDps({ '1': true, '2': '4', '3': 'sleep', '8': false, '10': 19 }, map)).toMatchObject({
+    expect(normalizeTuyaDps({ '1': true, '2': '4', '3': 'sleep', '8': true, '107': false, '10': 19 }, map)).toMatchObject({
       state: 'ON',
       fan_speed: '4',
       fan_mode: 'sleep',
+      fan_oscillation: true,
       fan_uv: false,
       temperature: 19,
     });
     // Bieg 12 z kafelka -> najwyższy dostępny (9)
     expect(commandToDps({ fan_speed: 12, state: 'ON' }, map)).toEqual({ '2': '9', '1': true });
     expect(commandToDps({ fan_speed: 5 }, map)).toEqual({ '2': '5' });
-    expect(commandToDps({ fan_uv: true }, map)).toEqual({ '8': true });
+    expect(commandToDps({ fan_uv: true }, map)).toEqual({ '107': true });
+    expect(commandToDps({ fan_oscillation: false }, map)).toEqual({ '8': false });
     // Zapisana mapa ma pierwszeństwo, nieznany produkt -> brak mapy
     expect(effectiveDpMap({ ...dev, tuya_dp_map: { '5': { code: 'switch' } } })).toEqual({ '5': { code: 'switch' } });
     expect(effectiveDpMap({ tuya_dp_map: {}, tuya_product_name: 'inny' })).toBeNull();
