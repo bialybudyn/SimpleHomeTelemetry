@@ -3,7 +3,7 @@ export type DeviceCategory = 'climate' | 'fan' | 'plug' | 'switch' | 'sensor' | 
 export type DeviceDriver = 'zigbee2mqtt' | 'sonoff' | 'tuya' | 'tv';
 
 /** Rodzina protokołu telewizora. */
-export type TvBrand = 'lg' | 'philips';
+export type TvBrand = 'lg' | 'philips' | 'androidtv';
 
 export interface TvSource {
   id: string;
@@ -119,6 +119,8 @@ export interface Device {
   /** Philips: login i hasło digest z parowania — sekret. */
   tv_auth_user?: string | null;
   tv_auth_key?: string | null;
+  /** Android TV Remote: certyfikat klienta (PEM); klucz prywatny w tv_client_key — sekrety. */
+  tv_cert?: string | null;
   has_tv_pairing?: boolean;
   /** 'on' | 'standby' | 'off' (poza siecią). */
   tv_power?: 'on' | 'standby' | 'off' | string | null;

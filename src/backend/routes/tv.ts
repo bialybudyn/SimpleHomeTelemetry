@@ -5,13 +5,15 @@ import type { Device, TvBrand } from '../../app/models/telemetry.models';
 import { discoverTvs, identifyTv, macFor, type DiscoveredTv } from '../drivers/tv/discovery';
 import { LgWebosClient } from '../drivers/tv/lg-webos';
 import { philipsPairGrant, philipsPairRequest, type PhilipsPairing } from '../drivers/tv/philips';
+import { AtvPairing, generateClientCert } from '../drivers/tv/androidtv';
 import { tvCapabilities, tvId } from '../drivers/tv/tv';
 
 /**
  * Parowanie telewizorów — wspólna procedura dla wszystkich obsługiwanych modeli:
  *   1. wyszukanie w sieci (albo ręczne IP) i rozpoznanie marki/API,
- *   2. start parowania: LG wyświetla pytanie o zgodę, Philips Android TV — 4-cyfrowy PIN,
- *   3. LG: panel czeka na akceptację; Philips: użytkownik wpisuje PIN,
+ *   2. start parowania: LG wyświetla pytanie o zgodę, Philips (JointSPACE) — 4-cyfrowy PIN,
+ *      inne Android/Google TV — 6-znakowy kod (protokół pilota Google TV),
+ *   3. LG: panel czeka na akceptację; Philips i Android TV: użytkownik wpisuje kod,
  *   4. zapis urządzenia z kluczem i uruchomienie sterownika.
  * Starsze Philipsy (API 1/5) nie wymagają parowania — krok 2–3 jest pomijany.
  */
@@ -27,6 +29,7 @@ interface PairSession {
   device?: Device;
   philips?: PhilipsPairing;
   lg?: LgWebosClient;
+  atv?: AtvPairing;
 }
 
 const SESSION_TTL_MS = 5 * 60_000;
@@ -47,6 +50,7 @@ export function tvRouter(b: Backend): Router {
     for (const [id, s] of sessions) {
       if (now - s.created > SESSION_TTL_MS) {
         s.lg?.close();
+        s.atv?.close();
         sessions.delete(id);
       }
     }
@@ -56,6 +60,7 @@ export function tvRouter(b: Backend): Router {
     id: s.id,
     status: s.status,
     message: s.message,
+    pin_format: s.tv.brand === 'androidtv' ? 'hex6' : 'digits4',
     tv: s.tv,
     device: s.device ? b.registry.toPublic(s.device) : undefined,
   });
@@ -65,13 +70,14 @@ export function tvRouter(b: Backend): Router {
     const mac = tv.mac ?? macFor(tv.ip);
     const existing = b.registry.byDriver('tv').find((d) => (mac && d.mac_address === mac) || d.ip_address === tv.ip);
     const id = existing?.ieee_address ?? tvId(mac ?? tv.ip);
+    const brandName = tv.brand === 'lg' ? 'LG' : tv.brand === 'philips' ? 'Philips' : 'Android TV';
     const dev = b.registry.upsert(id, {
       driver: 'tv',
       protocol: 'wifi',
       category: 'tv',
-      vendor: tv.brand === 'lg' ? 'LG' : 'Philips',
-      friendly_name: existing?.friendly_name ?? (tv.brand === 'lg' ? `Telewizor LG` : `Telewizor Philips`),
-      model: tv.model ? `${tv.brand === 'lg' ? 'LG' : 'Philips'} ${tv.model}` : tv.name,
+      vendor: brandName,
+      friendly_name: existing?.friendly_name ?? (tv.brand === 'androidtv' ? tv.name : `Telewizor ${brandName}`),
+      model: tv.model ? `${tv.brand === 'androidtv' ? '' : `${brandName} `}${tv.model}` : tv.name,
       tv_brand: tv.brand,
       tv_api: tv.api,
       ip_address: tv.ip,
@@ -82,7 +88,8 @@ export function tvRouter(b: Backend): Router {
     } satisfies Partial<Device>);
     b.registry.applyState(id, { tv_caps: tvCapabilities(dev) }, { cached: true });
     b.tv.sync(dev);
-    b.registry.audit('created', dev, `Sparowano telewizor ${tv.brand === 'lg' ? 'LG' : 'Philips'} (${tv.ip}).`);
+    b.registry.audit('created', dev, `Sparowano telewizor ${brandName} (${tv.ip}).`);
+    console.log(`[TV] Sparowano ${brandName} ${tv.ip} (${id})`);
     return dev;
   };
 
@@ -116,6 +123,7 @@ export function tvRouter(b: Backend): Router {
     const ip = req.body?.ip;
     if (!validIp(ip)) return void res.status(400).json({ success: false, message: 'Podaj poprawny adres IP.' });
     const tv = await identifyTv(ip.trim());
+    console.log(`[TV] Start parowania ${ip.trim()}: ${tv ? `${tv.brand} (${tv.api})` : 'nie rozpoznano'}`);
     if (!tv) return void res.json({ success: false, message: 'Nie rozpoznano telewizora pod tym adresem.' });
     const brand: TvBrand = tv.brand;
     const s: PairSession = { id: crypto.randomUUID(), tv, status: 'waiting_accept', message: '', created: Date.now() };
@@ -126,6 +134,23 @@ export function tvRouter(b: Backend): Router {
       s.status = 'paired';
       s.message = 'Ten model Philips nie wymaga parowania — dodano telewizor.';
       return void res.json({ success: true, session: publicSession(s) });
+    }
+
+    if (brand === 'androidtv') {
+      try {
+        const creds = await generateClientCert();
+        const atv = new AtvPairing(tv.ip, creds);
+        s.atv = atv;
+        await atv.start();
+        s.status = 'waiting_pin';
+        s.message = 'Wpisz 6-znakowy kod (cyfry i litery A–F), który pojawił się na ekranie telewizora.';
+      } catch (err) {
+        s.atv?.close();
+        s.status = 'error';
+        s.message = err instanceof Error ? err.message : String(err);
+        console.warn(`[TV] Parowanie Android TV ${tv.ip}: ${s.message}`);
+      }
+      return void res.json({ success: s.status !== 'error', session: publicSession(s) });
     }
 
     if (brand === 'philips') {
@@ -154,6 +179,7 @@ export function tvRouter(b: Backend): Router {
       .catch((err: unknown) => {
         s.status = 'error';
         s.message = err instanceof Error ? err.message : String(err);
+        console.warn(`[TV] Parowanie LG ${tv.ip}: ${s.message}`);
       })
       .finally(() => {
         lg.close();
@@ -170,17 +196,35 @@ export function tvRouter(b: Backend): Router {
 
   r.post('/api/tv/pair/:id/pin', async (req, res) => {
     const s = sessions.get(req.params['id']);
-    if (!s || !s.philips) return void res.status(404).json({ success: false, message: 'Sesja parowania wygasła — zacznij od nowa.' });
-    const pin = String(req.body?.pin ?? '').trim();
+    if (!s || (!s.philips && !s.atv)) return void res.status(404).json({ success: false, message: 'Sesja parowania wygasła — zacznij od nowa.' });
+    const pin = String(req.body?.pin ?? '').trim().toUpperCase();
+    if (s.atv) {
+      if (!/^[0-9A-F]{6}$/.test(pin)) return void res.status(400).json({ success: false, message: 'Kod to 6 znaków (0–9, A–F) z ekranu telewizora.' });
+      try {
+        await s.atv.finish(pin);
+        s.device = saveTv(s.tv, { tv_cert: s.atv.creds.cert, tv_client_key: s.atv.creds.key });
+        s.status = 'paired';
+        s.message = 'Sparowano telewizor.';
+        s.atv.close();
+      } catch (err) {
+        // Zły kod: telewizor zwykle zamyka parowanie — trzeba zacząć od nowa (nowy kod na ekranie)
+        s.status = 'error';
+        s.message = err instanceof Error ? err.message : String(err);
+        console.warn(`[TV] Parowanie Android TV ${s.tv.ip}: ${s.message}`);
+        s.atv.close();
+      }
+      return void res.json({ success: s.status === 'paired', session: publicSession(s) });
+    }
     if (!/^\d{4}$/.test(pin)) return void res.status(400).json({ success: false, message: 'PIN to 4 cyfry z ekranu telewizora.' });
     try {
-      const auth = await philipsPairGrant(s.tv.ip, s.philips, pin);
+      const auth = await philipsPairGrant(s.tv.ip, s.philips!, pin);
       s.device = saveTv(s.tv, { tv_auth_user: auth.user, tv_auth_key: auth.key });
       s.status = 'paired';
       s.message = 'Sparowano telewizor.';
     } catch (err) {
       s.status = 'error';
       s.message = err instanceof Error ? err.message : String(err);
+      console.warn(`[TV] Parowanie Philips ${s.tv.ip}: ${s.message}`);
     }
     res.json({ success: s.status === 'paired', session: publicSession(s) });
   });
@@ -188,6 +232,7 @@ export function tvRouter(b: Backend): Router {
   r.delete('/api/tv/pair/:id', (req, res) => {
     const s = sessions.get(req.params['id']);
     s?.lg?.close();
+    s?.atv?.close();
     sessions.delete(req.params['id']);
     res.json({ success: true });
   });

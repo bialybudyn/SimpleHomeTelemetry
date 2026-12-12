@@ -43,7 +43,7 @@ import { TvPairingModal } from './tv-pairing-modal';
         </div>
       } @else {
         <div class="p-6 rounded-2xl border border-dashed border-violet-900/50 bg-violet-950/10 text-center text-xs text-slate-400">
-          Brak telewizorów. Obsługiwane: LG webOS (2014+), Philips Android TV (2016+) i Philips JointSPACE (2011–2015).
+          Brak telewizorów. Obsługiwane: LG webOS (2014+), Philips (JointSPACE 2011+) i każdy Android TV / Google TV.
           <button (click)="showPairing.set(true)" class="block mx-auto mt-2 text-violet-300 font-semibold hover:underline cursor-pointer">Wyszukaj i sparuj telewizor</button>
         </div>
       }

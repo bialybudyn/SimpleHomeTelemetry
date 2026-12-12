@@ -30,7 +30,7 @@ export interface Driver {
 }
 
 /** Pola, których nie wolno wysłać do przeglądarki. */
-const SECRET_FIELDS = ['local_key', 'sonoff_api_key', 'tv_client_key', 'tv_auth_key'] as const;
+const SECRET_FIELDS = ['local_key', 'sonoff_api_key', 'tv_client_key', 'tv_auth_key', 'tv_cert'] as const;
 
 /** Ustawienia alarmów należące do panelu, a nie do urządzenia. */
 export const PANEL_SETTING_KEYS = [

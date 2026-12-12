@@ -25,7 +25,7 @@ export interface TvCommandEvent {
           </div>
           <div class="min-w-0">
             <div class="text-sm font-bold text-white truncate">{{ device().friendly_name }}</div>
-            <div class="text-[11px] text-slate-400 truncate">{{ device().model || (device().tv_brand === 'lg' ? 'LG webOS' : 'Philips') }}</div>
+            <div class="text-[11px] text-slate-400 truncate">{{ device().model || (device().tv_brand === 'lg' ? 'LG webOS' : device().tv_brand === 'philips' ? 'Philips' : 'Android TV') }}</div>
           </div>
         </button>
         <div class="flex items-center gap-1 shrink-0">
@@ -100,7 +100,7 @@ export interface TvCommandEvent {
                 <option [value]="i.id" [selected]="device().tv_input === i.id">{{ i.title }}{{ i.connected ? ' •' : '' }}</option>
               }
             </select>
-          } @else if (device().tv_brand === 'philips') {
+          } @else if (device().tv_brand === 'philips' || device().tv_brand === 'androidtv') {
             <button (click)="send({ tv_input: 'TV' })" class="px-2 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer">Telewizja</button>
           }
           @if (has('apps') && apps().length) {

@@ -24,7 +24,7 @@ export interface DiscoveredTv {
   needs_pairing: boolean;
 }
 
-const TV_PORTS = [3000, 3001, 1925, 1926];
+const TV_PORTS = [3000, 3001, 1925, 1926, 6466, 6467];
 
 export function tcpOpen(ip: string, port: number, timeoutMs = 600): Promise<boolean> {
   return new Promise((resolve) => {
@@ -124,7 +124,7 @@ export function ssdpDescribe(ip: string, timeoutMs = 2500): Promise<SsdpInfo | n
 
 /** Rozpoznaje telewizor pod adresem IP (marka, API, model). */
 export async function identifyTv(ip: string): Promise<DiscoveredTv | null> {
-  const [p3000, p3001, p1925, p1926] = await Promise.all(TV_PORTS.map((p) => tcpOpen(ip, p, 1200)));
+  const [p3000, p3001, p1925, p1926, p6466, p6467] = await Promise.all(TV_PORTS.map((p) => tcpOpen(ip, p, 1200)));
 
   if (p1926 || p1925) {
     const info = await PhilipsClient.probe(ip);
@@ -161,7 +161,34 @@ export async function identifyTv(ip: string): Promise<DiscoveredTv | null> {
       };
     }
   }
+  // Android TV / Google TV bez API producenta: protokół pilota Google TV (6466/6467)
+  if (p6466 && p6467) {
+    const cast = await castInfo(ip);
+    return {
+      ip,
+      brand: 'androidtv',
+      api: 'atvremote',
+      name: cast?.name || 'Android TV',
+      model: cast?.model,
+      mac: macFor(ip),
+      needs_pairing: true,
+    };
+  }
   return null;
+}
+
+/** Nazwa urządzenia z wbudowanego Chromecasta (Android TV), jeśli jest dostępna. */
+async function castInfo(ip: string): Promise<{ name?: string; model?: string } | null> {
+  try {
+    const text = await httpGet(`http://${ip}:8008/setup/eureka_info?params=name,device_info`, 2000);
+    const j = JSON.parse(text) as Record<string, unknown>;
+    const info = (j['device_info'] as Record<string, unknown> | undefined) ?? {};
+    const maker = typeof info['manufacturer'] === 'string' ? info['manufacturer'] : '';
+    const model = typeof info['model_name'] === 'string' ? info['model_name'] : '';
+    return { name: typeof j['name'] === 'string' ? j['name'] : undefined, model: [maker, model].filter(Boolean).join(' ') || undefined };
+  } catch {
+    return null;
+  }
 }
 
 /** Przegląda podsieci serwera i zwraca rozpoznane telewizory. */

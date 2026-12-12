@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, inject, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnDestroy, computed, inject, output, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { Icon } from '../../utils/icon';
@@ -17,6 +17,7 @@ export interface DiscoveredTv {
 
 interface PairSession {
   id: string;
+  pin_format?: 'digits4' | 'hex6';
   status: 'waiting_accept' | 'waiting_pin' | 'paired' | 'error';
   message: string;
   tv: DiscoveredTv;
@@ -48,7 +49,7 @@ type Step = 'find' | 'pairing' | 'done';
             </div>
             <div>
               <h2 class="text-sm font-bold text-white">Dodaj telewizor</h2>
-              <p class="text-[11px] text-slate-400">LG webOS · Philips Android TV i starsze Philipsy</p>
+              <p class="text-[11px] text-slate-400">LG webOS · Philips · każdy Android TV / Google TV</p>
             </div>
           </div>
           <button (click)="close()" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer" title="Zamknij">
@@ -89,7 +90,7 @@ type Step = 'find' | 'pairing' | 'done';
                     @for (tv of found(); track tv.ip) {
                       <li class="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-3">
                         <div class="min-w-0">
-                          <div class="font-bold text-white truncate">{{ tv.brand === 'lg' ? 'LG' : 'Philips' }} {{ tv.model || tv.name }}</div>
+                          <div class="font-bold text-white truncate">{{ brandLabel(tv) }} {{ tv.model || tv.name }}</div>
                           <div class="text-[11px] text-slate-400 font-mono">{{ tv.ip }}{{ tv.mac ? ' · ' + tv.mac : '' }} · {{ apiLabel(tv) }}</div>
                         </div>
                         <button
@@ -137,7 +138,7 @@ type Step = 'find' | 'pairing' | 'done';
               @if (session(); as s) {
                 <div class="space-y-3">
                   <div class="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
-                    <div class="font-bold text-white">{{ s.tv.brand === 'lg' ? 'LG' : 'Philips' }} {{ s.tv.model || s.tv.name }}</div>
+                    <div class="font-bold text-white">{{ brandLabel(s.tv) }} {{ s.tv.model || s.tv.name }}</div>
                     <div class="text-[11px] text-slate-400 font-mono">{{ s.tv.ip }} · {{ apiLabel(s.tv) }}</div>
                   </div>
 
@@ -156,16 +157,17 @@ type Step = 'find' | 'pairing' | 'done';
                       <div class="flex gap-2">
                         <input
                           [value]="pin()"
-                          (input)="pin.set($any($event.target).value)"
+                          (input)="onPinInput($event)"
                           (keydown.enter)="sendPin()"
-                          inputmode="numeric"
-                          maxlength="4"
+                          [attr.inputmode]="hexMode() ? 'text' : 'numeric'"
+                          [attr.maxlength]="pinLength()"
+                          autocapitalize="characters"
                           autocomplete="one-time-code"
-                          placeholder="PIN"
-                          aria-label="PIN z ekranu telewizora"
-                          class="w-28 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono text-lg tracking-[0.4em] text-center focus:border-violet-500 outline-none"
+                          [placeholder]="hexMode() ? 'KOD' : 'PIN'"
+                          aria-label="Kod z ekranu telewizora"
+                          class="w-36 uppercase px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono text-lg tracking-[0.4em] text-center focus:border-violet-500 outline-none"
                         />
-                        <button (click)="sendPin()" [disabled]="pin().length !== 4 || busy()" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold cursor-pointer">
+                        <button (click)="sendPin()" [disabled]="pin().length !== pinLength() || busy()" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold cursor-pointer">
                           Potwierdź
                         </button>
                       </div>
@@ -227,6 +229,14 @@ type Step = 'find' | 'pairing' | 'done';
                 </ol>
               </div>
               <div>
+                <div class="font-bold text-slate-200">Każdy Android TV / Google TV (Philips, Sony, TCL, Xiaomi, Hisense z Androidem…)</div>
+                <ol class="list-decimal pl-4 space-y-0.5 mt-1">
+                  <li>Gdy producent nie udostępnia własnego API, panel używa protokołu pilota Google TV (porty 6466/6467) — tego samego co aplikacja Google TV na telefonie.</li>
+                  <li>Kliknij <b>Paruj</b> — na ekranie pojawi się 6-znakowy kod (cyfry i litery A–F), wpisz go w panelu.</li>
+                  <li>Dostępne: zasilanie, głośność, aktywna aplikacja, wejścia HDMI, uruchamianie aplikacji, pilot. Do włączania z panelu telewizor musi zostać w sieci w czuwaniu (zwykle domyślnie, gdy działa Chromecast).</li>
+                </ol>
+              </div>
+              <div>
                 <div class="font-bold text-slate-200">Philips 2011–2015 (bez Androida)</div>
                 <p class="mt-1">API JointSPACE na porcie 1925 działa bez parowania — panel doda telewizor od razu. Część modeli 2011–2013 wymaga włączenia JointSPACE kodem <span class="font-mono">5646877223</span> wpisanym pilotem na ekranie głównym.</p>
               </div>
@@ -262,6 +272,8 @@ export class TvPairingModal implements OnDestroy {
   readonly pin = signal('');
   readonly session = signal<PairSession | null>(null);
   readonly error = signal('');
+  readonly hexMode = computed(() => this.session()?.pin_format === 'hex6');
+  readonly pinLength = computed(() => (this.hexMode() ? 6 : 4));
   private poll: ReturnType<typeof setInterval> | null = null;
 
   constructor() {
@@ -272,8 +284,20 @@ export class TvPairingModal implements OnDestroy {
     this.stopPoll();
   }
 
+  onPinInput(event: Event): void {
+    const el = event.target as HTMLInputElement;
+    const clean = el.value.toUpperCase().replace(this.hexMode() ? /[^0-9A-F]/g : /\D/g, '').slice(0, this.pinLength());
+    el.value = clean;
+    this.pin.set(clean);
+  }
+
+  brandLabel(tv: DiscoveredTv): string {
+    return tv.brand === 'lg' ? 'LG' : tv.brand === 'philips' ? 'Philips' : '';
+  }
+
   apiLabel(tv: DiscoveredTv): string {
     if (tv.brand === 'lg') return tv.api === 'wss' ? 'webOS (szyfrowane)' : 'webOS';
+    if (tv.brand === 'androidtv') return 'Android TV (pilot Google TV)';
     return tv.api === '6' ? 'Android TV (JointSPACE 6)' : `JointSPACE ${tv.api}`;
   }
 
@@ -315,7 +339,7 @@ export class TvPairingModal implements OnDestroy {
 
   async sendPin(): Promise<void> {
     const s = this.session();
-    if (!s || this.pin().length !== 4) return;
+    if (!s || this.pin().length !== this.pinLength()) return;
     this.busy.set(true);
     try {
       const res = await firstValueFrom(this.http.post<{ session?: PairSession; message?: string }>(`/api/tv/pair/${s.id}/pin`, { pin: this.pin() }));

@@ -3,10 +3,20 @@ import type { CommandResult, DeviceRegistry, Driver } from '../../registry';
 import type { Device, TvSource } from '../../../app/models/telemetry.models';
 import { LgWebosClient } from './lg-webos';
 import { PhilipsClient } from './philips';
+import { ATV_COMMON_APPS, ATV_KEYS, AtvRemote } from './androidtv';
 
 const LG_RETRY_MS = 15_000;
 const PHILIPS_POLL_ON_MS = 5_000;
 const PHILIPS_POLL_OFF_MS = 20_000;
+const ATV_RETRY_MS = 15_000;
+
+/** Wejścia dostępne klawiszami Androida (TV, HDMI 1–4). */
+const ATV_INPUTS: TvSource[] = [
+  { id: 'HDMI_1', title: 'HDMI 1' },
+  { id: 'HDMI_2', title: 'HDMI 2' },
+  { id: 'HDMI_3', title: 'HDMI 3' },
+  { id: 'HDMI_4', title: 'HDMI 4' },
+];
 
 /** Wspólne przyciski pilota w panelu -> nazwy przycisków LG i klawisze Philips JointSPACE. */
 const REMOTE_KEYS: Record<string, { lg: string; philips: string }> = {
@@ -40,6 +50,9 @@ export const tvId = (key: string) => `tv_${key.toLowerCase().replace(/[^a-z0-9]/
 export function tvCapabilities(dev: Pick<Device, 'tv_brand' | 'tv_api' | 'mac_address'>): string[] {
   if (dev.tv_brand === 'lg') {
     return ['power_off', ...(dev.mac_address ? ['power_on'] : []), 'volume', 'mute', 'input', 'apps', 'channel', 'media', 'remote', 'toast'];
+  }
+  if (dev.tv_brand === 'androidtv') {
+    return ['power_off', 'power_on', 'volume', 'mute', 'input', 'apps', 'channel', 'media', 'remote'];
   }
   if (dev.tv_brand === 'philips') {
     if (dev.tv_api === '6') return ['power_off', 'power_on', 'volume', 'mute', 'apps', 'channel', 'media', 'remote', 'ambilight'];
@@ -112,7 +125,15 @@ interface PhilipsConn {
   signature: string;
 }
 
-type Conn = LgConn | PhilipsConn;
+interface AtvConn {
+  kind: 'androidtv';
+  remote: AtvRemote | null;
+  timer: ReturnType<typeof setTimeout> | null;
+  connecting: boolean;
+  signature: string;
+}
+
+type Conn = LgConn | PhilipsConn | AtvConn;
 
 /**
  * Sterownik telewizorów: LG webOS (stałe połączenie WebSocket z subskrypcjami) i Philips JointSPACE
@@ -155,6 +176,10 @@ export class TvDriver implements Driver {
       const conn: LgConn = { kind: 'lg', client: null, timer: null, connecting: false, inputs: [], apps: [], inputByApp: new Map(), signature: signatureOf(dev) };
       this.conns.set(dev.ieee_address, conn);
       void this.lgConnect(dev.ieee_address);
+    } else if (dev.tv_brand === 'androidtv') {
+      const conn: AtvConn = { kind: 'androidtv', remote: null, timer: null, connecting: false, signature: signatureOf(dev) };
+      this.conns.set(dev.ieee_address, conn);
+      void this.atvConnect(dev.ieee_address);
     } else if (dev.tv_brand === 'philips') {
       const api = (dev.tv_api === '5' || dev.tv_api === '1' ? dev.tv_api : '6') as '6' | '5' | '1';
       const auth = dev.tv_auth_user && dev.tv_auth_key ? { user: dev.tv_auth_user, key: dev.tv_auth_key } : null;
@@ -169,6 +194,7 @@ export class TvDriver implements Driver {
     if (!conn) return;
     if (conn.timer) clearTimeout(conn.timer);
     if (conn.kind === 'lg') conn.client?.close();
+    if (conn.kind === 'androidtv') conn.remote?.close();
     this.conns.delete(id);
   }
 
@@ -545,13 +571,167 @@ export class TvDriver implements Driver {
     return done;
   }
 
+  // ------------------------------------------------------------------ Android TV Remote v2
+
+  private async atvConnect(id: string): Promise<void> {
+    const conn = this.conns.get(id);
+    const dev = this.registry.get(id);
+    if (!conn || conn.kind !== 'androidtv' || !dev?.ip_address || conn.connecting) return;
+    if (!dev.tv_cert || !dev.tv_client_key) {
+      this.registry.upsert(id, { last_error: 'Telewizor nie jest sparowany — sparuj go w sekcji Telewizory.' }, { silent: true });
+      return;
+    }
+    conn.connecting = true;
+    const remote = new AtvRemote(dev.ip_address, { cert: dev.tv_cert, key: dev.tv_client_key });
+    try {
+      await remote.connect();
+      if (this.conns.get(id) !== conn) {
+        remote.close();
+        return;
+      }
+      conn.remote = remote;
+      remote.on('state', (s: Record<string, unknown>) => this.atvApply(id, s));
+      remote.on('close', () => {
+        if (this.conns.get(id) !== conn) return;
+        conn.remote = null;
+        this.markOff(id);
+        this.atvSchedule(id);
+      });
+      const st = remote.state;
+      const model = [st.vendor, st.model].filter(Boolean).join(' ');
+      this.registry.upsert(id, { last_error: null, ...(model ? { model } : {}) }, { silent: true });
+      this.registry.setAvailability(id, true);
+      const known = this.registry.get(id)?.tv_apps ?? [];
+      const apps = [...ATV_COMMON_APPS, ...known.filter((a) => !ATV_COMMON_APPS.some((c) => c.id === a.id))];
+      this.registry.applyState(id, { tv_inputs: ATV_INPUTS, tv_apps: apps }, { cached: true });
+      this.atvApply(id, { ...st });
+    } catch (err) {
+      remote.close();
+      const msg = err instanceof Error ? err.message : String(err);
+      this.markOff(id);
+      if (!/ECONNREFUSED|EHOSTUNREACH|ETIMEDOUT|nie odpowiada/i.test(msg)) this.registry.upsert(id, { last_error: `Android TV: ${msg}` }, { silent: true });
+      this.atvSchedule(id);
+    } finally {
+      conn.connecting = false;
+    }
+  }
+
+  private atvSchedule(id: string): void {
+    const conn = this.conns.get(id);
+    if (!conn || conn.timer || !this.running) return;
+    conn.timer = setTimeout(() => {
+      conn.timer = null;
+      void this.atvConnect(id);
+    }, ATV_RETRY_MS);
+  }
+
+  /** Stan z protokołu pilota -> atrybuty panelu. Telewizor w czuwaniu zostaje w sieci (power=false). */
+  private atvApply(id: string, s: Record<string, unknown>): void {
+    const state: Record<string, unknown> = {};
+    if (typeof s['power'] === 'boolean') {
+      state['state'] = s['power'] ? 'ON' : 'OFF';
+      state['tv_power'] = s['power'] ? 'on' : 'standby';
+      this.registry.setAvailability(id, true);
+    }
+    if (typeof s['volume'] === 'number') state['tv_volume'] = s['volume'];
+    if (typeof s['volumeMax'] === 'number' && s['volumeMax'] > 0) state['tv_volume_max'] = s['volumeMax'];
+    if (typeof s['muted'] === 'boolean') state['tv_muted'] = s['muted'];
+    if (typeof s['app'] === 'string') {
+      const dev = this.registry.get(id);
+      const apps = dev?.tv_apps ?? [];
+      const known = apps.find((a) => a.id === s['app']);
+      const title = (s['appLabel'] as string | undefined) || known?.title || prettyPackage(s['app']);
+      state['tv_app'] = s['app'];
+      state['tv_app_title'] = isLiveTv(s['app']) ? 'Telewizja' : title;
+      state['tv_input'] = isLiveTv(s['app']) ? 'TV' : null;
+      // Lista aplikacji rośnie o te, które telewizor faktycznie uruchamiał
+      if (!known && !isLiveTv(s['app'])) state['tv_apps'] = [...apps, { id: s['app'], title }].slice(0, 120);
+    }
+    if (Object.keys(state).length) this.registry.applyState(id, state);
+  }
+
+  private async atvCommand(dev: Device, conn: AtvConn, command: Record<string, unknown>): Promise<string[]> {
+    const done: string[] = [];
+    const wantOn = isOn(command['state']) || command['tv_power'] === 'on';
+    const wantOff = isOff(command['state']) || command['tv_power'] === 'off';
+    const r = conn.remote;
+    if (!r) {
+      if (wantOn && dev.mac_address) {
+        await wakeOnLan(dev.mac_address, subnetBroadcast(dev.ip_address));
+        setTimeout(() => void this.atvConnect(dev.ieee_address), 5000);
+        return ['Wysłano Wake-on-LAN'];
+      }
+      throw new Error('Telewizor jest wyłączony albo poza siecią.');
+    }
+    const key = (name: string) => {
+      const code = ATV_KEYS[name];
+      if (code === undefined) throw new Error(`Nieznany przycisk: ${name}`);
+      r.key(code);
+    };
+    if (wantOn) {
+      key('wakeup');
+      done.push('włączono');
+    }
+    if (wantOff) {
+      key('sleep');
+      done.push('wyłączono');
+    }
+    if (typeof command['tv_volume'] === 'number') {
+      const cur = r.state.volume ?? 0;
+      const target = clamp(Math.round(command['tv_volume']), 0, r.state.volumeMax || 100);
+      const steps = Math.min(30, Math.abs(target - cur));
+      for (let i = 0; i < steps; i++) key(target > cur ? 'volume_up' : 'volume_down');
+      done.push(`głośność ${target}`);
+    }
+    if (typeof command['tv_volume_step'] === 'number') {
+      const n = Math.max(1, Math.min(10, Math.abs(Math.round(command['tv_volume_step']))));
+      for (let i = 0; i < n; i++) key(command['tv_volume_step'] > 0 ? 'volume_up' : 'volume_down');
+      done.push(`głośność ${command['tv_volume_step'] > 0 ? '+' : '−'}${n}`);
+    }
+    if (typeof command['tv_muted'] === 'boolean' && command['tv_muted'] !== Boolean(r.state.muted)) {
+      key('mute');
+      done.push(command['tv_muted'] ? 'wyciszono' : 'włączono dźwięk');
+    } else if (typeof command['tv_muted'] === 'boolean') {
+      done.push(command['tv_muted'] ? 'już wyciszony' : 'dźwięk już włączony');
+    }
+    if (typeof command['tv_input'] === 'string' && command['tv_input']) {
+      const m = /^HDMI_(\d)$/.exec(command['tv_input']);
+      key(command['tv_input'] === 'TV' ? 'tv' : m ? `hdmi${m[1]}` : 'input');
+      done.push(`wejście ${command['tv_input']}`);
+    }
+    if (typeof command['tv_app'] === 'string' && command['tv_app']) {
+      const app = command['tv_app'];
+      r.launch(/^[a-z]+:\/\//i.test(app) ? app : `market://launch?id=${app}`);
+      done.push(`aplikacja ${app}`);
+    }
+    if (typeof command['tv_channel_step'] === 'number' && command['tv_channel_step'] !== 0) {
+      key(command['tv_channel_step'] > 0 ? 'channel_up' : 'channel_down');
+      done.push(command['tv_channel_step'] > 0 ? 'kanał +' : 'kanał −');
+    }
+    if (typeof command['tv_media'] === 'string') {
+      key(command['tv_media']);
+      done.push(command['tv_media']);
+    }
+    if (typeof command['tv_key'] === 'string') {
+      key(command['tv_key']);
+      done.push(`przycisk ${command['tv_key']}`);
+    }
+    if (typeof command['tv_toast'] === 'string') throw new Error('Android TV nie pozwala wyświetlać komunikatów przez ten protokół.');
+    return done;
+  }
+
   // ------------------------------------------------------------------ Driver
 
   async sendCommand(dev: Device, command: Record<string, unknown>): Promise<CommandResult> {
     const conn = this.conns.get(dev.ieee_address);
     if (!conn) return { success: false, message: 'Telewizor nie jest skonfigurowany (brak IP lub parowania).' };
     try {
-      const done = conn.kind === 'lg' ? await this.lgCommand(dev, conn, command) : await this.philipsCommand(dev, conn, command);
+      const done =
+        conn.kind === 'lg'
+          ? await this.lgCommand(dev, conn, command)
+          : conn.kind === 'androidtv'
+            ? await this.atvCommand(dev, conn, command)
+            : await this.philipsCommand(dev, conn, command);
       if (done.length === 0) return { success: false, message: 'Telewizor nie obsługuje tego polecenia.' };
       return { success: true, message: done.join(', ') };
     } catch (err) {
@@ -562,6 +742,13 @@ export class TvDriver implements Driver {
   async refresh(dev: Device): Promise<CommandResult> {
     const conn = this.conns.get(dev.ieee_address);
     if (!conn) return { success: false, message: 'Telewizor nie jest skonfigurowany.' };
+    if (conn.kind === 'androidtv') {
+      if (conn.remote) return { success: true, message: 'Połączenie aktywne — stan przychodzi na bieżąco.' };
+      if (conn.timer) clearTimeout(conn.timer);
+      conn.timer = null;
+      await this.atvConnect(dev.ieee_address);
+      return conn.remote ? { success: true, message: 'Połączono z telewizorem.' } : { success: false, message: 'Telewizor jest wyłączony albo poza siecią.' };
+    }
     if (conn.kind === 'philips') {
       conn.appsLoaded = false;
       await this.philipsPoll(dev.ieee_address);
@@ -579,7 +766,9 @@ export class TvDriver implements Driver {
 
   isConnected(id: string): boolean {
     const conn = this.conns.get(id);
-    return conn?.kind === 'lg' ? Boolean(conn.client?.connected) : this.registry.get(id)?.available === true;
+    if (conn?.kind === 'lg') return Boolean(conn.client?.connected);
+    if (conn?.kind === 'androidtv') return Boolean(conn.remote?.connected);
+    return this.registry.get(id)?.available === true;
   }
 }
 
@@ -596,5 +785,17 @@ function clamp(n: number, min: number, max: number): number {
 }
 
 function signatureOf(dev: Device): string {
-  return [dev.tv_brand, dev.ip_address, dev.tv_api, dev.tv_client_key, dev.tv_auth_user, dev.tv_auth_key].join('|');
+  return [dev.tv_brand, dev.ip_address, dev.tv_api, dev.tv_client_key, dev.tv_auth_user, dev.tv_auth_key, dev.tv_cert].join('|');
+}
+
+/** Telewizja naziemna/satelitarna w Android TV (różne pakiety producentów). */
+function isLiveTv(pkg: string): boolean {
+  return /(^|\.)(tv\.live|livetv|playtv|channels|tvinput|tvplayer|dtv|atv\.tv)/i.test(pkg) || pkg === 'com.google.android.tv';
+}
+
+/** com.google.android.youtube.tv -> Youtube */
+function prettyPackage(pkg: string): string {
+  const parts = pkg.split('.').filter((p) => !['com', 'org', 'tv', 'android', 'app', 'google', 'www', 'pl', 'net'].includes(p));
+  const name = parts[0] ?? pkg;
+  return name.charAt(0).toUpperCase() + name.slice(1);
 }

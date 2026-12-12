@@ -107,3 +107,105 @@ describe('LG webOS (SSAP)', () => {
     c.close();
   });
 });
+
+describe('Android TV Remote v2', () => {
+  it('protobuf: kodowanie, dekodowanie i ramkowanie', async () => {
+    const { decode, fBytes, fInt, frame, Framer, getInt, getMsg, getStr, msg } = await import('../drivers/tv/proto');
+    const m = msg(fInt(1, 615), fBytes(2, msg(fBytes(1, 'model'), fInt(3, 1))), fInt(7, 300));
+    const d = decode(m);
+    expect(getInt(d, 1)).toBe(615);
+    expect(getInt(d, 7)).toBe(300);
+    expect(getStr(getMsg(d, 2)!, 1)).toBe('model');
+    const f = new Framer();
+    const both = Buffer.concat([frame(m), frame(fInt(1, 5))]);
+    expect(f.push(both.subarray(0, 3))).toEqual([]);
+    const out = f.push(both.subarray(3));
+    expect(out.length).toBe(2);
+    expect(getInt(decode(out[1]), 1)).toBe(5);
+  });
+
+  it('parowanie i sterowanie z udawanym telewizorem (TLS)', async () => {
+    const tls = await import('node:tls');
+    const crypto = await import('node:crypto');
+    const { AtvPairing, AtvRemote, generateClientCert, pairingSecret, ATV_KEYS } = await import('../drivers/tv/androidtv');
+    const { Framer, decode, fBytes, fInt, frame, getInt, getMsg, msg } = await import('../drivers/tv/proto');
+    const tvCreds = await generateClientCert();
+    const clientCreds = await generateClientCert();
+    const rsa = (pem: string | import('node:crypto').KeyObject) => {
+      const key = typeof pem === 'string' ? crypto.createPublicKey(pem) : pem;
+      const j = key.export({ format: 'jwk' }) as { n: string; e: string };
+      return { n: Buffer.from(j.n, 'base64url'), e: Buffer.from(j.e, 'base64url') };
+    };
+    const ok = (field: number) => frame(msg(fInt(1, 2), fInt(2, 200), fBytes(field, msg())));
+    let code = '';
+    const keys: number[] = [];
+
+    // Telewizor — parowanie: po konfiguracji „wyświetla” kod zgodny z certyfikatami obu stron
+    const pairSrv = tls.createServer({ cert: tvCreds.cert, key: tvCreds.key, requestCert: true, rejectUnauthorized: false }, (sock) => {
+      const fr = new Framer();
+      sock.on('data', (chunk: Buffer) => {
+        for (const raw of fr.push(chunk)) {
+          const m = decode(raw);
+          if (m.has(10)) sock.write(ok(11));
+          else if (m.has(20)) sock.write(ok(20));
+          else if (m.has(30)) {
+            const client = rsa(new crypto.X509Certificate(sock.getPeerCertificate().raw).publicKey);
+            const tail = 'A1B2';
+            const h = pairingSecret(client, rsa(tvCreds.cert), `00${tail}`);
+            code = h[0].toString(16).padStart(2, '0').toUpperCase() + tail;
+            sock.write(ok(31));
+          } else if (m.has(40)) sock.write(ok(41));
+        }
+      });
+      sock.on('error', () => undefined);
+    });
+    // Telewizor — sterowanie: konfiguracja, aktywacja, stan, odbiór klawiszy
+    const remoteSrv = tls.createServer({ cert: tvCreds.cert, key: tvCreds.key, requestCert: true, rejectUnauthorized: false }, (sock) => {
+      const fr = new Framer();
+      sock.write(frame(fBytes(1, msg(fInt(1, 615), fBytes(2, msg(fBytes(1, 'TV-1'), fBytes(2, 'Philips')))))));
+      sock.on('data', (chunk: Buffer) => {
+        for (const raw of fr.push(chunk)) {
+          const m = decode(raw);
+          if (m.has(1)) {
+            sock.write(frame(fBytes(2, msg(fInt(1, 1)))));
+            sock.write(frame(fBytes(40, msg(fInt(1, 1)))));
+            sock.write(frame(fBytes(50, msg(fInt(6, 100), fInt(7, 12)))));
+            sock.write(frame(fBytes(20, msg(fBytes(1, msg(fBytes(12, 'com.netflix.ninja')))))));
+          }
+          const k = getMsg(m, 10);
+          if (k) keys.push(getInt(k, 1)!);
+        }
+      });
+      sock.on('error', () => undefined);
+    });
+    const listen = (srv: import('node:tls').Server) =>
+      new Promise<number>((r) => srv.listen(0, '127.0.0.1', () => r((srv.address() as { port: number }).port)));
+    const pairPort = await listen(pairSrv);
+    const remotePort = await listen(remoteSrv);
+    try {
+      const bad = new AtvPairing('127.0.0.1', clientCreds, pairPort);
+      await bad.start();
+      await expect(bad.finish('ZZZZZZ')).rejects.toThrow('6 znaków');
+      const wrong = code.slice(0, 2) === '00' ? '01A1B2' : '00A1B2';
+      await expect(bad.finish(wrong)).rejects.toThrow('Nieprawidłowy kod');
+      bad.close();
+
+      const p = new AtvPairing('127.0.0.1', clientCreds, pairPort);
+      await p.start();
+      await p.finish(code);
+      p.close();
+
+      const r = new AtvRemote('127.0.0.1', clientCreds, remotePort);
+      await r.connect();
+      await new Promise((res) => setTimeout(res, 100));
+      expect(r.state).toMatchObject({ power: true, volume: 12, volumeMax: 100, app: 'com.netflix.ninja', vendor: 'Philips', model: 'TV-1' });
+      r.key(ATV_KEYS['volume_up']);
+      await new Promise((res) => setTimeout(res, 50));
+      expect(keys).toEqual([24]);
+      r.close();
+    } finally {
+      pairSrv.close();
+      remoteSrv.close();
+    }
+  }, 30_000);
+});
