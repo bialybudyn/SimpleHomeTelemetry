@@ -139,6 +139,20 @@ describe('CCTV: śledzenie ruchu', () => {
     expect(s.aims[1].pan).toBeLessThan(s.aims[0].pan);
   });
 
+  it('podczas śledzenia następny obrót po 2 klatkach ruchu (na starcie potrzeba 3)', async () => {
+    const s = setup();
+    t = s.tracker;
+    s.tracker.sync();
+    await s.send(frame(), 10);
+    await s.send(frame({ x: 130, y: 30, w: 25, h: 40 }), 2);
+    expect(s.aims).toHaveLength(0);
+    await s.send(frame({ x: 130, y: 30, w: 25, h: 40 }), 1);
+    expect(s.aims).toHaveLength(1);
+    await s.send(frame(), 6); // obraz stanął, nowe tło
+    await s.send(frame({ x: 0, y: 30, w: 25, h: 40 }), 2);
+    expect(s.aims).toHaveLength(2);
+  });
+
   it('wyłączenie w ustawieniach zatrzymuje ffmpeg', async () => {
     const s = setup();
     t = s.tracker;

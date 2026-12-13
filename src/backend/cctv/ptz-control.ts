@@ -309,7 +309,7 @@ export class PtzControl {
     return this.t.presetTravelMs;
   }
 
-  private async goAbsolute(id: string, range: PtzRange, target: PtzPosition): Promise<number> {
+  private async goAbsolute(id: string, range: PtzRange, target: PtzPosition, settle = true): Promise<number> {
     const to = { pan: round2(clamp(target.pan, range.panMin, range.panMax)), tilt: round2(clamp(target.tilt, range.tiltMin, range.tiltMax)) };
     const from = this.position(id);
     await this.call(id, (c) => c.absoluteMove(to.pan, to.tilt));
@@ -318,7 +318,7 @@ export class PtzControl {
     const share = from
       ? Math.max(Math.abs(to.pan - from.pan) / (range.panMax - range.panMin), Math.abs(to.tilt - from.tilt) / (range.tiltMax - range.tiltMin))
       : 1;
-    return Math.round(share * full) + this.t.settleMs;
+    return Math.round(share * full) + (settle ? this.t.settleMs : 0);
   }
 
   // --- dla śledzenia ruchu ---
@@ -340,12 +340,15 @@ export class PtzControl {
     return range ? { range, position: this.position(id) } : null;
   }
 
-  /** Obrót na współrzędne bez wstrzymywania tras (śledzenie ruchu). Zwraca szacowany czas dojazdu (ms). */
+  /**
+   * Obrót na współrzędne bez wstrzymywania tras (śledzenie ruchu).
+   * Zwraca sam szacowany czas obrotu (ms), bez zapasu — tracker sam sprawdza w obrazie, kiedy kamera stanęła.
+   */
   async aim(id: string, target: PtzPosition): Promise<number> {
     const range = await this.range(id);
     if (!range) throw new CctvValidationError('Ta kamera nie obsługuje obrotu na współrzędne.');
     this.endStepping(id);
-    return this.goAbsolute(id, range, target);
+    return this.goAbsolute(id, range, target, false);
   }
 
   /** Powrót po śledzeniu: na zapisaną pozycję albo do domu. Zwraca czas dojazdu (ms). */

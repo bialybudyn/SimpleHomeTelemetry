@@ -27,8 +27,18 @@ export interface TrackerOptions {
   deadY: number;
   /** Mniejsze obroty pomijamy (°). */
   minStepDeg: number;
-  /** Po obrocie: tyle ms obraz jest ignorowany ponad czas dojazdu (opóźnienie RTSP, hamowanie). */
+  /**
+   * Po obrocie obraz jest ignorowany przez settleMs + travelShare × szacowany czas obrotu.
+   * Zmierzone na Sonoff CAM-PT2: obraz spóźnia się o ~0,6 s, obrót ~18°/s. Resztę załatwia
+   * sprawdzanie, czy obraz już stoi (stillFrames).
+   */
   settleMs: number;
+  travelShare: number;
+  /** Klatki nauki tła po każdym obrocie. */
+  warmupFrames: number;
+  /** Podczas śledzenia (krótko po obrocie) wystarczy mniej klatek potwierdzenia. */
+  followConfirmFrames: number;
+  followWindowMs: number;
   /**
    * Potem czekamy, aż obraz naprawdę stanie: tyle kolejnych klatek z małą zmianą względem poprzedniej.
    * Strumień RTSP spóźnia się o 1–3 s — bez tego tracker brał własny obrót kamery za ruch i uciekał.
@@ -50,15 +60,19 @@ export interface TrackerOptions {
 export const DEFAULT_TRACKER: TrackerOptions = {
   width: 160,
   height: 90,
-  fps: 4,
+  fps: 6,
   hfov: 94,
   vfov: 45,
-  gain: 0.7,
+  gain: 0.85,
   deadX: 0.25,
   deadY: 0.2,
   minStepDeg: 3,
-  settleMs: 1200,
-  stillFrames: 3,
+  settleMs: 700,
+  travelShare: 0.8,
+  warmupFrames: 2,
+  followConfirmFrames: 2,
+  followWindowMs: 10_000,
+  stillFrames: 2,
   stillShare: 0.35,
   stillTimeoutMs: 10_000,
   confirmFrames: 3,
@@ -179,7 +193,7 @@ export class MotionTracker {
       key: this.keyOf(cam),
       proc: null,
       buf: Buffer.alloc(0),
-      detector: new MotionDetector({ width: this.o.width, height: this.o.height, sensitivity: cam.track_sensitivity ?? 'medium' }),
+      detector: new MotionDetector({ width: this.o.width, height: this.o.height, sensitivity: cam.track_sensitivity ?? 'medium', warmup: this.o.warmupFrames }),
       blindUntil: 0,
       moving: false,
       streak: 0,
@@ -296,7 +310,8 @@ export class MotionTracker {
     if (r.kind === 'motion') {
       w.lastMotionAt = now;
       w.streak++;
-      if (w.streak >= this.o.confirmFrames) void this.follow(id, w, r.blob);
+      const following = w.lastAimAt > 0 && now - w.lastAimAt < this.o.followWindowMs;
+      if (w.streak >= (following ? this.o.followConfirmFrames : this.o.confirmFrames)) void this.follow(id, w, r.blob);
       return;
     }
     w.streak = 0;
@@ -314,7 +329,7 @@ export class MotionTracker {
       if (!target) return;
       const ms = await this.cctv.ptz.aim(id, target);
       const now = Date.now();
-      w.blindUntil = now + ms + this.o.settleMs;
+      w.blindUntil = now + this.o.settleMs + ms * this.o.travelShare;
       w.lastAimAt = now;
       w.away = true;
     } catch (err) {
@@ -335,7 +350,7 @@ export class MotionTracker {
     w.moving = true;
     void this.cctv.ptz
       .aimPreset(id, cam?.track_return_to || 'home')
-      .then((ms) => (w.blindUntil = Date.now() + ms + this.o.settleMs))
+      .then((ms) => (w.blindUntil = Date.now() + this.o.settleMs + ms * this.o.travelShare))
       .catch(() => (w.blindUntil = Date.now() + 10_000))
       .finally(() => (w.moving = false));
   }
