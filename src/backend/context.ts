@@ -81,6 +81,8 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   const watchdog = new Watchdog(registry, notifier, () => z2m.status);
   const inverter = new InverterService(db, registry, notifier, { retentionDays: config.inverterRetentionDays });
   const cctv = new CctvService(db, { ffmpegPath: config.ffmpegPath });
+  // Kamery dodane przed obsługą PTZ: sprawdź w tle, które się obracają
+  setTimeout(() => cctv.detectPending(), 5000).unref();
   const motionSnapshots = new MotionSnapshots(events, registry, (id) => cctv.snapshot(id));
   const rules = new RulesService(db, registry, notifier, events, () => inverter.live);
   // Temperatura zewnętrzna dla trybu letniego pieca: prognoza dla lokalizacji z automatyzacji

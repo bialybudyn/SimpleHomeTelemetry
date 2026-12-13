@@ -10,6 +10,9 @@ export interface CctvCamera {
   url: string;
   sub_url: string;
   enabled: boolean;
+  /** Kamera obrotowa (ONVIF PTZ). */
+  ptz?: boolean;
+  onvif_port?: number;
 }
 
 /** Lista kamer CCTV wspólna dla Pulpitu (przypisanie do czujników ruchu) i okienek podglądu. */

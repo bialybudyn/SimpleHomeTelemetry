@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../db';
 import { JpegSplitter } from './mjpeg';
+import { OnvifError, OnvifPtz, detectPtz, targetFromRtsp, type PtzPreset } from './onvif';
 
 /**
  * Podgląd kamer RTSP na żywo. Nic nie jest nagrywane: ffmpeg czyta strumień z kamery, przerabia go
@@ -21,6 +22,10 @@ export interface CameraConfig {
   /** Strumień pomocniczy (niska rozdzielczość) — kafelek siatki. Pusty = główny, zmniejszony. */
   sub_url: string;
   enabled: boolean;
+  /** Sterowanie obrotem przez ONVIF (dane logowania jak w RTSP). undefined = jeszcze nie sprawdzono. */
+  ptz?: boolean;
+  /** Port usługi ONVIF znaleziony przy wykrywaniu (domyślnie 80). */
+  onvif_port?: number;
 }
 
 /** Kamera bez haseł w adresach — tak wychodzi do przeglądarki. */
@@ -50,6 +55,9 @@ const MAX_STREAMS = 14;
 const IDLE_STOP_MS = 8000;
 /** Kamera nie dała klatki tak długo = zawieszony ffmpeg, restartujemy. */
 const STALL_MS = 20_000;
+
+/** Ruch kamery zatrzymuje się sam, jeśli panel nie potwierdzi go w tym czasie (zgubione „puść przycisk”). */
+const PTZ_WATCHDOG_MS = 2500;
 
 const PASSWORD_RE = /^(rtsps?:\/\/[^:/@\s]*:)([^@\s]*)(@)/i;
 const MASK = '••••••';
@@ -159,6 +167,8 @@ export type SpawnFfmpeg = (args: string[]) => ChildProcess;
 export type FrameListener = (frame: Buffer) => void;
 
 export interface CctvOptions {
+  /** Wykrywanie obrotu ONVIF (testy). */
+  detectPtz?: typeof detectPtz;
   ffmpegPath?: string;
   /** Podmiana procesu (testy). */
   spawn?: SpawnFfmpeg;
@@ -315,6 +325,11 @@ class LiveStream {
 export class CctvService {
   private readonly streams = new Map<string, LiveStream>();
   private readonly spawnFfmpeg: SpawnFfmpeg;
+  private readonly ptzClients = new Map<string, { key: string; client: OnvifPtz }>();
+  private readonly ptzWatchdogs = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly detecting = new Map<string, Promise<{ ptz: boolean; message: string }>>();
+  /** Wykrywanie ONVIF (podmienialne w testach). */
+  private readonly detectFn: typeof detectPtz;
 
   constructor(
     private readonly db: Db,
@@ -323,6 +338,7 @@ export class CctvService {
     const path = options.ffmpegPath || 'ffmpeg';
     // stdin zamknięte, wyjście tylko na pipe; ffmpeg nie dostaje ścieżki do żadnego pliku
     this.spawnFfmpeg = options.spawn ?? ((args) => spawn(path, args, { stdio: ['ignore', 'pipe', 'pipe'] }));
+    this.detectFn = options.detectPtz ?? detectPtz;
   }
 
   // --- konfiguracja kamer ---
@@ -349,7 +365,19 @@ export class CctvService {
     if (!name || name.length > 40) throw new CctvValidationError('Nazwa kamery: od 1 do 40 znaków.');
     const url = validateUrl(resolveUrl(String(input.url ?? stored?.url ?? ''), stored?.url), 'Strumień główny', true);
     const sub = validateUrl(resolveUrl(String(input.sub_url ?? stored?.sub_url ?? ''), stored?.sub_url), 'Strumień pomocniczy', false);
-    return { id: stored?.id ?? randomUUID(), name, url, sub_url: sub, enabled: input.enabled ?? stored?.enabled ?? true };
+    // Nowy adres = być może inna kamera: obrót trzeba wykryć od nowa (chyba że użytkownik zaznaczył ręcznie)
+    const sameUrl = stored?.url === url;
+    const ptz = typeof input.ptz === 'boolean' ? input.ptz : sameUrl ? stored?.ptz : undefined;
+    const onvif_port = sameUrl ? stored?.onvif_port : undefined;
+    return {
+      id: stored?.id ?? randomUUID(),
+      name,
+      url,
+      sub_url: sub,
+      enabled: input.enabled ?? stored?.enabled ?? true,
+      ...(ptz !== undefined ? { ptz } : {}),
+      ...(onvif_port ? { onvif_port } : {}),
+    };
   }
 
   add(input: Partial<CameraConfig>): PublicCamera {
@@ -357,6 +385,7 @@ export class CctvService {
     if (list.length >= MAX_CAMERAS) throw new CctvValidationError(`Siatka 3×3 mieści ${MAX_CAMERAS} kamer.`);
     const cam = this.normalize(input);
     this.save([...list, cam]);
+    if (cam.ptz !== false) void this.detect(cam.id).catch(() => undefined);
     return this.cameras().find((c) => c.id === cam.id)!;
   }
 
@@ -368,6 +397,8 @@ export class CctvService {
     list[i] = cam;
     this.save(list);
     this.stopCamera(id); // nowy adres: oglądający połączą się ponownie
+    this.ptzClients.delete(id);
+    if (cam.ptz === undefined || (cam.ptz && !cam.onvif_port)) void this.detect(id).catch(() => undefined);
     return this.cameras().find((c) => c.id === id)!;
   }
 
@@ -480,7 +511,7 @@ export class CctvService {
   }
 
   /** Pobiera jedną klatkę (sprawdzenie adresu w formularzu). Nic nie trafia na dysk. */
-  async test(input: { id?: string; url: string }): Promise<{ success: boolean; message: string; image?: string }> {
+  async test(input: { id?: string; url: string }): Promise<{ success: boolean; message: string; image?: string; ptz?: boolean }> {
     let url: string;
     try {
       const stored = input.id ? this.find(input.id) : undefined;
@@ -490,13 +521,135 @@ export class CctvService {
     } catch (err) {
       return { success: false, message: err instanceof Error ? err.message : String(err) };
     }
-    const res = await this.grabOne(url);
+    const [res, ptz] = await Promise.all([this.grabOne(url), this.detectFn(url).catch(() => null)]);
+    const ptzNote = ptz ? ` Kamera obsługuje obrót (ONVIF, port ${ptz.port}).` : '';
     return 'frame' in res
-      ? { success: true, message: 'Połączono — obraz z kamery poniżej.', image: res.frame.toString('base64') }
-      : { success: false, message: res.error };
+      ? { success: true, message: `Połączono — obraz z kamery poniżej.${ptzNote}`, image: res.frame.toString('base64'), ptz: Boolean(ptz) }
+      : { success: false, message: res.error, ptz: Boolean(ptz) };
+  }
+
+  // --- obrót kamery (ONVIF PTZ) ---
+
+  /** Sprawdza w tle kamery, dla których nie wiadomo jeszcze, czy się obracają. */
+  detectPending(): void {
+    for (const c of this.load()) if (c.ptz === undefined) void this.detect(c.id).catch((err) => console.warn('[CCTV] Wykrywanie PTZ:', err));
+  }
+
+  /** Wykrywa ONVIF PTZ i zapisuje wynik (port usługi). Zwraca, czy kamera się obraca. */
+  detect(id: string): Promise<{ ptz: boolean; message: string }> {
+    const running = this.detecting.get(id);
+    if (running) return running;
+    const job = this.runDetect(id).finally(() => this.detecting.delete(id));
+    this.detecting.set(id, job);
+    return job;
+  }
+
+  private async runDetect(id: string): Promise<{ ptz: boolean; message: string }> {
+    const cam = this.find(id);
+    if (!cam) return { ptz: false, message: 'Nie ma takiej kamery.' };
+    let found: { port: number } | null;
+    try {
+      found = await this.detectFn(cam.url);
+    } catch (err) {
+      // Kamera nie odpowiada albo odrzuca login: nie zapisujemy wyniku — spróbujemy przy następnej okazji
+      return { ptz: Boolean(cam.ptz), message: err instanceof Error ? err.message : String(err) };
+    }
+    // Zapis tylko, jeśli w międzyczasie nikt nie zmienił adresu kamery
+    const list = this.load();
+    const i = list.findIndex((c) => c.id === id && c.url === cam.url);
+    if (i >= 0) {
+      const next: CameraConfig = { ...list[i], ptz: Boolean(found) };
+      if (found) next.onvif_port = found.port;
+      else delete next.onvif_port;
+      list[i] = next;
+      this.save(list);
+      this.ptzClients.delete(id);
+    }
+    if (found) console.log(`[CCTV] ${cam.name}: obrót PTZ przez ONVIF (port ${found.port})`);
+    return {
+      ptz: Boolean(found),
+      message: found ? `Kamera obsługuje obrót (ONVIF, port ${found.port}).` : 'Kamera nie ma sterowania obrotem przez ONVIF.',
+    };
+  }
+
+  private ptzClient(id: string): OnvifPtz {
+    const cam = this.find(id);
+    if (!cam) throw new CctvValidationError('Nie ma takiej kamery.');
+    if (!cam.ptz) throw new CctvValidationError('Ta kamera nie ma włączonego sterowania obrotem.');
+    const port = cam.onvif_port ?? 80;
+    const key = `${cam.url}|${port}`;
+    const cached = this.ptzClients.get(id);
+    if (cached?.key === key) return cached.client;
+    const target = targetFromRtsp(cam.url, port);
+    if (!target) throw new CctvValidationError('Z adresu RTSP nie da się odczytać adresu kamery.');
+    const client = new OnvifPtz(target);
+    this.ptzClients.set(id, { key, client });
+    return client;
+  }
+
+  private async ptzCall<T>(id: string, fn: (c: OnvifPtz) => Promise<T>): Promise<T> {
+    const client = this.ptzClient(id);
+    try {
+      return await fn(client);
+    } catch (err) {
+      // Zerwane połączenie albo zmiana konfiguracji kamery: następne polecenie zbuduje klienta od nowa
+      this.ptzClients.delete(id);
+      if (err instanceof OnvifError) throw new CctvValidationError(err.message);
+      throw err;
+    }
+  }
+
+  /**
+   * Ruch ciągły. Panel ponawia polecenie co sekundę, dopóki przycisk jest wciśnięty;
+   * bez potwierdzenia kamera zatrzymuje się sama po PTZ_WATCHDOG_MS.
+   */
+  async ptzMove(id: string, pan: number, tilt: number, zoom = 0): Promise<void> {
+    await this.ptzCall(id, (c) => c.move(pan, tilt, zoom));
+    const prev = this.ptzWatchdogs.get(id);
+    if (prev) clearTimeout(prev);
+    this.ptzWatchdogs.set(
+      id,
+      setTimeout(() => {
+        this.ptzWatchdogs.delete(id);
+        void this.ptzStop(id).catch(() => undefined);
+      }, PTZ_WATCHDOG_MS),
+    );
+  }
+
+  async ptzStop(id: string): Promise<void> {
+    const prev = this.ptzWatchdogs.get(id);
+    if (prev) clearTimeout(prev);
+    this.ptzWatchdogs.delete(id);
+    await this.ptzCall(id, (c) => c.stop());
+  }
+
+  ptzHome(id: string): Promise<void> {
+    return this.ptzCall(id, (c) => c.home());
+  }
+
+  ptzPresets(id: string): Promise<PtzPreset[]> {
+    return this.ptzCall(id, (c) => c.presets());
+  }
+
+  ptzGotoPreset(id: string, token: string): Promise<void> {
+    return this.ptzCall(id, (c) => c.gotoPreset(token));
+  }
+
+  async ptzSavePreset(id: string, name: string, token?: string): Promise<PtzPreset[]> {
+    const clean = name.trim().slice(0, 30);
+    if (!clean) throw new CctvValidationError('Podaj nazwę pozycji.');
+    await this.ptzCall(id, (c) => c.setPreset(clean, token));
+    return this.ptzPresets(id);
+  }
+
+  async ptzRemovePreset(id: string, token: string): Promise<PtzPreset[]> {
+    await this.ptzCall(id, (c) => c.removePreset(token));
+    return this.ptzPresets(id);
   }
 
   stop(): void {
+    for (const t of this.ptzWatchdogs.values()) clearTimeout(t);
+    this.ptzWatchdogs.clear();
     for (const s of this.streams.values()) s.stop();
     this.streams.clear();
   }

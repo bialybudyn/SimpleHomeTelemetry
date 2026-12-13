@@ -65,6 +65,67 @@ export function cctvRouter(b: Backend): Router {
     res.end(shot.jpeg);
   });
 
+  // --- obrót kamery (ONVIF PTZ) ---
+
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0);
+
+  r.post('/api/cctv/cameras/:id/ptz', async (req, res) => {
+    const id = req.params['id'];
+    const action = String(req.body?.action ?? '');
+    try {
+      switch (action) {
+        case 'move':
+          await cctv.ptzMove(id, num(req.body?.pan), num(req.body?.tilt), num(req.body?.zoom));
+          break;
+        case 'stop':
+          await cctv.ptzStop(id);
+          break;
+        case 'home':
+          await cctv.ptzHome(id);
+          break;
+        case 'goto':
+          await cctv.ptzGotoPreset(id, String(req.body?.preset ?? ''));
+          break;
+        default:
+          return void res.status(400).json({ success: false, message: 'Nieznane polecenie obrotu.' });
+      }
+      res.json({ success: true });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.get('/api/cctv/cameras/:id/ptz/presets', async (req, res) => {
+    try {
+      res.json({ success: true, presets: await cctv.ptzPresets(req.params['id']) });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.post('/api/cctv/cameras/:id/ptz/presets', async (req, res) => {
+    try {
+      const token = typeof req.body?.token === 'string' && req.body.token ? req.body.token : undefined;
+      const presets = await cctv.ptzSavePreset(req.params['id'], String(req.body?.name ?? ''), token);
+      res.json({ success: true, presets });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.delete('/api/cctv/cameras/:id/ptz/presets/:token', async (req, res) => {
+    try {
+      res.json({ success: true, presets: await cctv.ptzRemovePreset(req.params['id'], req.params['token']) });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.post('/api/cctv/cameras/:id/ptz/detect', async (req, res) => {
+    const result = await cctv.detect(req.params['id']);
+    res.json({ success: true, ...result, cameras: cctv.cameras() });
+  });
+
   r.post('/api/cctv/test', async (req, res) => {
     const url = String(req.body?.url ?? '');
     const id = typeof req.body?.id === 'string' ? req.body.id : undefined;

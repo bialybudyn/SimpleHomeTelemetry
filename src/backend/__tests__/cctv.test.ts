@@ -38,6 +38,8 @@ describe('CCTV: podgląd RTSP bez zapisu', () => {
     db = new Db(':memory:');
     procs = [];
     cctv = new CctvService(db, {
+      // bez prawdziwego wykrywania ONVIF w sieci
+      detectPtz: async () => null,
       spawn: (args) => {
         const p = new FakeProc(args);
         procs.push(p);
@@ -175,5 +177,92 @@ describe('CCTV: podgląd RTSP bez zapisu', () => {
     const res = await pending;
     expect(res.success).toBe(true);
     expect(Buffer.from(res.image!, 'base64')).toEqual(jpeg(3));
+  });
+});
+
+describe('ONVIF PTZ', () => {
+  it('serwis: wykrycie zapisuje port, nowy adres kasuje wynik, ręczny wybór zostaje', async () => {
+    const { CctvService } = await import('../cctv/service');
+    const db = new Db(':memory:');
+    const svc = new CctvService(db, { detectPtz: async (url) => (url.includes('ptz') ? { port: 8000 } : null) });
+    const cam = svc.add({ name: 'Obrotowa', url: 'rtsp://u:p@10.0.0.9/ptz' });
+    await svc.detect(cam.id);
+    expect(svc.cameras()[0]).toMatchObject({ ptz: true, onvif_port: 8000 });
+    svc.update(cam.id, { url: 'rtsp://u:p@10.0.0.9/stala' });
+    await svc.detect(cam.id);
+    expect(svc.cameras()[0].ptz).toBe(false);
+    expect(svc.cameras()[0].onvif_port).toBeUndefined();
+    svc.update(cam.id, { ptz: true });
+    expect(svc.cameras()[0].ptz).toBe(true);
+    await expect(svc.ptzMove('brak', 1, 0)).rejects.toThrow('Nie ma takiej kamery');
+    svc.stop();
+    await new Promise((r) => setTimeout(r, 20));
+    db.close();
+  });
+
+  it('nagłówek WS-Security: PasswordDigest = Base64(SHA1(nonce + created + hasło))', async () => {
+    const { wsSecurity } = await import('../cctv/onvif');
+    const crypto = await import('node:crypto');
+    const nonce = Buffer.from('0123456789abcdef');
+    const created = '2026-12-13T15:00:00Z';
+    const xml = wsSecurity('sonoff', 'tajne&<', created, nonce);
+    const expected = crypto.createHash('sha1').update(Buffer.concat([nonce, Buffer.from(created), Buffer.from('tajne&<')])).digest('base64');
+    expect(xml).toContain(`>${expected}</Password>`);
+    expect(xml).toContain(`<Nonce EncodingType="http://docs.oasis-open.org/wss/2004/01/oasis-200401-soap-message-security-1.0#Base64Binary">${nonce.toString('base64')}</Nonce>`);
+    expect(xml).toContain('<Username>sonoff</Username>');
+  });
+
+  it('adres ONVIF z RTSP (z kodowaniem znaków w haśle)', async () => {
+    const { targetFromRtsp } = await import('../cctv/onvif');
+    expect(targetFromRtsp('rtsp://sonoff:p%40ss@10.0.0.39:554/av_stream/ch0')).toEqual({ host: '10.0.0.39', port: 80, user: 'sonoff', pass: 'p@ss' });
+    expect(targetFromRtsp('http://x')).toBeNull();
+  });
+
+  it('wykrycie, ruch, stop i pozycje z udawaną kamerą', async () => {
+    const http = await import('node:http');
+    const { OnvifPtz, detectPtz } = await import('../cctv/onvif');
+    const calls: string[] = [];
+    const server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        const op = /<s:Body><(\w+)/.exec(body)?.[1] ?? '';
+        calls.push(op);
+        if (op !== 'GetSystemDateAndTime' && !body.includes('<Username>u</Username>')) {
+          res.statusCode = 401;
+          return res.end('<x>NotAuthorized</x>');
+        }
+        const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+        const reply: Record<string, string> = {
+          GetSystemDateAndTime: '<tt:UTCDateTime><tt:Date><tt:Year>2026</tt:Year><tt:Month>12</tt:Month><tt:Day>13</tt:Day></tt:Date><tt:Time><tt:Hour>15</tt:Hour><tt:Minute>0</tt:Minute><tt:Second>0</tt:Second></tt:Time></tt:UTCDateTime>',
+          GetServices: `<tds:Service><tds:Namespace>http://www.onvif.org/ver10/media/wsdl</tds:Namespace><tds:XAddr>${base}/m</tds:XAddr></tds:Service><tds:Service><tds:Namespace>http://www.onvif.org/ver20/ptz/wsdl</tds:Namespace><tds:XAddr>${base}/p</tds:XAddr></tds:Service>`,
+          GetProfiles: '<trt:Profiles token="Main" fixed="true"><tt:Name>Main</tt:Name><tt:PTZConfiguration token="P1"/></trt:Profiles>',
+          GetNodes: '<tt:URI>http://www.onvif.org/ver10/tptz/PanTiltSpaces/VelocityGenericSpace</tt:URI>',
+          GetPresets: '<tptz:Preset token="1"><tt:Name>Brama</tt:Name></tptz:Preset><tptz:Preset token="2"/>',
+          SetPreset: '<tptz:PresetToken>3</tptz:PresetToken>',
+        };
+        res.setHeader('Content-Type', 'application/soap+xml');
+        res.end(`<SOAP-ENV:Envelope><SOAP-ENV:Body>${reply[op] ?? '<ok/>'}</SOAP-ENV:Body></SOAP-ENV:Envelope>`);
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+    const port = (server.address() as { port: number }).port;
+    try {
+      await expect(detectPtz('rtsp://u:p@127.0.0.1/x', [1])).rejects.toThrow('nie odpowiada');
+      expect(await detectPtz('rtsp://u:p@127.0.0.1/x', [port])).toEqual({ port });
+      await expect(detectPtz('rtsp://zly:p@127.0.0.1/x', [port])).rejects.toThrow('login ONVIF');
+      const c = new OnvifPtz({ host: '127.0.0.1', port, user: 'u', pass: 'p' });
+      await c.move(2, -0.5);
+      await c.stop();
+      expect(await c.presets()).toEqual([
+        { token: '1', name: 'Brama' },
+        { token: '2', name: 'Pozycja 2' },
+      ]);
+      expect(await c.setPreset('Ogród')).toBe('3');
+      expect(calls).toContain('ContinuousMove');
+      expect(calls).toContain('Stop');
+    } finally {
+      server.close();
+    }
   });
 });

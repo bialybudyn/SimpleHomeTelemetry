@@ -17,6 +17,7 @@ import { firstValueFrom } from 'rxjs';
 import { CctvPlayers, CctvStreamCanvas } from './cctv-players';
 import { CctvClient, type CctvQuality as Quality, type CctvStreamStatus as StreamStatus } from './cctv-client';
 import { CctvCameras, type CctvCamera as Camera } from '../../services/cctv-cameras';
+import { PtzPad } from './ptz-pad';
 
 interface Draft {
   id: string | null;
@@ -24,6 +25,8 @@ interface Draft {
   url: string;
   sub_url: string;
   enabled: boolean;
+  /** Obrót przez ONVIF; undefined = wykryj automatycznie po zapisaniu. */
+  ptz?: boolean;
 }
 
 const SLOTS = 9;
@@ -36,7 +39,7 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-cctv-view',
-  imports: [Icon, CctvStreamCanvas],
+  imports: [Icon, CctvStreamCanvas, PtzPad],
   providers: [CctvPlayers],
   template: `
     <div class="space-y-4">
@@ -110,6 +113,19 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
                 <input type="checkbox" class="accent-rose-500" [checked]="draft().enabled" (change)="patch({ enabled: $any($event.target).checked })" />
                 Pokazuj na siatce
               </label>
+              <label class="flex items-start gap-2 text-slate-300">
+                <input type="checkbox" class="accent-rose-500 mt-0.5" [checked]="draft().ptz === true" (change)="patch({ ptz: $any($event.target).checked })" />
+                <span>
+                  Sterowanie obrotem (PTZ przez ONVIF)
+                  <span class="block text-[11px] text-slate-500">
+                    @if (draft().ptz === undefined) {
+                      Wykrywane automatycznie po zapisaniu i przy „Sprawdź połączenie”.
+                    } @else {
+                      Logowanie tymi samymi danymi co RTSP. W kamerach Sonoff, Tapo i Reolink ONVIF trzeba włączyć w aplikacji.
+                    }
+                  </span>
+                </span>
+              </label>
               <details class="text-slate-400">
                 <summary class="cursor-pointer">Typowe adresy RTSP</summary>
                 <ul class="mt-2 space-y-1 font-mono text-[11px] text-slate-500">
@@ -151,7 +167,12 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
                 </div>
               }
               <div class="absolute inset-x-0 top-0 p-2 flex items-center justify-between bg-gradient-to-b from-black/70 to-transparent text-[11px] font-mono">
-                <span class="text-white font-bold truncate">{{ c.name }}</span>
+                <span class="text-white font-bold truncate flex items-center gap-1">
+                  {{ c.name }}
+                  @if (c.ptz) {
+                    <mat-icon class="text-sm !w-4 !h-4 text-slate-300" title="Kamera obrotowa">control_camera</mat-icon>
+                  }
+                </span>
                 @if (statusOf(c.id, 'sub')?.state === 'live') {
                   <span class="flex items-center gap-1 text-rose-300"><span class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse"></span>LIVE</span>
                 }
@@ -180,18 +201,28 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
             }
           </div>
           <div class="flex items-center gap-1">
+            @if (c.ptz) {
+              <button (click)="ptzVisible.set(!ptzVisible())" class="px-2 py-1.5 rounded-lg hover:bg-white/10 text-xs flex items-center gap-1 cursor-pointer"
+                [class.text-rose-300]="ptzVisible()" [class.text-slate-300]="!ptzVisible()" [title]="ptzVisible() ? 'Ukryj sterowanie obrotem' : 'Pokaż sterowanie obrotem'">
+                <mat-icon class="text-lg !w-5 !h-5">control_camera</mat-icon>
+                <span class="hidden sm:inline">Obrót</span>
+              </button>
+            }
             <button (click)="step(-1)" class="p-2 rounded-lg hover:bg-white/10 text-white cursor-pointer" title="Poprzednia kamera"><mat-icon>chevron_left</mat-icon></button>
             <button (click)="step(1)" class="p-2 rounded-lg hover:bg-white/10 text-white cursor-pointer" title="Następna kamera"><mat-icon>chevron_right</mat-icon></button>
             <button (click)="closeZoom()" class="p-2 rounded-lg hover:bg-white/10 text-white cursor-pointer" title="Zamknij (Esc)"><mat-icon>close</mat-icon></button>
           </div>
         </div>
-        <div class="flex-1 min-h-0 flex items-center justify-center p-2">
+        <div class="relative flex-1 min-h-0 flex items-center justify-center p-2">
           <canvas [appCctvStream]="c.id + ':main'" [class.hidden]="!isLive(c.id, 'main')" class="max-w-full max-h-full object-contain cursor-zoom-out"></canvas>
           @if (!isLive(c.id, 'main')) {
             <div class="text-slate-400 text-sm flex items-center gap-2">
               <mat-icon>{{ errorOf(c.id, 'main') ? 'videocam_off' : 'hourglass_top' }}</mat-icon>
               {{ errorOf(c.id, 'main') || 'Łączenie ze strumieniem głównym…' }}
             </div>
+          }
+          @if (c.ptz && ptzVisible()) {
+            <app-ptz-pad [cameraId]="c.id" class="absolute bottom-3 right-3 sm:bottom-5 sm:right-5" />
           }
         </div>
       </div>
@@ -211,6 +242,8 @@ export class CctvView implements OnDestroy {
   readonly testImage = signal<string | null>(null);
   readonly message = signal<{ text: string; ok: boolean } | null>(null);
   readonly zoomedId = signal<string | null>(null);
+  /** Krzyżak obrotu w powiększeniu (na telefonie można go schować, żeby nie zasłaniał obrazu). */
+  readonly ptzVisible = signal(true);
   private readonly hidden = signal(false);
 
   /** Odtwarzacze strumieni: równe tempo wyświetlania mimo nierównego przychodzenia klatek. */
@@ -269,6 +302,8 @@ export class CctvView implements OnDestroy {
   onKey(e: KeyboardEvent): void {
     if (!this.zoomedId()) return;
     if (e.key === 'Escape') this.closeZoom();
+    // Kamera obrotowa: strzałki obracają kamerę (obsługuje je krzyżak PTZ)
+    else if (this.zoomed()?.ptz && this.ptzVisible()) return;
     else if (e.key === 'ArrowRight') this.step(1);
     else if (e.key === 'ArrowLeft') this.step(-1);
   }
@@ -324,7 +359,7 @@ export class CctvView implements OnDestroy {
   }
 
   edit(c: Camera): void {
-    this.draft.set({ id: c.id, name: c.name, url: c.url, sub_url: c.sub_url, enabled: c.enabled });
+    this.draft.set({ id: c.id, name: c.name, url: c.url, sub_url: c.sub_url, enabled: c.enabled, ptz: c.ptz });
     this.testImage.set(null);
   }
 
@@ -339,7 +374,7 @@ export class CctvView implements OnDestroy {
 
   async saveDraft(): Promise<void> {
     const d = this.draft();
-    const body = { name: d.name, url: d.url, sub_url: d.sub_url, enabled: d.enabled };
+    const body = { name: d.name, url: d.url, sub_url: d.sub_url, enabled: d.enabled, ...(d.ptz !== undefined ? { ptz: d.ptz } : {}) };
     this.busy.set(true);
     try {
       const req = d.id
@@ -348,6 +383,8 @@ export class CctvView implements OnDestroy {
       const res = await firstValueFrom(req);
       this.cameras.set(res.cameras);
       this.flash(d.id ? 'Zapisano zmiany kamery.' : 'Dodano kamerę.', true);
+      // Obrót (ONVIF) serwer wykrywa w tle — po chwili pobieramy wynik
+      if (res.cameras.some((c) => c.ptz === undefined)) setTimeout(() => void this.load(), 4000);
       this.resetDraft();
       // Zmieniony adres: serwer zamknął stary strumień, więc zapisujemy się od nowa
       this.client.resubscribe();
@@ -391,9 +428,10 @@ export class CctvView implements OnDestroy {
     this.testImage.set(null);
     try {
       const res = await firstValueFrom(
-        this.http.post<{ success: boolean; message: string; image?: string }>('/api/cctv/test', { id: d.id ?? undefined, url: d.url }),
+        this.http.post<{ success: boolean; message: string; image?: string; ptz?: boolean }>('/api/cctv/test', { id: d.id ?? undefined, url: d.url }),
       );
       this.flash(res.message, res.success);
+      if (typeof res.ptz === 'boolean') this.patch({ ptz: res.ptz });
       if (res.image) this.testImage.set(`data:image/jpeg;base64,${res.image}`);
     } catch (err) {
       this.flash(this.errorText(err), false);
