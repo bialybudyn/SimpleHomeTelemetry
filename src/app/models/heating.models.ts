@@ -177,3 +177,34 @@ export function newHeatingController(): HeatingController {
     pricePerKwh: 0.3,
   };
 }
+
+/**
+ * Tryb „Kominek” (kominek z wężownicą grzeje wodę w instalacji): na wybrany czas wszystkie
+ * termostaty/głowice dostają jedną temperaturę, a piec gazowy może stać (ochrona przed zamarzaniem
+ * działa dalej). Po końcu głowice wracają do nastaw sprzed włączenia.
+ */
+export interface FireplaceDevice {
+  id: string;
+  name: string;
+  /** Nastawa i tryb sprzed włączenia — przywracane po końcu. */
+  previousSetpoint: number | null;
+  previousMode: string | null;
+}
+
+export interface FireplaceMode {
+  active: boolean;
+  temp: number;
+  /** Koniec trybu (ISO). */
+  until: string | null;
+  startedAt: string | null;
+  /** Wstrzymaj piec gazowy na czas kominka. */
+  pauseBoiler: boolean;
+  devices: FireplaceDevice[];
+}
+
+export const FIREPLACE_OFF: FireplaceMode = { active: false, temp: 22, until: null, startedAt: null, pauseBoiler: true, devices: [] };
+
+/** Gotowe czasy trwania trybu kominka (godziny). */
+export const FIREPLACE_HOURS = [1, 2, 3, 4, 6, 8, 12];
+/** Najdłużej (godziny) — dłużej to już nie „palenie w kominku”, tylko zapomniany tryb. */
+export const FIREPLACE_MAX_HOURS = 24;

@@ -1,0 +1,222 @@
+import type { Notifier } from '../notifications';
+import type { Device } from '../../app/models/telemetry.models';
+import { OnvifPtz, targetFromRtsp, type OnvifEvent } from './onvif';
+import type { CameraConfig, CctvService } from './service';
+
+/**
+ * Alarm „kamera wykryła osobę”. Wykrywa sama kamera (Sonoff CAM-PT2: zdarzenie ONVIF
+ * tns1:RuleEngine/MyRuleDetector/PeopleDetect) — serwer tylko słucha jej zdarzeń przez
+ * subskrypcję PullPoint i na przejściu „brak osoby → osoba” podnosi zwykły alarm panelu
+ * (czerwony baner, dźwięk, e-mail/Telegram/push) i zapamiętuje klatkę z tej chwili.
+ */
+
+/** Tematy wykrycia osoby u różnych producentów (Sonoff/Reolink PeopleDetect, Tapo People, Hikvision Human…). */
+export const PERSON_TOPIC = /people|person|human/i;
+
+const SUBSCRIPTION_TTL_SEC = 120;
+const RENEW_EVERY_MS = 60_000;
+const PULL_WAIT_SEC = 10;
+const RETRY_MS = 30_000;
+const CONFIG_CHECK_MS = 30_000;
+/** Kolejne wykrycia tej samej kamery częściej niż co tyle nie robią nowego zdjęcia. */
+const SNAPSHOT_EVERY_MS = 30_000;
+
+export const PERSON_ALARM_TYPE = 'person_detected';
+
+/** Urządzenie-pseudonim kamery w alarmach i powiadomieniach. */
+export const cameraAlarmId = (cameraId: string) => `cctv:${cameraId}`;
+
+export interface PersonSnapshot {
+  camera_id: string;
+  detected_at: string;
+  jpeg: Buffer;
+}
+
+/** Czy chwila mieści się w godzinach czuwania (puste = całą dobę; obsługa przejścia przez północ). */
+export function inAlarmHours(from: string | undefined, to: string | undefined, now: Date): boolean {
+  if (!from || !to) return true;
+  const min = (t: string) => {
+    const [h, m] = t.split(':').map(Number);
+    return h * 60 + m;
+  };
+  const cur = now.getHours() * 60 + now.getMinutes();
+  const f = min(from);
+  const t = min(to);
+  return f <= t ? cur >= f && cur < t : cur >= f || cur < t;
+}
+
+type EventSource = Pick<OnvifPtz, 'subscribeEvents' | 'pullEvents' | 'renewEvents' | 'unsubscribeEvents'>;
+
+export interface PersonAlarmOptions {
+  /** Klient zdarzeń dla kamery (podmienialny w testach). */
+  client?: (cam: CameraConfig) => EventSource | null;
+  retryMs?: number;
+  now?: () => Date;
+}
+
+class Watcher {
+  stopped = false;
+  private prev = new Map<string, boolean | null>();
+  private wake: (() => void) | null = null;
+
+  constructor(
+    readonly key: string,
+    private readonly cam: CameraConfig,
+    private readonly client: EventSource,
+    private readonly onPerson: (cam: CameraConfig) => void,
+    private readonly retryMs: number,
+  ) {}
+
+  stop(): void {
+    this.stopped = true;
+    this.wake?.();
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const t = setTimeout(done, ms);
+      t.unref?.();
+      const self = this;
+      function done() {
+        clearTimeout(t);
+        self.wake = null;
+        resolve();
+      }
+      this.wake = done;
+    });
+  }
+
+  async run(): Promise<void> {
+    let failing = false;
+    while (!this.stopped) {
+      let sub: string | null = null;
+      try {
+        sub = await this.client.subscribeEvents(SUBSCRIPTION_TTL_SEC);
+        if (failing) console.log(`[CCTV] ${this.cam.name}: znów odbieram zdarzenia kamery`);
+        else console.log(`[CCTV] ${this.cam.name}: czuwanie — wykrywanie osób przez kamerę`);
+        failing = false;
+        let renewed = Date.now();
+        let baseline = true; // pierwsza paczka to stan bieżący, nie nowe wykrycie
+        while (!this.stopped) {
+          if (Date.now() - renewed >= RENEW_EVERY_MS) {
+            await this.client.renewEvents(sub, SUBSCRIPTION_TTL_SEC);
+            renewed = Date.now();
+          }
+          const events = await this.client.pullEvents(sub, PULL_WAIT_SEC);
+          this.handle(events, baseline);
+          baseline = false;
+        }
+      } catch (err) {
+        if (this.stopped) break;
+        if (!failing) console.warn(`[CCTV] ${this.cam.name}: zdarzenia kamery niedostępne (${err instanceof Error ? err.message : err}); ponawiam co ${Math.round(this.retryMs / 1000)} s`);
+        failing = true;
+      } finally {
+        if (sub && this.stopped) await this.client.unsubscribeEvents(sub).catch(() => undefined);
+      }
+      if (!this.stopped) await this.sleep(this.retryMs);
+    }
+  }
+
+  /** Alarm na przejściu w „osoba jest” (stan w każdym temacie osobno). */
+  handle(events: OnvifEvent[], baseline: boolean): void {
+    for (const e of events) {
+      if (!PERSON_TOPIC.test(e.topic) || e.state === null) continue;
+      const was = this.prev.get(e.topic);
+      this.prev.set(e.topic, e.state);
+      if (e.state && was !== true && !baseline) this.onPerson(this.cam);
+    }
+  }
+}
+
+export class PersonAlarms {
+  private readonly watchers = new Map<string, Watcher>();
+  private readonly snapshots = new Map<string, PersonSnapshot>();
+  private readonly lastSnapshotAt = new Map<string, number>();
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private readonly makeClient: (cam: CameraConfig) => EventSource | null;
+  private readonly retryMs: number;
+  private readonly now: () => Date;
+
+  constructor(
+    private readonly cctv: Pick<CctvService, 'configsWithSecrets' | 'snapshot'>,
+    private readonly notifier: Pick<Notifier, 'alarm'>,
+    options: PersonAlarmOptions = {},
+  ) {
+    this.makeClient =
+      options.client ??
+      ((cam) => {
+        const t = targetFromRtsp(cam.url, cam.onvif_port ?? 80);
+        return t ? new OnvifPtz(t, 8000) : null;
+      });
+    this.retryMs = options.retryMs ?? RETRY_MS;
+    this.now = options.now ?? (() => new Date());
+  }
+
+  start(): void {
+    this.sync();
+    this.timer = setInterval(() => this.sync(), CONFIG_CHECK_MS);
+    this.timer.unref?.();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    for (const w of this.watchers.values()) w.stop();
+    this.watchers.clear();
+  }
+
+  /** Uruchamia nasłuch dla kamer z włączonym alarmem, zatrzymuje dla pozostałych (zmiana ustawień). */
+  sync(): void {
+    const wanted = new Map<string, CameraConfig>();
+    for (const c of this.cctv.configsWithSecrets()) if (c.enabled && c.person_alarm) wanted.set(c.id, c);
+    for (const [id, w] of this.watchers) {
+      const c = wanted.get(id);
+      if (!c || w.key !== watchKey(c)) {
+        w.stop();
+        this.watchers.delete(id);
+      }
+    }
+    for (const [id, c] of wanted) {
+      if (this.watchers.has(id)) continue;
+      const client = this.makeClient(c);
+      if (!client) continue;
+      const w = new Watcher(watchKey(c), c, client, (cam) => this.onPerson(cam.id), this.retryMs);
+      this.watchers.set(id, w);
+      void w.run();
+    }
+    for (const id of [...this.snapshots.keys()]) if (!this.cctv.configsWithSecrets().some((c) => c.id === id)) this.snapshots.delete(id);
+  }
+
+  snapshot(cameraId: string): PersonSnapshot | undefined {
+    return this.snapshots.get(cameraId);
+  }
+
+  /** Wywoływane przy wykryciu (publiczne dla testów). */
+  onPerson(cameraId: string): void {
+    // Ustawienia czytane na nowo: godziny czuwania mogły się zmienić bez restartu nasłuchu
+    const cam = this.cctv.configsWithSecrets().find((c) => c.id === cameraId);
+    if (!cam?.person_alarm) return;
+    const now = this.now();
+    console.log(`[CCTV] ${cam.name}: kamera wykryła osobę`);
+    if (!inAlarmHours(cam.person_alarm_from, cam.person_alarm_to, now)) return;
+    const dev = { ieee_address: cameraAlarmId(cam.id), friendly_name: cam.name } as Device;
+    this.notifier.alarm(dev, PERSON_ALARM_TYPE, 'Kamera wykryła osobę.');
+    void this.capture(cam.id, now);
+  }
+
+  private async capture(cameraId: string, at: Date): Promise<void> {
+    if (at.getTime() - (this.lastSnapshotAt.get(cameraId) ?? 0) < SNAPSHOT_EVERY_MS) return;
+    this.lastSnapshotAt.set(cameraId, at.getTime());
+    try {
+      const res = await this.cctv.snapshot(cameraId);
+      if ('frame' in res) this.snapshots.set(cameraId, { camera_id: cameraId, detected_at: at.toISOString(), jpeg: res.frame });
+      else console.warn(`[CCTV] Zdjęcie przy wykryciu osoby nieudane: ${res.error}`);
+    } catch (err) {
+      console.warn('[CCTV] Zdjęcie przy wykryciu osoby nieudane:', err);
+    }
+  }
+}
+
+function watchKey(c: CameraConfig): string {
+  return `${c.url}|${c.onvif_port ?? 80}`;
+}

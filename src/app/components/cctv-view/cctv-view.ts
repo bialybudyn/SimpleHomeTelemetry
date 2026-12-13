@@ -27,6 +27,9 @@ interface Draft {
   enabled: boolean;
   /** Obrót przez ONVIF; undefined = wykryj automatycznie po zapisaniu. */
   ptz?: boolean;
+  person_alarm?: boolean;
+  person_alarm_from?: string;
+  person_alarm_to?: string;
 }
 
 const SLOTS = 9;
@@ -126,6 +129,28 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
                   </span>
                 </span>
               </label>
+              <div class="rounded-lg border border-slate-800 p-2.5 space-y-2">
+                <label class="flex items-start gap-2 text-slate-300">
+                  <input type="checkbox" class="accent-rose-500 mt-0.5" [checked]="draft().person_alarm === true" (change)="patch({ person_alarm: $any($event.target).checked })" />
+                  <span>
+                    Alarm, gdy kamera wykryje osobę
+                    <span class="block text-[11px] text-slate-500">
+                      Wykrywa sama kamera (ONVIF, np. Sonoff „wykrywanie ludzi” — włącz je w aplikacji eWeLink). Panel podnosi alarm: baner, dźwięk, powiadomienia i zdjęcie z tej chwili.
+                    </span>
+                  </span>
+                </label>
+                @if (draft().person_alarm) {
+                  <div class="flex flex-wrap items-center gap-2 pl-6 text-slate-300">
+                    <span class="text-[11px] text-slate-400">Czuwanie</span>
+                    <input type="time" [value]="draft().person_alarm_from ?? ''" (input)="patch({ person_alarm_from: $any($event.target).value })" aria-label="Czuwanie od"
+                      class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+                    <span class="text-[11px] text-slate-400">do</span>
+                    <input type="time" [value]="draft().person_alarm_to ?? ''" (input)="patch({ person_alarm_to: $any($event.target).value })" aria-label="Czuwanie do"
+                      class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+                    <span class="text-[11px] text-slate-500 basis-full">Puste = całą dobę. Np. 22:00–06:00 tylko w nocy.</span>
+                  </div>
+                }
+              </div>
               <details class="text-slate-400">
                 <summary class="cursor-pointer">Typowe adresy RTSP</summary>
                 <ul class="mt-2 space-y-1 font-mono text-[11px] text-slate-500">
@@ -361,7 +386,10 @@ export class CctvView implements OnDestroy {
   }
 
   edit(c: Camera): void {
-    this.draft.set({ id: c.id, name: c.name, url: c.url, sub_url: c.sub_url, enabled: c.enabled, ptz: c.ptz });
+    this.draft.set({
+      id: c.id, name: c.name, url: c.url, sub_url: c.sub_url, enabled: c.enabled, ptz: c.ptz,
+      person_alarm: c.person_alarm, person_alarm_from: c.person_alarm_from, person_alarm_to: c.person_alarm_to,
+    });
     this.testImage.set(null);
   }
 
@@ -376,7 +404,10 @@ export class CctvView implements OnDestroy {
 
   async saveDraft(): Promise<void> {
     const d = this.draft();
-    const body = { name: d.name, url: d.url, sub_url: d.sub_url, enabled: d.enabled, ...(d.ptz !== undefined ? { ptz: d.ptz } : {}) };
+    const body = {
+      name: d.name, url: d.url, sub_url: d.sub_url, enabled: d.enabled, ...(d.ptz !== undefined ? { ptz: d.ptz } : {}),
+      person_alarm: d.person_alarm === true, person_alarm_from: d.person_alarm_from ?? '', person_alarm_to: d.person_alarm_to ?? '',
+    };
     this.busy.set(true);
     try {
       const req = d.id

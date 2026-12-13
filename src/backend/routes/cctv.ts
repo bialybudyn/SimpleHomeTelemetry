@@ -21,6 +21,7 @@ export function cctvRouter(b: Backend): Router {
   r.post('/api/cctv/cameras', (req, res) => {
     try {
       const camera = cctv.add(req.body ?? {});
+      b.personAlarms.sync(); // alarm wykrycia osoby: nasłuch od razu, nie po 30 s
       b.registry.audit('control', AUDIT_DEVICE, `CCTV: dodano kamerę „${camera.name}”`);
       res.json({ success: true, camera, cameras: cctv.cameras() });
     } catch (err) {
@@ -31,6 +32,7 @@ export function cctvRouter(b: Backend): Router {
   r.put('/api/cctv/cameras/:id', (req, res) => {
     try {
       const camera = cctv.update(req.params['id'], req.body ?? {});
+      b.personAlarms.sync(); // alarm wykrycia osoby: nasłuch od razu, nie po 30 s
       b.registry.audit('control', AUDIT_DEVICE, `CCTV: zmieniono kamerę „${camera.name}”`);
       res.json({ success: true, camera, cameras: cctv.cameras() });
     } catch (err) {
@@ -42,6 +44,7 @@ export function cctvRouter(b: Backend): Router {
     const cam = cctv.cameras().find((c) => c.id === req.params['id']);
     cctv.remove(req.params['id']);
     b.motionSnapshots.forget(req.params['id']);
+    b.personAlarms.sync();
     if (cam) b.registry.audit('control', AUDIT_DEVICE, `CCTV: usunięto kamerę „${cam.name}”`);
     res.json({ success: true, cameras: cctv.cameras() });
   });
@@ -59,6 +62,16 @@ export function cctvRouter(b: Backend): Router {
   r.get('/api/cctv/cameras/:id/motion-snapshot', (req, res) => {
     const shot = b.motionSnapshots.get(req.params['id']);
     if (!shot) return void res.status(404).json({ success: false, message: 'Brak klatki z wykrycia ruchu.' });
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Detected-At', shot.detected_at);
+    res.end(shot.jpeg);
+  });
+
+  /** Klatka z chwili, gdy kamera wykryła osobę (ostatnia; tylko w pamięci serwera). */
+  r.get('/api/cctv/cameras/:id/person-snapshot', (req, res) => {
+    const shot = b.personAlarms.snapshot(req.params['id']);
+    if (!shot) return void res.status(404).json({ success: false, message: 'Brak zdjęcia z wykrycia osoby.' });
     res.setHeader('Content-Type', 'image/jpeg');
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Detected-At', shot.detected_at);

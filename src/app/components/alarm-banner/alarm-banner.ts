@@ -9,6 +9,7 @@ const TYPE_INFO: Record<string, { label: string; icon: string }> = {
   contact_opened: { label: 'Otwarcie', icon: 'sensor_door' },
   temp_low: { label: 'Za zimno', icon: 'ac_unit' },
   temp_high: { label: 'Za gorąco', icon: 'thermostat' },
+  person_detected: { label: 'Osoba', icon: 'person' },
 };
 
 /**
@@ -68,7 +69,11 @@ const TYPE_INFO: Record<string, { label: string; icon: string }> = {
                         <span class="ml-1 px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] font-black align-middle">×{{ a.count }}</span>
                       }
                     </div>
-                    <div class="text-xs text-red-100/90 break-words">{{ a.message }} <span class="font-mono text-red-200/80">{{ time(a.timestamp) }}</span></div>
+                    <div class="text-xs text-red-100/90 break-words">{{ a.message }} <span class="font-mono text-red-200/80">{{ time(a.timestamp) }}</span>
+                      @if (cameraOf(a); as cam) {
+                        <a [href]="'/api/cctv/cameras/' + cam + '/person-snapshot'" target="_blank" rel="noopener" class="ml-1 underline font-bold text-white">Zdjęcie</a>
+                      }
+                    </div>
                   </div>
                 </div>
                 <button
@@ -122,6 +127,11 @@ export class AlarmBanner {
   time(ts: string): string {
     const d = new Date(ts);
     return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  /** Alarm z kamery (wykrycie osoby): id kamery do zdjęcia z chwili wykrycia. */
+  cameraOf(a: ActiveAlarm): string | null {
+    return a.type === 'person_detected' && a.device_ieee.startsWith('cctv:') ? encodeURIComponent(a.device_ieee.slice(5)) : null;
   }
 
   ack(a: ActiveAlarm): void {

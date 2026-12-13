@@ -29,6 +29,11 @@ export interface CameraConfig {
   ptz?: boolean;
   /** Port usługi ONVIF znaleziony przy wykrywaniu (domyślnie 80). */
   onvif_port?: number;
+  /** Alarm, gdy kamera sama wykryje osobę (zdarzenia ONVIF, np. PeopleDetect w Sonoff). */
+  person_alarm?: boolean;
+  /** Czuwanie tylko w tych godzinach (HH:MM); oba puste = całą dobę. Przez północ też działa. */
+  person_alarm_from?: string;
+  person_alarm_to?: string;
 }
 
 /** Kamera bez haseł w adresach — tak wychodzi do przeglądarki. */
@@ -362,6 +367,11 @@ export class CctvService {
     return this.load().map((c) => ({ ...c, url: maskUrl(c.url), sub_url: maskUrl(c.sub_url) }));
   }
 
+  /** Konfiguracja z hasłami — tylko do użytku na serwerze (połączenia z kamerami), nigdy do przeglądarki. */
+  configsWithSecrets(): CameraConfig[] {
+    return this.load();
+  }
+
   private find(id: string): CameraConfig | undefined {
     return this.load().find((c) => c.id === id);
   }
@@ -375,6 +385,17 @@ export class CctvService {
     const sameUrl = stored?.url === url;
     const ptz = typeof input.ptz === 'boolean' ? input.ptz : sameUrl ? stored?.ptz : undefined;
     const onvif_port = sameUrl ? stored?.onvif_port : undefined;
+    const person_alarm = typeof input.person_alarm === 'boolean' ? input.person_alarm : stored?.person_alarm;
+    const hhmm = (v: unknown, fb: string | undefined) => {
+      if (v === undefined) return fb ?? '';
+      const t = String(v ?? '').trim();
+      if (!t) return '';
+      if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(t)) throw new CctvValidationError('Godziny czuwania w formacie GG:MM.');
+      return t.padStart(5, '0');
+    };
+    const from = hhmm(input.person_alarm_from, stored?.person_alarm_from);
+    const to = hhmm(input.person_alarm_to, stored?.person_alarm_to);
+    if (Boolean(from) !== Boolean(to)) throw new CctvValidationError('Podaj obie godziny czuwania albo żadnej.');
     return {
       id: stored?.id ?? randomUUID(),
       name,
@@ -383,6 +404,8 @@ export class CctvService {
       enabled: input.enabled ?? stored?.enabled ?? true,
       ...(ptz !== undefined ? { ptz } : {}),
       ...(onvif_port ? { onvif_port } : {}),
+      ...(person_alarm !== undefined ? { person_alarm } : {}),
+      ...(from ? { person_alarm_from: from, person_alarm_to: to } : {}),
     };
   }
 

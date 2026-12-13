@@ -13,6 +13,10 @@ export interface CctvCamera {
   /** Kamera obrotowa (ONVIF PTZ). */
   ptz?: boolean;
   onvif_port?: number;
+  /** Alarm, gdy kamera wykryje osobę; czuwanie w godzinach od–do (puste = cała doba). */
+  person_alarm?: boolean;
+  person_alarm_from?: string;
+  person_alarm_to?: string;
 }
 
 /** Lista kamer CCTV wspólna dla Pulpitu (przypisanie do czujników ruchu) i okienek podglądu. */

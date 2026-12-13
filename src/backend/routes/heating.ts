@@ -38,7 +38,32 @@ export function heatingRouter(b: Backend): Router {
 
   // --- Piec ---
   r.get('/api/heating', (_req, res) => {
-    res.json({ controllers: heating.list(), statuses: heating.statuses() });
+    res.json({ controllers: heating.list(), statuses: heating.statuses(), fireplace: heating.fireplace() });
+  });
+
+  // --- Kominek (przed /:id, żeby „fireplace” nie było brane za id pieca) ---
+  r.get('/api/heating/fireplace', (_req, res) => {
+    res.json({ success: true, fireplace: heating.fireplace() });
+  });
+
+  r.post('/api/heating/fireplace', async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      const fireplace = await heating.startFireplace({
+        temp: Number(body['temp']),
+        minutes: Number(body['minutes']),
+        ...(typeof body['pauseBoiler'] === 'boolean' ? { pauseBoiler: body['pauseBoiler'] } : {}),
+      });
+      res.json({ success: true, fireplace, statuses: heating.statuses() });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(err instanceof RangeError ? 400 : 500).json({ success: false, message });
+    }
+  });
+
+  r.delete('/api/heating/fireplace', async (_req, res) => {
+    const fireplace = await heating.stopFireplace();
+    res.json({ success: true, fireplace, statuses: heating.statuses() });
   });
 
   r.post('/api/heating', async (req, res) => {

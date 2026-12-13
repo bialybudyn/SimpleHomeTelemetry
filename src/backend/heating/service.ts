@@ -11,7 +11,8 @@ import type { EventBus } from '../events';
 import type { Notifier } from '../notifications';
 import type { DeviceRegistry } from '../registry';
 import type { Device } from '../../app/models/telemetry.models';
-import type { HeatingController, HeatingDayStat, HeatingStatus } from '../../app/models/heating.models';
+import type { FireplaceMode, HeatingController, HeatingDayStat, HeatingStatus } from '../../app/models/heating.models';
+import { FIREPLACE_MAX_HOURS, FIREPLACE_OFF } from '../../app/models/heating.models';
 import { aggregateTemps, decide, nextScheduleChange, splitOnTimeByDay, updateHeatRate } from './logic';
 
 const TICK_MS = 30_000;
@@ -19,6 +20,8 @@ const TICK_MS = 30_000;
 const RESEND_MS = 60_000;
 const OUTDOOR_REFRESH_MS = 15 * 60_000;
 const DEFAULT_HEAT_RATE = 1;
+/** Kominek: głowica, która nie przyjęła nastawy (albo ktoś ją zmienił), dostaje ją ponownie najwyżej co tyle. */
+const FIREPLACE_RESEND_MS = 5 * 60_000;
 
 export type OutdoorFetcher = () => Promise<number | null>;
 
@@ -47,6 +50,9 @@ const isOn = (dev: Device | undefined): boolean | null => {
   return s === 'ON' ? true : s === 'OFF' ? false : null;
 };
 
+const FIREPLACE_AUDIT = { ieee_address: 'heating', friendly_name: 'Kominek' };
+const hhmm = (iso: string): string => new Date(iso).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+
 export class HeatingService {
   private controllers: HeatingController[];
   private learned: Record<string, number>;
@@ -56,6 +62,8 @@ export class HeatingService {
   private pending: ReturnType<typeof setTimeout> | null = null;
   private outdoor: { value: number | null; at: number } = { value: null, at: 0 };
   private chain: Promise<void> = Promise.resolve();
+  private fireplaceState: FireplaceMode;
+  private readonly fireplaceSent = new Map<string, number>();
 
   constructor(
     private readonly db: Db,
@@ -68,6 +76,123 @@ export class HeatingService {
     const list = this.db.getSetting<HeatingController[]>('heating.controllers', []);
     this.controllers = Array.isArray(list) ? list : [];
     this.learned = this.db.getSetting<Record<string, number>>('heating.learned', {});
+    this.fireplaceState = { ...FIREPLACE_OFF, ...this.db.getSetting<Partial<FireplaceMode>>('heating.fireplace', {}) };
+  }
+
+  // --- tryb „Kominek” ---
+
+  fireplace(): FireplaceMode {
+    return this.fireplaceState;
+  }
+
+  private fireplaceActive(now = this.clock()): boolean {
+    const f = this.fireplaceState;
+    return f.active && !!f.until && Date.parse(f.until) > now.getTime();
+  }
+
+  /** Termostaty i głowice: wszystko, co ma nastawę temperatury. */
+  private thermostats(): Device[] {
+    return this.registry.all().filter((d) => !d.is_deleted && typeof d.current_heating_setpoint === 'number');
+  }
+
+  /**
+   * Włącza (albo przedłuża / zmienia) tryb kominka. Nastawy sprzed włączenia zapamiętane przy
+   * pierwszym włączeniu — przedłużenie ich nie nadpisuje.
+   */
+  startFireplace(opts: { temp: number; minutes: number; pauseBoiler?: boolean }): Promise<FireplaceMode> {
+    return this.serial(async () => {
+      const temp = Math.round(Number(opts.temp) * 2) / 2;
+      const minutes = Math.round(Number(opts.minutes));
+      if (!Number.isFinite(temp) || temp < 5 || temp > 30) throw new RangeError('Temperatura kominka: od 5 do 30°C.');
+      if (!Number.isFinite(minutes) || minutes < 15 || minutes > FIREPLACE_MAX_HOURS * 60) throw new RangeError(`Czas kominka: od 15 min do ${FIREPLACE_MAX_HOURS} h.`);
+      const now = this.clock();
+      const prev = this.fireplaceActive(now) ? this.fireplaceState : null;
+      const known = new Map((prev?.devices ?? []).map((d) => [d.id, d]));
+      const devices = this.thermostats().map(
+        (d) =>
+          known.get(d.ieee_address) ?? {
+            id: d.ieee_address,
+            name: d.friendly_name,
+            previousSetpoint: typeof d.current_heating_setpoint === 'number' ? d.current_heating_setpoint : null,
+            previousMode: typeof d.system_mode === 'string' ? d.system_mode : null,
+          },
+      );
+      if (devices.length === 0) throw new RangeError('Nie ma żadnych termostatów ani głowic z nastawą temperatury.');
+      this.fireplaceState = {
+        active: true,
+        temp,
+        until: new Date(now.getTime() + minutes * 60_000).toISOString(),
+        startedAt: prev?.startedAt ?? now.toISOString(),
+        pauseBoiler: opts.pauseBoiler ?? prev?.pauseBoiler ?? true,
+        devices,
+      };
+      this.db.setSetting('heating.fireplace', this.fireplaceState);
+      this.fireplaceSent.clear();
+      await this.applyFireplace(now);
+      this.registry.audit('control', FIREPLACE_AUDIT, `Kominek: ${temp}°C do ${hhmm(this.fireplaceState.until!)} na ${devices.length} termostatach${this.fireplaceState.pauseBoiler ? ', piec wstrzymany' : ''}`);
+      for (const c of this.controllers) if (c.enabled) await this.evaluateNow(c);
+      return this.fireplaceState;
+    });
+  }
+
+  stopFireplace(): Promise<FireplaceMode> {
+    return this.serial(async () => {
+      await this.endFireplace('wyłączony ręcznie');
+      for (const c of this.controllers) if (c.enabled) await this.evaluateNow(c);
+      return this.fireplaceState;
+    });
+  }
+
+  /** Nastawa kominka na każdej głowicy; brakujące / zmienione — ponownie, najwyżej co FIREPLACE_RESEND_MS. */
+  private async applyFireplace(now: Date): Promise<void> {
+    const f = this.fireplaceState;
+    for (const fd of f.devices) {
+      const dev = this.registry.get(fd.id);
+      const driver = dev ? this.registry.driverFor(dev) : undefined;
+      if (!dev || !driver || dev.available === false) continue;
+      const okSetpoint = dev.current_heating_setpoint === f.temp;
+      const okMode = dev.system_mode !== 'off';
+      if (okSetpoint && okMode) continue;
+      if (now.getTime() - (this.fireplaceSent.get(fd.id) ?? 0) < FIREPLACE_RESEND_MS) continue;
+      this.fireplaceSent.set(fd.id, now.getTime());
+      const command: Record<string, unknown> = { current_heating_setpoint: f.temp };
+      if (!okMode) command['system_mode'] = 'heat'; // wyłączona głowica nie wpuści ciepła z kominka
+      const res = await driver.sendCommand(dev, command).catch((e: unknown) => ({ success: false, message: String(e) }));
+      if (!res.success) this.registry.audit('warning', dev, `Kominek: ${JSON.stringify(command)} → ${res.message}`);
+    }
+  }
+
+  /** Koniec kominka: głowice wracają do nastaw sprzed włączenia, regulatory przejmują sterowanie. */
+  private async endFireplace(why: string): Promise<void> {
+    const f = this.fireplaceState;
+    if (!f.active) return;
+    this.fireplaceState = { ...FIREPLACE_OFF, temp: f.temp, pauseBoiler: f.pauseBoiler };
+    this.db.setSetting('heating.fireplace', this.fireplaceState);
+    this.fireplaceSent.clear();
+    for (const fd of f.devices) {
+      const dev = this.registry.get(fd.id);
+      const driver = dev ? this.registry.driverFor(dev) : undefined;
+      if (!dev || !driver) continue;
+      const command: Record<string, unknown> = {};
+      if (fd.previousSetpoint !== null) command['current_heating_setpoint'] = fd.previousSetpoint;
+      if (fd.previousMode === 'off') command['system_mode'] = 'off';
+      if (Object.keys(command).length === 0) continue;
+      const res = await driver.sendCommand(dev, command).catch((e: unknown) => ({ success: false, message: String(e) }));
+      if (!res.success) this.registry.audit('warning', dev, `Kominek (powrót nastaw): ${JSON.stringify(command)} → ${res.message}`);
+    }
+    // Regulatory z synchronizacją głowic wyślą swoje nastawy od nowa
+    for (const r of this.rt.values()) r.trvSent.clear();
+    this.registry.audit('control', FIREPLACE_AUDIT, `Kominek: koniec (${why}) — termostaty wróciły do poprzednich nastaw`);
+  }
+
+  private async fireplaceTick(now: Date): Promise<void> {
+    if (!this.fireplaceState.active) return;
+    if (!this.fireplaceActive(now)) {
+      await this.endFireplace('minął czas');
+      this.notifier.system('heating', 'info', 'Kominek', 'Tryb kominka zakończony — termostaty wróciły do poprzednich nastaw.');
+      return;
+    }
+    await this.applyFireplace(now);
   }
 
   // --- CRUD ---
@@ -230,6 +355,7 @@ export class HeatingService {
 
   evaluateAll(): Promise<void> {
     return this.serial(async () => {
+      await this.fireplaceTick(this.clock());
       for (const c of this.controllers) {
         if (c.enabled) await this.evaluateNow(c);
       }
@@ -284,7 +410,7 @@ export class HeatingService {
       r.relayOn = relayOn;
     }
 
-    const d = decide({
+    let d = decide({
       controller: c,
       now,
       temp,
@@ -295,8 +421,13 @@ export class HeatingService {
       heatRate: this.heatRate(c.id),
     });
 
+    const fireplace = this.fireplaceActive(now);
+    // Kominek grzeje wodę: piec stoi (poza ochroną przed zamarzaniem), głowice mają nastawę kominka
+    if (fireplace && this.fireplaceState.pauseBoiler && !d.reason.startsWith('ochrona przed zamarzaniem')) {
+      d = { ...d, demand: false, reason: `kominek do ${hhmm(this.fireplaceState.until!)} — piec wstrzymany` };
+    }
     const waitingSec = await this.applyDecision(c, r, d.demand, relayOn, nowMs);
-    if (c.syncTrvSetpoints) await this.syncTrvs(c, r, d.target ?? c.frostTemp);
+    if (c.syncTrvSetpoints && !fireplace) await this.syncTrvs(c, r, d.target ?? c.frostTemp);
     this.checkAlerts(c, r, { temp, relayOn, sensorFailure: d.sensorFailure, nowMs, anySensors: c.sensorIds.length > 0 });
 
     const next = c.mode === 'auto' && !c.vacationUntil ? nextScheduleChange(c.schedule, now) : null;

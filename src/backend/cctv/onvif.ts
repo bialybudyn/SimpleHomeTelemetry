@@ -26,6 +26,28 @@ export interface PtzRange {
   tiltMax: number;
 }
 
+/** Zdarzenie ONVIF: temat (np. tns1:RuleEngine/MyRuleDetector/PeopleDetect) i stan. */
+export interface OnvifEvent {
+  topic: string;
+  state: boolean | null;
+}
+
+/** Zdarzenia z odpowiedzi PullMessages: temat i wartość State/IsMotion/IsPeople. */
+export function parseEvents(xml: string): OnvifEvent[] {
+  const out: OnvifEvent[] = [];
+  for (const msg of xmlAll(xml, 'NotificationMessage')) {
+    const inner = msg.split('\u0000')[1];
+    const topic = (xmlText(inner, 'Topic') ?? '').trim();
+    if (!topic) continue;
+    const data = xmlAll(inner, 'Data')[0]?.split('\u0000')[1] ?? '';
+    const m = /<(?:[\w-]+:)?SimpleItem\b[^>]*\bName="(?:State|IsMotion|IsPeople|IsHuman)"[^>]*\bValue="([^"]*)"/i.exec(data)
+      ?? /<(?:[\w-]+:)?SimpleItem\b[^>]*\bValue="([^"]*)"[^>]*\bName="(?:State|IsMotion|IsPeople|IsHuman)"/i.exec(data);
+    const v = m?.[1]?.toLowerCase();
+    out.push({ topic, state: v === 'true' || v === '1' ? true : v === 'false' || v === '0' ? false : null });
+  }
+  return out;
+}
+
 export class OnvifError extends Error {
   constructor(
     message: string,
@@ -38,6 +60,7 @@ export class OnvifError extends Error {
 const NS_DEVICE = 'http://www.onvif.org/ver10/device/wsdl';
 const NS_MEDIA = 'http://www.onvif.org/ver10/media/wsdl';
 const NS_PTZ = 'http://www.onvif.org/ver20/ptz/wsdl';
+const NS_EVENTS = 'http://www.onvif.org/ver10/events/wsdl';
 
 /** Typowe porty usługi ONVIF: 80 (większość), 8000 (Hikvision/Dahua starsze), 2020 (Tapo), 8899. */
 export const ONVIF_PORTS = [80, 8000, 2020, 8899, 8080];
@@ -109,6 +132,7 @@ const clampUnit = (v: number) => Math.max(-1, Math.min(1, Number.isFinite(v) ? v
 
 export class OnvifPtz {
   private ptzUrl: string | null = null;
+  private eventsUrl: string | null = null;
   private profile: string | null = null;
   /** Różnica zegara kamery względem serwera — kamery odrzucają token z „przyszłości/przeszłości”. */
   private clockOffsetMs = 0;
@@ -124,9 +148,12 @@ export class OnvifPtz {
     return `http://${this.target.host}${this.target.port === 80 ? '' : `:${this.target.port}`}`;
   }
 
-  private async soap(url: string, body: string, auth = true): Promise<string> {
+  private async soap(url: string, body: string, auth = true, opts: { timeoutMs?: number; to?: string } = {}): Promise<string> {
     const created = new Date(Date.now() + this.clockOffsetMs).toISOString().replace(/\.\d+Z$/, 'Z');
-    const header = auth && this.target.user ? `<s:Header>${wsSecurity(this.target.user, this.target.pass, created, randomBytes(16))}</s:Header>` : '';
+    const security = auth && this.target.user ? wsSecurity(this.target.user, this.target.pass, created, randomBytes(16)) : '';
+    // Subskrypcja zdarzeń: część kamer rozpoznaje ją po nagłówku WS-Addressing „To”
+    const to = opts.to ? `<wsa:To xmlns:wsa="http://www.w3.org/2005/08/addressing">${xmlEscape(opts.to)}</wsa:To>` : '';
+    const header = security || to ? `<s:Header>${security}${to}</s:Header>` : '';
     const env =
       '<?xml version="1.0" encoding="UTF-8"?>' +
       '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tt="http://www.onvif.org/ver10/schema">' +
@@ -137,7 +164,7 @@ export class OnvifPtz {
         method: 'POST',
         headers: { 'Content-Type': 'application/soap+xml; charset=utf-8' },
         body: env,
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: AbortSignal.timeout(opts.timeoutMs ?? this.timeoutMs),
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -176,6 +203,7 @@ export class OnvifPtz {
           if (!ns || !addr) continue;
           if (ns === NS_MEDIA) mediaUrl = addr;
           if (ns === NS_PTZ) this.ptzUrl = addr;
+          if (ns === NS_EVENTS) this.eventsUrl = addr;
         }
       } catch (err) {
         if (err instanceof OnvifError && err.status === 401) throw err;
@@ -206,6 +234,48 @@ export class OnvifPtz {
     } catch {
       return false;
     }
+  }
+
+  // --- zdarzenia (wykrywanie osób/ruchu przez kamerę) ---
+
+  /** Zakłada subskrypcję PullPoint; zwraca adres, z którego odbiera się zdarzenia. */
+  async subscribeEvents(ttlSec: number): Promise<string> {
+    await this.init();
+    const url = this.eventsUrl ?? `${this.base}/onvif/events_service`;
+    const x = await this.soap(url, `<CreatePullPointSubscription xmlns="${NS_EVENTS}"><InitialTerminationTime>PT${ttlSec}S</InitialTerminationTime></CreatePullPointSubscription>`);
+    const addr = xmlText(xmlAll(x, 'SubscriptionReference')[0]?.split('\u0000')[1] ?? '', 'Address');
+    if (!addr) throw new OnvifError('Kamera nie założyła subskrypcji zdarzeń.');
+    // Adres bywa podany jako localhost albo inny host — liczy się ścieżka na tej kamerze
+    try {
+      const u = new URL(addr);
+      return `${this.base}${u.pathname}${u.search}`;
+    } catch {
+      return addr;
+    }
+  }
+
+  /** Czeka na zdarzenia do waitSec sekund (long polling). */
+  async pullEvents(subscription: string, waitSec: number): Promise<OnvifEvent[]> {
+    const x = await this.soap(
+      subscription,
+      `<PullMessages xmlns="${NS_EVENTS}"><Timeout>PT${waitSec}S</Timeout><MessageLimit>32</MessageLimit></PullMessages>`,
+      true,
+      { timeoutMs: (waitSec + 10) * 1000, to: subscription },
+    );
+    return parseEvents(x);
+  }
+
+  async renewEvents(subscription: string, ttlSec: number): Promise<void> {
+    await this.soap(
+      subscription,
+      `<Renew xmlns="http://docs.oasis-open.org/wsn/b-2"><TerminationTime>PT${ttlSec}S</TerminationTime></Renew>`,
+      true,
+      { to: subscription },
+    );
+  }
+
+  async unsubscribeEvents(subscription: string): Promise<void> {
+    await this.soap(subscription, `<Unsubscribe xmlns="http://docs.oasis-open.org/wsn/b-2"/>`, true, { to: subscription, timeoutMs: 3000 });
   }
 
   /**

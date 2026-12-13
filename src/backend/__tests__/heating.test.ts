@@ -189,3 +189,71 @@ describe('piec: serwis', () => {
     expect(sent.at(-1)).toEqual({ state: 'OFF' });
   });
 });
+
+describe('piec: tryb Kominek', () => {
+  let b: Backend;
+  afterEach(() => {
+    b?.stop();
+    b?.db.close();
+  });
+
+  const trv = (ieee: string, name: string) => ({
+    ieee_address: ieee, type: 'EndDevice', friendly_name: name,
+    definition: { model: 'TRVZB', vendor: 'SONOFF', exposes: [{ type: 'climate', features: [
+      { type: 'numeric', property: 'occupied_heating_setpoint', access: 7 },
+      { type: 'enum', property: 'system_mode', access: 7, values: ['off', 'heat'] },
+      { type: 'numeric', property: 'local_temperature', access: 5 },
+    ] }] },
+  });
+
+  it('wszystkie głowice na temperaturę kominka, piec stoi, po czasie powrót nastaw', async () => {
+    b = createBackend(':memory:', { fetchOutdoor: async () => 5 });
+    const msg = (topic: string, payload: unknown) => b.z2m.handleMessage(`zigbee2mqtt/${topic}`, Buffer.from(JSON.stringify(payload)));
+    msg('bridge/devices', [relay, sensor('0xs1', 'Salon'), trv('0xt1', 'Termostat Salon'), trv('0xt2', 'Termostat Sypialnia')]);
+    const sent: string[] = [];
+    b.z2m.sendCommand = async (dev, cmd) => {
+      sent.push(`${dev.friendly_name} ${JSON.stringify(cmd)}`);
+      return { success: true, message: 'ok' };
+    };
+    const t0 = Date.now();
+    let now = new Date(t0);
+    const svc = new HeatingService(b.db, b.registry, b.notifier, b.events, async () => 5, () => now);
+    const c = svc.create({ ...newHeatingController(), id: 'h1', boilerId: '0xb', sensorIds: ['0xs1'], mode: 'manual', manualTemp: 21, minOnSec: 0, minOffSec: 0, heartbeat: false, sensorTimeoutMin: 600 });
+    const until = new Date(t0 + 2 * 3600_000);
+    const hhmm = until.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+    msg('Piec', { state: 'OFF' });
+    msg('Salon', { temperature: 19 });
+    msg('Termostat Salon', { occupied_heating_setpoint: 19, system_mode: 'heat' });
+    msg('Termostat Sypialnia', { occupied_heating_setpoint: 17, system_mode: 'off' });
+
+    await expect(svc.startFireplace({ temp: 40, minutes: 60 })).rejects.toThrow('od 5 do 30');
+    sent.length = 0;
+    const f = await svc.startFireplace({ temp: 23.5, minutes: 120 });
+    expect(f.until).toBe(until.toISOString());
+    expect(sent).toEqual([
+      'Termostat Salon {"current_heating_setpoint":23.5}',
+      'Termostat Sypialnia {"current_heating_setpoint":23.5,"system_mode":"heat"}',
+    ]);
+    // Zimno w salonie, ale kominek grzeje — piec nie rusza
+    const st = await svc.evaluate(c);
+    expect(st.demand).toBe(false);
+    expect(st.reason).toContain(`kominek do ${hhmm}`);
+    expect(sent.some((s) => s.startsWith('Piec') && s.includes('"ON"'))).toBe(false);
+
+    // Przedłużenie nie gubi nastaw sprzed kominka
+    msg('Termostat Salon', { occupied_heating_setpoint: 23.5, system_mode: 'heat' });
+    msg('Termostat Sypialnia', { occupied_heating_setpoint: 23.5, system_mode: 'heat' });
+    await svc.startFireplace({ temp: 23.5, minutes: 180 });
+    expect(svc.fireplace().devices.map((d) => [d.previousSetpoint, d.previousMode])).toEqual([[19, 'heat'], [17, 'off']]);
+
+    // Koniec czasu: powrót nastaw i trybu, piec znów grzeje wg regulatora
+    sent.length = 0;
+    now = new Date(t0 + 3 * 3600_000 + 60_000);
+    await svc.evaluateAll();
+    expect(svc.fireplace().active).toBe(false);
+    expect(sent).toContain('Termostat Salon {"current_heating_setpoint":19}');
+    expect(sent).toContain('Termostat Sypialnia {"current_heating_setpoint":17,"system_mode":"off"}');
+    expect(sent).toContain('Piec {"state":"ON"}');
+    expect(b.notifier.list().some((n) => n.message.includes('Tryb kominka zakończony'))).toBe(true);
+  });
+});

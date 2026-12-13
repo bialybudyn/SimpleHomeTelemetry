@@ -11,6 +11,7 @@ import { TvDriver } from './drivers/tv/tv';
 import { Watchdog } from './watchdog';
 import { InverterService } from './inverter/service';
 import { CctvService } from './cctv/service';
+import { PersonAlarms } from './cctv/person-alarm';
 import { MotionSnapshots } from './cctv/motion-snapshots';
 import { RulesService } from './rules/service';
 import { PushService } from './push';
@@ -36,6 +37,7 @@ export interface Backend {
   inverter: InverterService;
   cctv: CctvService;
   motionSnapshots: MotionSnapshots;
+  personAlarms: PersonAlarms;
   rules: RulesService;
   heating: HeatingService;
   switchLinks: SwitchLinkService;
@@ -88,6 +90,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     cctv.ptz.resumeTours((id) => cctv.cameras().some((c) => c.id === id && c.ptz));
   }, 5000).unref();
   const motionSnapshots = new MotionSnapshots(events, registry, (id) => cctv.snapshot(id));
+  const personAlarms = new PersonAlarms(cctv, notifier);
   const rules = new RulesService(db, registry, notifier, events, () => inverter.live, (act) =>
     cctv.ptzClient(act.cameraId) && cctv.ptz.runAction(act.cameraId, act.op, act.target),
   );
@@ -121,6 +124,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     inverter,
     cctv,
     motionSnapshots,
+    personAlarms,
     rules,
     heating,
     switchLinks,
@@ -137,6 +141,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       heating.start();
       switchLinks.start();
       motionSnapshots.start();
+      personAlarms.start();
       registry.startEnergyIntegration();
       history.prune(config.rawRetentionDays, config.hourlyRetentionDays);
       inverter.prune();
@@ -151,6 +156,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       heating.stop();
       switchLinks.stop();
       motionSnapshots.stop();
+      personAlarms.stop();
       watchdog.stop();
       inverter.stop();
       cctv.stop();

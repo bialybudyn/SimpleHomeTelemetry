@@ -11,7 +11,7 @@ import type {
   AutomationOp,
   InverterMetric,
 } from '../../models/automation.models';
-import type { HeatingController, HeatingStatus } from '../../models/heating.models';
+import type { FireplaceMode, HeatingController, HeatingStatus } from '../../models/heating.models';
 import { ACTION_LABELS, MODE_LABELS, type SwitchLink } from '../../models/switch-link.models';
 import { HeatingModal } from '../heating-modal/heating-modal';
 import { CctvCameras } from '../../services/cctv-cameras';
@@ -61,8 +61,13 @@ function newDraft(): Automation {
           <p class="text-xs text-slate-400">Reguły: wyzwalacz → warunki (AND/OR) → akcje. Działają obok alarmów, nie zastępują ich.</p>
         </div>
         <div class="flex flex-wrap gap-2 justify-end">
-          <button (click)="openHeating(null)" class="px-3 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-sm font-bold flex items-center gap-1.5 cursor-pointer" title="Szablon: regulator pieca z harmonogramem">
+          <button (click)="openHeating(null)" class="px-3 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-sm font-bold flex items-center gap-1.5 cursor-pointer" title="Piec: regulator z harmonogramem i tryb Kominek">
             <mat-icon class="text-sm !w-4 !h-4">local_fire_department</mat-icon>Piec
+            @if (fireplaceUntil(); as until) {
+              <span class="ml-1 px-1.5 py-0.5 rounded-md bg-amber-300 text-amber-950 text-[10px] font-black flex items-center gap-0.5" title="Tryb kominka działa">
+                <mat-icon class="text-xs !w-3.5 !h-3.5">fireplace</mat-icon>do {{ time(until) }}
+              </span>
+            }
           </button>
           <button (click)="openLink(null)" class="px-3 py-2 rounded-xl bg-cyan-700 hover:bg-cyan-600 text-white text-sm font-bold flex items-center gap-1.5 cursor-pointer" title="Szablon: włącznik steruje sterownikiem dopuszkowym">
             <mat-icon class="text-sm !w-4 !h-4">toggle_on</mat-icon>Włącznik → sterownik
@@ -372,6 +377,8 @@ export class AutomationsView {
   readonly days = DAYS;
 
   readonly heating = signal<HeatingController[]>([]);
+  /** Koniec trybu kominka (null = nie działa) — znacznik na przycisku „Piec”. */
+  readonly fireplaceUntil = signal<string | null>(null);
   readonly heatingStatus = signal<HeatingStatus[]>([]);
   readonly heatingOpen = signal(false);
   readonly heatingSel = signal<HeatingController | null>(null);
@@ -394,8 +401,10 @@ export class AutomationsView {
   }
   private async loadHeating(): Promise<void> {
     try {
-      const res = await firstValueFrom(this.http.get<{ controllers: HeatingController[]; statuses: HeatingStatus[] }>('/api/heating'));
+      const res = await firstValueFrom(this.http.get<{ controllers: HeatingController[]; statuses: HeatingStatus[]; fireplace?: FireplaceMode }>('/api/heating'));
       this.heating.set(res.controllers ?? []);
+      const f = res.fireplace;
+      this.fireplaceUntil.set(f?.active && f.until && Date.parse(f.until) > Date.now() ? f.until : null);
       this.heatingStatus.set(res.statuses ?? []);
       // Otwarte okienko dostaje świeży obiekt regulatora (np. po zmianie trybu)
       const sel = this.heatingSel();
