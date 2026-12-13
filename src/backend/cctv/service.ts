@@ -6,6 +6,7 @@ import type { MotionSensitivity } from './motion-detect';
 import { JpegSplitter } from './mjpeg';
 import { OnvifError, OnvifPtz, detectPtz, targetFromRtsp } from './onvif';
 import { PtzControl, type PtzTimings } from './ptz-control';
+import { SonoffCamera, sanitizeSonoffPatch, type SonoffAction, type SonoffState } from './sonoff-camera';
 import type { PtzState } from '../../app/models/cctv-ptz.models';
 
 /**
@@ -34,6 +35,13 @@ export interface CameraConfig {
   ptz_invert_pan?: boolean;
   /** Najniżej w dół (stopnie, np. −32): niżej kamera zagląda we własną obudowę. Brak = pełny zakres. */
   ptz_tilt_min?: number;
+  /**
+   * Hasło panelu WWW kamery Sonoff (OpenEdge, np. CAM-PT2) — lokalne API: prawdziwa pozycja,
+   * noktowizja, alarm, wbudowane śledzenie. Tajne: nigdy nie wychodzi do przeglądarki.
+   */
+  sonoff_password?: string;
+  /** Tylko w odpowiedzi do przeglądarki: czy hasło API Sonoff jest zapisane. */
+  sonoff_api?: boolean;
   /** Alarm, gdy kamera sama wykryje osobę (zdarzenia ONVIF, np. PeopleDetect w Sonoff). */
   person_alarm?: boolean;
   /** Czuwanie tylko w tych godzinach (HH:MM); oba puste = całą dobę. Przez północ też działa. */
@@ -193,6 +201,8 @@ export interface CctvOptions {
   ffmpegPath?: string;
   /** Podmiana procesu (testy). */
   spawn?: SpawnFfmpeg;
+  /** Klient lokalnego API Sonoff (testy). */
+  sonoff?: (host: string, password: string) => SonoffCamera;
 }
 
 /** Jeden działający strumień (kamera + jakość) dzielony między wszystkich oglądających. */
@@ -362,6 +372,72 @@ export class CctvService {
     this.spawnFfmpeg = options.spawn ?? ((args) => spawn(path, args, { stdio: ['ignore', 'pipe', 'pipe'] }));
     this.detectFn = options.detectPtz ?? detectPtz;
     this.ptz = new PtzControl(db, (id, fn) => this.ptzCall(id, fn), (id) => this.find(id)?.name ?? null, options.ptzTimings);
+    this.sonoffFactory = options.sonoff ?? ((host, pass) => new SonoffCamera(host, pass));
+    // Kamera z API Sonoff podaje prawdziwą pozycję — panel nie musi jej zgadywać
+    this.ptz.positionSource = async (id) => {
+      const cam = this.find(id);
+      if (!cam?.sonoff_password) return null;
+      const p = await this.sonoffClient(cam).position();
+      return { pan: Math.round((cam.ptz_invert_pan ? -p.x : p.x) * 100) / 100, tilt: Math.round(p.y * 100) / 100 };
+    };
+  }
+
+  // --- lokalne API Sonoff ---
+
+  private readonly sonoffFactory: (host: string, password: string) => SonoffCamera;
+  private readonly sonoffClients = new Map<string, { key: string; client: SonoffCamera }>();
+
+  private sonoffClient(cam: CameraConfig): SonoffCamera {
+    if (!cam.sonoff_password) throw new CctvValidationError('Podaj hasło panelu kamery Sonoff w ustawieniach kamery.');
+    const host = targetFromRtsp(cam.url)?.host;
+    if (!host) throw new CctvValidationError('Z adresu RTSP nie da się odczytać adresu kamery.');
+    const key = `${host}|${cam.sonoff_password}`;
+    const cached = this.sonoffClients.get(cam.id);
+    if (cached?.key === key) return cached.client;
+    const client = this.sonoffFactory(host, cam.sonoff_password);
+    this.sonoffClients.set(cam.id, { key, client });
+    return client;
+  }
+
+  private sonoffCam(id: string): CameraConfig {
+    const cam = this.find(id);
+    if (!cam) throw new CctvValidationError('Nie ma takiej kamery.');
+    return cam;
+  }
+
+  async sonoffState(id: string): Promise<SonoffState> {
+    return this.wrapSonoff(() => this.sonoffClient(this.sonoffCam(id)).state());
+  }
+
+  /** Zmiana ustawień kamery; włączenie jej śledzenia wyłącza śledzenie panelu (i odwrotnie). */
+  async sonoffSet(id: string, section: string, body: Record<string, unknown>): Promise<SonoffState> {
+    const cam = this.sonoffCam(id);
+    const patch = sanitizeSonoffPatch(section, body);
+    await this.wrapSonoff(() => this.sonoffClient(cam).apply(patch));
+    if (patch.section === 'tracking' && patch.smartTrace && cam.track_motion) this.update(id, { track_motion: false });
+    return this.sonoffState(id);
+  }
+
+  async sonoffAction(id: string, action: SonoffAction): Promise<void> {
+    const cam = this.sonoffCam(id);
+    await this.wrapSonoff(() => this.sonoffClient(cam).action(action));
+    if (action === 'calibrate' || action === 'reboot') this.ptz.reset(id); // pozycja do odczytania od nowa
+  }
+
+  /** Śledzenie panelu włączone: wbudowane śledzenie kamery musi być wyłączone, inaczej się przepychają. */
+  async sonoffDisableSmartTrace(id: string): Promise<void> {
+    const cam = this.find(id);
+    if (!cam?.sonoff_password) return;
+    await this.sonoffClient(cam).setSmartTrace(false);
+  }
+
+  private async wrapSonoff<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (err) {
+      if (err instanceof CctvValidationError) throw err;
+      throw new CctvValidationError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   // --- konfiguracja kamer ---
@@ -376,7 +452,7 @@ export class CctvService {
   }
 
   cameras(): PublicCamera[] {
-    return this.load().map((c) => ({ ...c, url: maskUrl(c.url), sub_url: maskUrl(c.sub_url) }));
+    return this.load().map(({ sonoff_password, ...c }) => ({ ...c, url: maskUrl(c.url), sub_url: maskUrl(c.sub_url), sonoff_api: Boolean(sonoff_password) }));
   }
 
   /** Konfiguracja z hasłami — tylko do użytku na serwerze (połączenia z kamerami), nigdy do przeglądarki. */
@@ -411,6 +487,10 @@ export class CctvService {
     const tiltRaw = input.ptz_tilt_min !== undefined ? input.ptz_tilt_min : stored?.ptz_tilt_min;
     const tiltMin = tiltRaw === undefined || tiltRaw === null || String(tiltRaw) === '' ? undefined : Math.round(Number(tiltRaw));
     if (tiltMin !== undefined && (!Number.isFinite(tiltMin) || tiltMin < -90 || tiltMin > 0)) throw new CctvValidationError('Najniżej w dół: od −90 do 0 stopni.');
+    // Hasło API Sonoff: brak pola = bez zmian, null/'' = usuń, tekst = nowe hasło
+    const sonoffRaw = (input as { sonoff_password?: unknown }).sonoff_password;
+    const sonoffPass = sonoffRaw === undefined ? stored?.sonoff_password : sonoffRaw === null || sonoffRaw === '' ? undefined : String(sonoffRaw);
+    if (sonoffPass !== undefined && (sonoffPass.length < 8 || sonoffPass.length > 64)) throw new CctvValidationError('Hasło panelu Sonoff: od 8 do 64 znaków.');
     const invert = typeof input.ptz_invert_pan === 'boolean' ? input.ptz_invert_pan : stored?.ptz_invert_pan;
     const track = typeof input.track_motion === 'boolean' ? input.track_motion : stored?.track_motion;
     const sens = input.track_sensitivity ?? stored?.track_sensitivity;
@@ -430,6 +510,7 @@ export class CctvService {
       ...(person_alarm !== undefined ? { person_alarm } : {}),
       ...(invert ? { ptz_invert_pan: true } : {}),
       ...(tiltMin !== undefined ? { ptz_tilt_min: tiltMin } : {}),
+      ...(sonoffPass ? { sonoff_password: sonoffPass } : {}),
       ...(from ? { person_alarm_from: from, person_alarm_to: to } : {}),
       ...(track !== undefined ? { track_motion: track } : {}),
       ...(sens ? { track_sensitivity: sens } : {}),

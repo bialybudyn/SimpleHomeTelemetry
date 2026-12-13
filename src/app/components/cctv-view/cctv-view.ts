@@ -18,6 +18,7 @@ import { CctvPlayers, CctvStreamCanvas } from './cctv-players';
 import { CctvClient, type CctvQuality as Quality, type CctvStreamStatus as StreamStatus } from './cctv-client';
 import { CctvCameras, type CctvCamera as Camera } from '../../services/cctv-cameras';
 import { PtzPad } from './ptz-pad';
+import { SonoffPanel } from './sonoff-panel';
 
 interface Draft {
   id: string | null;
@@ -29,6 +30,9 @@ interface Draft {
   ptz?: boolean;
   ptz_invert_pan?: boolean;
   ptz_tilt_min?: number | null;
+  /** Hasło API Sonoff: undefined = bez zmian, null = usuń, tekst = nowe. */
+  sonoff_password?: string | null;
+  sonoff_api?: boolean;
   person_alarm?: boolean;
   person_alarm_from?: string;
   person_alarm_to?: string;
@@ -44,7 +48,7 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-cctv-view',
-  imports: [Icon, CctvStreamCanvas, PtzPad],
+  imports: [Icon, CctvStreamCanvas, PtzPad, SonoffPanel],
   providers: [CctvPlayers],
   template: `
     <div class="space-y-4">
@@ -148,6 +152,21 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
                   <span class="block basis-full text-[11px] text-slate-500">Kamera nie zejdzie niżej (strzałki, śledzenie, trasy). Ustaw, jeśli na dole widać obudowę — w Sonoff CAM-PT2 ok. −32°.</span>
                 </label>
               }
+              <label class="block text-slate-300">
+                <span>Hasło panelu kamery Sonoff (opcjonalnie)</span>
+                <div class="flex items-center gap-2 mt-1">
+                  <input type="password" autocomplete="new-password" [value]="draft().sonoff_password ?? ''"
+                    [placeholder]="draft().sonoff_api && draft().sonoff_password !== null ? 'zapisane — wpisz, aby zmienić' : 'hasło z http://IP-kamery'"
+                    (input)="patch({ sonoff_password: $any($event.target).value || undefined })"
+                    class="flex-1 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+                  @if (draft().sonoff_api && draft().sonoff_password !== null) {
+                    <button type="button" (click)="patch({ sonoff_password: null })" class="px-2 py-1.5 rounded-lg text-xs text-rose-300 hover:bg-rose-500/10 cursor-pointer">Usuń</button>
+                  }
+                </div>
+                <span class="block text-[11px] text-slate-500 mt-1">
+                  Kamery Sonoff z panelem WWW (np. CAM-PT2): panel odczyta prawdziwą pozycję obrotu i doda ustawienia kamery — noktowizję, syrenę, śledzenie wbudowane, aktualizacje.
+                </span>
+              </label>
               <div class="rounded-lg border border-slate-800 p-2.5 space-y-2">
                 <label class="flex items-start gap-2 text-slate-300">
                   <input type="checkbox" class="accent-rose-500 mt-0.5" [checked]="draft().person_alarm === true" (change)="patch({ person_alarm: $any($event.target).checked })" />
@@ -252,6 +271,12 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
                 <span class="hidden sm:inline">Obrót</span>
               </button>
             }
+            @if (c.sonoff_api) {
+              <button (click)="sonoffOpen.set(true)" class="px-2 py-1.5 rounded-lg hover:bg-white/10 text-xs flex items-center gap-1 cursor-pointer text-slate-300" title="Ustawienia kamery (noktowizja, syrena, śledzenie…)">
+                <mat-icon class="text-lg !w-5 !h-5">tune</mat-icon>
+                <span class="hidden sm:inline">Ustawienia</span>
+              </button>
+            }
             <button (click)="step(-1)" class="p-2 rounded-lg hover:bg-white/10 text-white cursor-pointer" title="Poprzednia kamera"><mat-icon>chevron_left</mat-icon></button>
             <button (click)="step(1)" class="p-2 rounded-lg hover:bg-white/10 text-white cursor-pointer" title="Następna kamera"><mat-icon>chevron_right</mat-icon></button>
             <button (click)="closeZoom()" class="p-2 rounded-lg hover:bg-white/10 text-white cursor-pointer" title="Zamknij (Esc)"><mat-icon>close</mat-icon></button>
@@ -267,6 +292,9 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
           }
           @if (c.ptz && ptzVisible()) {
             <app-ptz-pad [cameraId]="c.id" [cameraName]="c.name" class="absolute bottom-3 right-3 sm:bottom-5 sm:right-5" />
+          }
+          @if (sonoffOpen() && c.sonoff_api) {
+            <app-sonoff-panel [cameraId]="c.id" [cameraName]="c.name" (closed)="sonoffOpen.set(false)" (click)="$event.stopPropagation()" />
           }
         </div>
       </div>
@@ -288,6 +316,8 @@ export class CctvView implements OnDestroy {
   readonly zoomedId = signal<string | null>(null);
   /** Krzyżak obrotu w powiększeniu (na telefonie można go schować, żeby nie zasłaniał obrazu). */
   readonly ptzVisible = signal(true);
+  /** Okno ustawień kamery Sonoff (lokalne API). */
+  readonly sonoffOpen = signal(false);
   private readonly hidden = signal(false);
 
   /** Odtwarzacze strumieni: równe tempo wyświetlania mimo nierównego przychodzenia klatek. */
@@ -373,6 +403,7 @@ export class CctvView implements OnDestroy {
   }
 
   closeZoom(): void {
+    this.sonoffOpen.set(false);
     this.zoomedId.set(null);
   }
 
@@ -406,7 +437,7 @@ export class CctvView implements OnDestroy {
 
   edit(c: Camera): void {
     this.draft.set({
-      id: c.id, name: c.name, url: c.url, sub_url: c.sub_url, enabled: c.enabled, ptz: c.ptz, ptz_invert_pan: c.ptz_invert_pan, ptz_tilt_min: c.ptz_tilt_min ?? null,
+      id: c.id, name: c.name, url: c.url, sub_url: c.sub_url, enabled: c.enabled, ptz: c.ptz, ptz_invert_pan: c.ptz_invert_pan, ptz_tilt_min: c.ptz_tilt_min ?? null, sonoff_api: c.sonoff_api,
       person_alarm: c.person_alarm, person_alarm_from: c.person_alarm_from, person_alarm_to: c.person_alarm_to,
     });
     this.testImage.set(null);
@@ -427,6 +458,7 @@ export class CctvView implements OnDestroy {
       name: d.name, url: d.url, sub_url: d.sub_url, enabled: d.enabled, ...(d.ptz !== undefined ? { ptz: d.ptz } : {}),
       ptz_invert_pan: d.ptz_invert_pan === true,
       ptz_tilt_min: d.ptz_tilt_min ?? '',
+      ...(d.sonoff_password !== undefined ? { sonoff_password: d.sonoff_password } : {}),
       person_alarm: d.person_alarm === true, person_alarm_from: d.person_alarm_from ?? '', person_alarm_to: d.person_alarm_to ?? '',
     };
     this.busy.set(true);

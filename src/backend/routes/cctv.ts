@@ -2,6 +2,7 @@ import { Router, type Response } from 'express';
 import type { Backend } from '../context';
 import { CctvValidationError, MAX_CAMERAS } from '../cctv/service';
 import { DEFAULT_RETURN_SEC } from '../cctv/motion-tracker';
+import { SONOFF_ACTIONS, type SonoffAction } from '../cctv/sonoff-camera';
 
 const AUDIT_DEVICE = { ieee_address: 'cctv', friendly_name: 'CCTV' };
 
@@ -151,6 +152,8 @@ export function cctvRouter(b: Backend): Router {
         ...(body['returnTo'] !== undefined ? { track_return_to: String(body['returnTo']) } : {}),
       });
       b.motionTracker.sync();
+      // Wbudowane śledzenie kamery przepychałoby się z naszym
+      if (body['enabled'] === true) await cctv.sonoffDisableSmartTrace(id).catch(() => undefined);
       const name = cctv.cameras().find((c) => c.id === id)?.name ?? id;
       b.registry.audit('control', AUDIT_DEVICE, `CCTV: śledzenie ruchu „${name}” — ${body['enabled'] === false ? 'wyłączone' : body['enabled'] === true ? 'włączone' : 'ustawienia zmienione'}`);
       return withTracking(id);
@@ -168,6 +171,40 @@ export function cctvRouter(b: Backend): Router {
       cctv.ptzClient(id);
       cctv.ptz.stopTour(id);
       return cctv.ptz.state(id);
+    }),
+  );
+
+  // --- lokalne API Sonoff (noktowizja, alarm, wbudowane śledzenie, aktualizacje…) ---
+  const SECTION_LABELS: Record<string, string> = {
+    tracking: 'śledzenie w kamerze',
+    motion: 'wykrywanie ruchu w kamerze',
+    alarm: 'alarm (syrena/światło)',
+    night: 'noktowizja',
+    screen: 'obraz',
+    audio: 'głośność',
+    update: 'aktualizacje',
+  };
+  const ACTION_LABELS: Record<SonoffAction, string> = { reboot: 'restart', calibrate: 'kalibracja obrotu', update: 'aktualizacja oprogramowania' };
+  const camName = (id: string) => cctv.cameras().find((c) => c.id === id)?.name ?? id;
+  r.get('/api/cctv/cameras/:id/sonoff', ptzRoute((id) => cctv.sonoffState(id)));
+  r.put(
+    '/api/cctv/cameras/:id/sonoff/:section',
+    ptzRoute(async (id, req) => {
+      const section = String(req.params['section']);
+      const state = await cctv.sonoffSet(id, section, (req.body ?? {}) as Record<string, unknown>);
+      b.motionTracker.sync();
+      b.registry.audit('control', AUDIT_DEVICE, `CCTV: „${camName(id)}” — zmieniono: ${SECTION_LABELS[section] ?? section}`);
+      return state;
+    }),
+  );
+  r.post(
+    '/api/cctv/cameras/:id/sonoff/action/:action',
+    ptzRoute(async (id, req) => {
+      const action = String(req.params['action']) as SonoffAction;
+      if (!SONOFF_ACTIONS.includes(action)) throw new CctvValidationError('Nieznane polecenie.');
+      await cctv.sonoffAction(id, action);
+      b.registry.audit('control', AUDIT_DEVICE, `CCTV: „${camName(id)}” — ${ACTION_LABELS[action]}`);
+      return null;
     }),
   );
 

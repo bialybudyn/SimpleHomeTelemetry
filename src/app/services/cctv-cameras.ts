@@ -17,6 +17,8 @@ export interface CctvCamera {
   ptz_invert_pan?: boolean;
   /** Najniżej w dół (stopnie); brak = pełny zakres kamery. */
   ptz_tilt_min?: number;
+  /** Zapisane hasło lokalnego API Sonoff (samo hasło nigdy nie przychodzi z serwera). */
+  sonoff_api?: boolean;
   /** Alarm, gdy kamera wykryje osobę; czuwanie w godzinach od–do (puste = cała doba). */
   person_alarm?: boolean;
   person_alarm_from?: string;

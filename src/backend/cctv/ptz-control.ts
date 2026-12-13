@@ -153,6 +153,23 @@ export class PtzControl {
     }
   }
 
+  /**
+   * Odczyt prawdziwej pozycji z kamery (np. API Sonoff). null = kamera jej nie podaje —
+   * wtedy panel liczy pozycję sam z wysłanych poleceń.
+   */
+  positionSource: ((id: string) => Promise<PtzPosition | null>) | null = null;
+
+  /** Pozycja z kamery, jeśli umie ją podać; zapisuje ją jako bieżącą. Nie rzuca. */
+  private async readBack(id: string): Promise<void> {
+    if (!this.positionSource || this.steppers.has(id)) return;
+    try {
+      const pos = await this.positionSource(id);
+      if (pos) this.setPosition(id, pos);
+    } catch {
+      // kamera chwilowo nie odpowiada — zostaje pozycja policzona przez panel
+    }
+  }
+
   /** Zmiana granic ruchu w ustawieniach kamery: zakres zostanie odczytany od nowa. */
   forgetRange(id: string): void {
     this.ranges.delete(id);
@@ -178,6 +195,7 @@ export class PtzControl {
 
   async state(id: string): Promise<PtzState> {
     const range = await this.range(id);
+    if (range) await this.readBack(id);
     const s = this.stored(id);
     return {
       mode: range ? 'absolute' : 'continuous',
@@ -342,6 +360,7 @@ export class PtzControl {
   /** Znana pozycja i zakres (null = kamera bez ruchu absolutnego albo pozycja nieznana). */
   async where(id: string): Promise<{ range: PtzRange; position: PtzPosition | null } | null> {
     const range = await this.range(id);
+    if (range) await this.readBack(id);
     return range ? { range, position: this.position(id) } : null;
   }
 
