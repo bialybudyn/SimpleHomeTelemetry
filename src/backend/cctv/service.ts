@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../db';
 import { CctvValidationError } from './errors';
+import type { MotionSensitivity } from './motion-detect';
 import { JpegSplitter } from './mjpeg';
 import { OnvifError, OnvifPtz, detectPtz, targetFromRtsp } from './onvif';
 import { PtzControl, type PtzTimings } from './ptz-control';
@@ -34,6 +35,13 @@ export interface CameraConfig {
   /** Czuwanie tylko w tych godzinach (HH:MM); oba puste = całą dobę. Przez północ też działa. */
   person_alarm_from?: string;
   person_alarm_to?: string;
+  /** Śledzenie ruchu: panel wykrywa ruch w obrazie i obraca kamerę w jego stronę (człowiek, pies…). */
+  track_motion?: boolean;
+  track_sensitivity?: MotionSensitivity;
+  /** Po tylu sekundach bez ruchu kamera wraca (0 = zostaje tam, gdzie skończyła). */
+  track_return_sec?: number;
+  /** Dokąd wraca: 'home' albo id zapisanej pozycji. */
+  track_return_to?: string;
 }
 
 /** Kamera bez haseł w adresach — tak wychodzi do przeglądarki. */
@@ -396,6 +404,13 @@ export class CctvService {
     const from = hhmm(input.person_alarm_from, stored?.person_alarm_from);
     const to = hhmm(input.person_alarm_to, stored?.person_alarm_to);
     if (Boolean(from) !== Boolean(to)) throw new CctvValidationError('Podaj obie godziny czuwania albo żadnej.');
+    const track = typeof input.track_motion === 'boolean' ? input.track_motion : stored?.track_motion;
+    const sens = input.track_sensitivity ?? stored?.track_sensitivity;
+    if (sens !== undefined && !['low', 'medium', 'high'].includes(sens)) throw new CctvValidationError('Nieznana czułość śledzenia.');
+    const retRaw = input.track_return_sec ?? stored?.track_return_sec;
+    const ret = retRaw === undefined ? undefined : Math.round(Number(retRaw));
+    if (ret !== undefined && (!Number.isFinite(ret) || ret < 0 || ret > 3600)) throw new CctvValidationError('Powrót po: od 0 do 3600 s.');
+    const retTo = String(input.track_return_to ?? stored?.track_return_to ?? '').slice(0, 80);
     return {
       id: stored?.id ?? randomUUID(),
       name,
@@ -406,6 +421,10 @@ export class CctvService {
       ...(onvif_port ? { onvif_port } : {}),
       ...(person_alarm !== undefined ? { person_alarm } : {}),
       ...(from ? { person_alarm_from: from, person_alarm_to: to } : {}),
+      ...(track !== undefined ? { track_motion: track } : {}),
+      ...(sens ? { track_sensitivity: sens } : {}),
+      ...(ret !== undefined ? { track_return_sec: ret } : {}),
+      ...(retTo ? { track_return_to: retTo } : {}),
     };
   }
 

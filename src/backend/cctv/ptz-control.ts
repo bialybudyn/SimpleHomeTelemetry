@@ -95,6 +95,8 @@ export class PtzControl {
   private readonly watchdogs = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly runners = new Map<string, Runner>();
   private readonly sleeps = new Set<ReturnType<typeof setTimeout>>();
+  /** Ostatnie ręczne sterowanie z panelu (krzyżak, pozycja, dom) — śledzenie ruchu wtedy czeka. */
+  private readonly manualAt = new Map<string, number>();
 
   constructor(
     private readonly db: Db,
@@ -192,6 +194,7 @@ export class PtzControl {
 
   /** Ręczne sterowanie z panelu wstrzymuje trasę; po chwili bez ruszania trasa jedzie dalej. */
   private manual(id: string): void {
+    this.manualAt.set(id, Date.now());
     const r = this.runners.get(id);
     if (!r) return;
     r.pausedUntil = Date.now() + this.t.manualPauseMs;
@@ -316,6 +319,44 @@ export class PtzControl {
       ? Math.max(Math.abs(to.pan - from.pan) / (range.panMax - range.panMin), Math.abs(to.tilt - from.tilt) / (range.tiltMax - range.tiltMin))
       : 1;
     return Math.round(share * full) + this.t.settleMs;
+  }
+
+  // --- dla śledzenia ruchu ---
+
+  /** Ile ms temu ktoś sterował kamerą ręcznie (Infinity = nigdy od startu serwera). */
+  sinceManual(id: string): number {
+    const t = this.manualAt.get(id);
+    return t === undefined ? Infinity : Date.now() - t;
+  }
+
+  /** Kamera jest zajęta czymś innym: jedzie trasa albo trzymany jest krzyżak. */
+  busy(id: string): boolean {
+    return this.runners.has(id) || this.steppers.has(id);
+  }
+
+  /** Znana pozycja i zakres (null = kamera bez ruchu absolutnego albo pozycja nieznana). */
+  async where(id: string): Promise<{ range: PtzRange; position: PtzPosition | null } | null> {
+    const range = await this.range(id);
+    return range ? { range, position: this.position(id) } : null;
+  }
+
+  /** Obrót na współrzędne bez wstrzymywania tras (śledzenie ruchu). Zwraca szacowany czas dojazdu (ms). */
+  async aim(id: string, target: PtzPosition): Promise<number> {
+    const range = await this.range(id);
+    if (!range) throw new CctvValidationError('Ta kamera nie obsługuje obrotu na współrzędne.');
+    this.endStepping(id);
+    return this.goAbsolute(id, range, target);
+  }
+
+  /** Powrót po śledzeniu: na zapisaną pozycję albo do domu. Zwraca czas dojazdu (ms). */
+  async aimPreset(id: string, presetId: string | 'home'): Promise<number> {
+    const range = await this.range(id);
+    if (!range) throw new CctvValidationError('Ta kamera nie obsługuje obrotu na współrzędne.');
+    if (presetId !== 'home') {
+      const p = this.stored(id).presets.find((x) => x.id === presetId);
+      if (p && p.pan !== undefined && p.tilt !== undefined) return this.aim(id, { pan: p.pan, tilt: p.tilt });
+    }
+    return this.aim(id, { pan: 0, tilt: 0 });
   }
 
   // --- pozycje ---

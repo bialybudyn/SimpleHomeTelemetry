@@ -52,6 +52,8 @@ export interface PtzState {
   presets: PtzSavedPreset[];
   tours: PtzTour[];
   running: PtzRunning | null;
+  /** Tylko z API panelu (kamera z obrotem na współrzędne). */
+  tracking?: PtzTracking;
 }
 
 /** Polecenie dla kamery z automatyzacji / harmonogramu. */
@@ -66,3 +68,21 @@ export const PTZ_OP_LABELS: Record<PtzActionOp, string> = {
 
 /** Ręczne sterowanie wstrzymuje trasę na tyle sekund. */
 export const PTZ_MANUAL_PAUSE_SEC = 120;
+
+/** Śledzenie ruchu: panel obraca kamerę za ruchem w obrazie (człowiek, pies…). */
+export type TrackSensitivity = 'low' | 'medium' | 'high';
+export interface PtzTracking {
+  enabled: boolean;
+  sensitivity: TrackSensitivity;
+  /** Powrót po tylu sekundach bez ruchu (0 = zostaje). */
+  returnSec: number;
+  /** 'home' albo id zapisanej pozycji. */
+  returnTo: string;
+  /** Obserwacja obrazu działa. */
+  active: boolean;
+  lastMotionAt: string | null;
+  lastAimAt: string | null;
+  /** Dlaczego chwilowo nie śledzi (trasa, sterowanie ręczne). */
+  paused: string | null;
+}
+export const TRACK_RETURN_OPTIONS = [0, 30, 60, 120, 300, 600];

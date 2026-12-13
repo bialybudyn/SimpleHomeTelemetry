@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, HostListener, OnDestroy, effect, in
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom, type Observable } from 'rxjs';
 import { Icon } from '../../utils/icon';
-import type { PtzSavedPreset, PtzState, PtzTour } from '../../models/cctv-ptz.models';
+import { TRACK_RETURN_OPTIONS, type PtzSavedPreset, type PtzState, type PtzTour, type PtzTracking, type TrackSensitivity } from '../../models/cctv-ptz.models';
 import { PtzPlanner } from './ptz-planner';
 
 type Dir = 'up' | 'down' | 'left' | 'right';
@@ -85,6 +85,56 @@ const POLL_MS = 3000;
             <button type="button" (click)="stopTour()" class="p-1 rounded-md hover:bg-white/15 cursor-pointer" title="Zatrzymaj trasę" aria-label="Zatrzymaj trasę">
               <mat-icon class="text-base !w-4 !h-4">stop</mat-icon>
             </button>
+          </div>
+        }
+
+        @if (st.tracking; as tr) {
+          <div class="w-60 max-w-full rounded-xl border px-2 py-1.5 text-xs space-y-1.5"
+            [class.bg-emerald-950/85]="tr.enabled" [class.border-emerald-500/40]="tr.enabled" [class.bg-black/60]="!tr.enabled" [class.border-white/10]="!tr.enabled">
+            <div class="flex items-center gap-2">
+              <mat-icon class="text-base !w-4 !h-4 shrink-0" [class.text-emerald-300]="tr.enabled" [class.text-slate-400]="!tr.enabled">{{ tr.enabled ? 'track_changes' : 'gps_not_fixed' }}</mat-icon>
+              <div class="flex-1 min-w-0">
+                <div class="font-bold text-white">Śledzenie ruchu</div>
+                <div class="text-[10px]" [class.text-emerald-200/80]="tr.enabled" [class.text-slate-500]="!tr.enabled">{{ trackingNote(tr) }}</div>
+              </div>
+              @if (tr.enabled) {
+                <button type="button" (click)="trackSettings.set(!trackSettings())" class="p-1 rounded-md hover:bg-white/15 text-slate-300 cursor-pointer" title="Ustawienia śledzenia" aria-label="Ustawienia śledzenia">
+                  <mat-icon class="text-base !w-4 !h-4">tune</mat-icon>
+                </button>
+              }
+              <button type="button" role="switch" [attr.aria-checked]="tr.enabled" (click)="setTracking({ enabled: !tr.enabled })" [disabled]="busy()"
+                class="w-9 h-5 rounded-full relative cursor-pointer disabled:opacity-40 shrink-0" [class.bg-emerald-500]="tr.enabled" [class.bg-slate-600]="!tr.enabled"
+                [title]="tr.enabled ? 'Wyłącz śledzenie ruchu' : 'Włącz: kamera obraca się za ruchem (człowiek, pies…)'" aria-label="Śledzenie ruchu">
+                <span class="absolute top-0.5 w-4 h-4 rounded-full bg-white transition-all" [class.left-0.5]="!tr.enabled" [class.left-4.5]="tr.enabled"></span>
+              </button>
+            </div>
+            @if (tr.enabled && trackSettings()) {
+              <div class="space-y-1.5 pt-1 border-t border-white/10">
+                <div class="flex items-center gap-1">
+                  <span class="text-slate-400 w-16 shrink-0">Czułość</span>
+                  @for (s of sensitivities; track s.v) {
+                    <button type="button" (click)="setTracking({ sensitivity: s.v })" class="px-1.5 py-0.5 rounded-md cursor-pointer"
+                      [class.bg-white/25]="tr.sensitivity === s.v" [class.text-white]="tr.sensitivity === s.v" [class.text-slate-400]="tr.sensitivity !== s.v" [title]="s.hint">{{ s.l }}</button>
+                  }
+                </div>
+                <label class="flex items-center gap-1">
+                  <span class="text-slate-400 w-16 shrink-0">Powrót</span>
+                  <select class="flex-1 bg-black/60 border border-white/15 rounded-md px-1 py-0.5 text-white" (change)="setTracking({ returnSec: +val($event) })">
+                    @for (r of returnOptions; track r) { <option [value]="r" [selected]="tr.returnSec === r">{{ returnLabel(r) }}</option> }
+                  </select>
+                </label>
+                @if (tr.returnSec > 0) {
+                  <label class="flex items-center gap-1">
+                    <span class="text-slate-400 w-16 shrink-0">Dokąd</span>
+                    <select class="flex-1 bg-black/60 border border-white/15 rounded-md px-1 py-0.5 text-white" (change)="setTracking({ returnTo: val($event) })">
+                      <option value="home" [selected]="tr.returnTo === 'home'">pozycja domowa ⌂</option>
+                      @for (p of st.presets; track p.id) { <option [value]="p.id" [selected]="tr.returnTo === p.id">{{ p.name }}</option> }
+                    </select>
+                  </label>
+                }
+                <div class="text-[10px] text-slate-500">Kamera obraca się za każdym ruchem — także za psem. Trasa i ręczne sterowanie wstrzymują śledzenie.</div>
+              </div>
+            }
           </div>
         }
 
@@ -184,6 +234,34 @@ export class PtzPad implements OnDestroy {
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
   readonly plannerOpen = signal(false);
+  readonly trackSettings = signal(false);
+  readonly returnOptions = TRACK_RETURN_OPTIONS;
+  readonly sensitivities: { v: TrackSensitivity; l: string; hint: string }[] = [
+    { v: 'low', l: 'niska', hint: 'Tylko wyraźny, duży ruch' },
+    { v: 'medium', l: 'średnia', hint: 'Człowiek i pies, bez firanek i drobiazgów' },
+    { v: 'high', l: 'wysoka', hint: 'Także mały ruch — może reagować na firanki i światło' },
+  ];
+
+  trackingNote(t: PtzTracking): string {
+    if (!t.enabled) return 'kamera obraca się za ruchem';
+    if (!t.active) return 'uruchamianie…';
+    if (t.paused) return `wstrzymane: ${t.paused}`;
+    if (t.lastAimAt && Date.now() - Date.parse(t.lastAimAt) < 60_000) return `za ruchem · ${this.clock(t.lastAimAt)}`;
+    return 'czeka na ruch';
+  }
+
+  returnLabel(sec: number): string {
+    if (!sec) return 'zostań, gdzie skończyła';
+    return sec < 60 ? `po ${sec} s spokoju` : `po ${sec / 60} min spokoju`;
+  }
+
+  val(e: Event): string {
+    return (e.target as HTMLSelectElement).value;
+  }
+
+  async setTracking(patch: Partial<Pick<PtzTracking, 'enabled' | 'sensitivity' | 'returnSec' | 'returnTo'>>): Promise<void> {
+    await this.stateRequest(this.http.put<{ state: PtzState }>(this.url('/ptz/tracking'), patch));
+  }
 
   private repeat: ReturnType<typeof setInterval> | null = null;
   private poll: ReturnType<typeof setInterval> | null = null;

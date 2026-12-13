@@ -1,6 +1,7 @@
 import { Router, type Response } from 'express';
 import type { Backend } from '../context';
 import { CctvValidationError, MAX_CAMERAS } from '../cctv/service';
+import { DEFAULT_RETURN_SEC } from '../cctv/motion-tracker';
 
 const AUDIT_DEVICE = { ieee_address: 'cctv', friendly_name: 'CCTV' };
 
@@ -22,6 +23,7 @@ export function cctvRouter(b: Backend): Router {
     try {
       const camera = cctv.add(req.body ?? {});
       b.personAlarms.sync(); // alarm wykrycia osoby: nasłuch od razu, nie po 30 s
+      b.motionTracker.sync();
       b.registry.audit('control', AUDIT_DEVICE, `CCTV: dodano kamerę „${camera.name}”`);
       res.json({ success: true, camera, cameras: cctv.cameras() });
     } catch (err) {
@@ -33,6 +35,7 @@ export function cctvRouter(b: Backend): Router {
     try {
       const camera = cctv.update(req.params['id'], req.body ?? {});
       b.personAlarms.sync(); // alarm wykrycia osoby: nasłuch od razu, nie po 30 s
+      b.motionTracker.sync();
       b.registry.audit('control', AUDIT_DEVICE, `CCTV: zmieniono kamerę „${camera.name}”`);
       res.json({ success: true, camera, cameras: cctv.cameras() });
     } catch (err) {
@@ -45,6 +48,7 @@ export function cctvRouter(b: Backend): Router {
     cctv.remove(req.params['id']);
     b.motionSnapshots.forget(req.params['id']);
     b.personAlarms.sync();
+    b.motionTracker.sync();
     if (cam) b.registry.audit('control', AUDIT_DEVICE, `CCTV: usunięto kamerę „${cam.name}”`);
     res.json({ success: true, cameras: cctv.cameras() });
   });
@@ -117,8 +121,41 @@ export function cctvRouter(b: Backend): Router {
       }
     }) as import('express').RequestHandler;
 
-  /** Pozycje, trasy, bieżąca pozycja i działająca trasa. */
-  r.get('/api/cctv/cameras/:id/ptz/state', ptzRoute((id) => cctv.ptzState(id)));
+  /** Pozycje, trasy, bieżąca pozycja, działająca trasa i śledzenie ruchu. */
+  const withTracking = async (id: string) => {
+    const state = await cctv.ptzState(id);
+    if (state.mode !== 'absolute') return state;
+    const cam = cctv.configsWithSecrets().find((c) => c.id === id);
+    return {
+      ...state,
+      tracking: {
+        enabled: cam?.track_motion === true,
+        sensitivity: cam?.track_sensitivity ?? 'medium',
+        returnSec: cam?.track_return_sec ?? DEFAULT_RETURN_SEC,
+        returnTo: cam?.track_return_to || 'home',
+        ...b.motionTracker.status(id),
+      },
+    };
+  };
+  r.get('/api/cctv/cameras/:id/ptz/state', ptzRoute((id) => withTracking(id)));
+  r.put(
+    '/api/cctv/cameras/:id/ptz/tracking',
+    ptzRoute(async (id, req) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const state = await cctv.ptzState(id);
+      if (state.mode !== 'absolute') throw new CctvValidationError('Śledzenie wymaga kamery z obrotem na współrzędne.');
+      cctv.update(id, {
+        ...(typeof body['enabled'] === 'boolean' ? { track_motion: body['enabled'] } : {}),
+        ...(body['sensitivity'] !== undefined ? { track_sensitivity: body['sensitivity'] as never } : {}),
+        ...(body['returnSec'] !== undefined ? { track_return_sec: Number(body['returnSec']) } : {}),
+        ...(body['returnTo'] !== undefined ? { track_return_to: String(body['returnTo']) } : {}),
+      });
+      b.motionTracker.sync();
+      const name = cctv.cameras().find((c) => c.id === id)?.name ?? id;
+      b.registry.audit('control', AUDIT_DEVICE, `CCTV: śledzenie ruchu „${name}” — ${body['enabled'] === false ? 'wyłączone' : body['enabled'] === true ? 'włączone' : 'ustawienia zmienione'}`);
+      return withTracking(id);
+    }),
+  );
   r.post('/api/cctv/cameras/:id/ptz/presets', ptzRoute((id, req) => (cctv.ptzClient(id), cctv.ptz.savePreset(id, String(req.body?.name ?? '')))));
   r.put('/api/cctv/cameras/:id/ptz/presets/:pid', ptzRoute((id, req) => (cctv.ptzClient(id), cctv.ptz.renamePreset(id, String(req.params['pid']), String(req.body?.name ?? '')))));
   r.delete('/api/cctv/cameras/:id/ptz/presets/:pid', ptzRoute((id, req) => (cctv.ptzClient(id), cctv.ptz.removePreset(id, String(req.params['pid'])))));

@@ -12,6 +12,7 @@ import { Watchdog } from './watchdog';
 import { InverterService } from './inverter/service';
 import { CctvService } from './cctv/service';
 import { PersonAlarms } from './cctv/person-alarm';
+import { MotionTracker } from './cctv/motion-tracker';
 import { MotionSnapshots } from './cctv/motion-snapshots';
 import { RulesService } from './rules/service';
 import { PushService } from './push';
@@ -38,6 +39,7 @@ export interface Backend {
   cctv: CctvService;
   motionSnapshots: MotionSnapshots;
   personAlarms: PersonAlarms;
+  motionTracker: MotionTracker;
   rules: RulesService;
   heating: HeatingService;
   switchLinks: SwitchLinkService;
@@ -91,6 +93,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   }, 5000).unref();
   const motionSnapshots = new MotionSnapshots(events, registry, (id) => cctv.snapshot(id));
   const personAlarms = new PersonAlarms(cctv, notifier);
+  const motionTracker = new MotionTracker(cctv);
   const rules = new RulesService(db, registry, notifier, events, () => inverter.live, (act) =>
     cctv.ptzClient(act.cameraId) && cctv.ptz.runAction(act.cameraId, act.op, act.target),
   );
@@ -125,6 +128,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     cctv,
     motionSnapshots,
     personAlarms,
+    motionTracker,
     rules,
     heating,
     switchLinks,
@@ -142,6 +146,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       switchLinks.start();
       motionSnapshots.start();
       personAlarms.start();
+      motionTracker.start();
       registry.startEnergyIntegration();
       history.prune(config.rawRetentionDays, config.hourlyRetentionDays);
       inverter.prune();
@@ -157,6 +162,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       switchLinks.stop();
       motionSnapshots.stop();
       personAlarms.stop();
+      motionTracker.stop();
       watchdog.stop();
       inverter.stop();
       cctv.stop();
