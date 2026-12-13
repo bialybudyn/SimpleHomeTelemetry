@@ -4,12 +4,14 @@ import {
   ElementRef,
   OnDestroy,
   OnInit,
+  PLATFORM_ID,
   computed,
   inject,
   output,
   signal,
   viewChild,
 } from '@angular/core';
+import { isPlatformBrowser } from '@angular/common';
 import { Icon } from '../../utils/icon';
 import * as d3 from 'd3';
 import { Telemetry } from '../../services/telemetry';
@@ -45,28 +47,36 @@ interface TopologyLink extends d3.SimulationLinkDatum<TopologyNode> {
   ip?: string;
 }
 
+const COLLAPSE_KEY = 'topologyGraphCollapsed';
+
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-topology-graph',
   imports: [Icon],
   template: `
-    <div class="p-6 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-4 relative overflow-hidden shadow-2xl">
+    <div class="rounded-2xl bg-slate-900/90 border border-slate-800 space-y-4 relative overflow-hidden shadow-2xl" [class]="collapsed() ? 'p-4 md:px-6' : 'p-6'">
       <!-- Nagłówek Sekcji Topologii -->
-      <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
-        <div class="space-y-1">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-4" [class]="collapsed() ? '' : 'border-b border-slate-800/80 pb-4'">
+        <button type="button" (click)="toggle()" [attr.aria-expanded]="!collapsed()" class="space-y-1 text-left cursor-pointer group min-w-0"
+          [title]="collapsed() ? 'Rozwiń mapę urządzeń' : 'Zwiń mapę urządzeń'">
           <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-xs font-semibold bg-gradient-to-r from-cyan-500/10 to-indigo-500/10 text-cyan-300 border border-cyan-500/20">
             <mat-icon class="text-sm !w-4 !h-4">hub</mat-icon>
             <span>Mapa urządzeń</span>
           </div>
           <h3 class="text-xl font-bold text-white tracking-tight flex items-center gap-2">
             Urządzenia: Zigbee & Wi-Fi
+            @if (collapsed()) { <span class="text-xs font-normal text-slate-400">({{ nodesCount() }})</span> }
+            <mat-icon class="text-slate-400 group-hover:text-white transition-transform" [class.rotate-180]="!collapsed()">expand_more</mat-icon>
           </h3>
-          <p class="text-xs text-slate-400">
-            Centralny punkt: <strong class="text-cyan-300 font-mono">koordynator Zigbee</strong> • Podział na strefę Zigbee 3.0 oraz Wi-Fi LAN • Linie nie pokazują rzeczywistych tras w sieci mesh, tylko przynależność do koordynatora
-          </p>
-        </div>
+          @if (!collapsed()) {
+            <p class="text-xs text-slate-400">
+              Centralny punkt: <strong class="text-cyan-300 font-mono">koordynator Zigbee</strong> • Podział na strefę Zigbee 3.0 oraz Wi-Fi LAN • Linie nie pokazują rzeczywistych tras w sieci mesh, tylko przynależność do koordynatora
+            </p>
+          }
+        </button>
 
         <!-- Filtry i Przyciski Sterujące Widokiem -->
+        @if (!collapsed()) {
         <div class="flex flex-wrap items-center gap-2 shrink-0">
           <div class="flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold">
             <button
@@ -107,9 +117,19 @@ interface TopologyLink extends d3.SimulationLinkDatum<TopologyNode> {
           >
             <mat-icon class="text-sm !w-4 !h-4">center_focus_strong</mat-icon>
           </button>
+          <button
+            (click)="toggle()"
+            class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold border border-slate-700 transition-colors cursor-pointer"
+            title="Zwiń mapę urządzeń"
+            aria-label="Zwiń mapę urządzeń"
+          >
+            <mat-icon class="text-sm !w-4 !h-4">expand_less</mat-icon>
+          </button>
         </div>
+        }
       </div>
 
+      @if (!collapsed()) {
       <!-- Legenda Stref: ZigBee vs Wi-Fi -->
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono">
         <div class="p-3 rounded-xl bg-cyan-950/20 border border-cyan-800/40 flex items-center justify-between">
@@ -228,6 +248,7 @@ interface TopologyLink extends d3.SimulationLinkDatum<TopologyNode> {
           </div>
         }
       </div>
+      }
     </div>
   `,
 })
@@ -246,8 +267,28 @@ export class TopologyGraph implements OnInit, OnDestroy {
   private zoomBehavior: d3.ZoomBehavior<SVGSVGElement, unknown> | null = null;
   private svgG: d3.Selection<SVGGElement, unknown, null, undefined> | null = null;
 
+  /** Mapa zwinięta — domyślnie tak; wybór zapamiętany w przeglądarce. Zwinięta nie liczy symulacji. */
+  readonly collapsed = signal(true);
+  private readonly browser = isPlatformBrowser(inject(PLATFORM_ID));
+
   ngOnInit(): void {
-    setTimeout(() => this.renderGraph(), 100);
+    if (!this.browser) return;
+    this.collapsed.set(localStorage.getItem(COLLAPSE_KEY) !== '0');
+    if (!this.collapsed()) setTimeout(() => this.renderGraph(), 100);
+  }
+
+  toggle(): void {
+    const next = !this.collapsed();
+    this.collapsed.set(next);
+    if (this.browser) localStorage.setItem(COLLAPSE_KEY, next ? '1' : '0');
+    if (next) {
+      this.simulation?.stop();
+      this.simulation = null;
+      this.selectedNode.set(null);
+    } else {
+      // Kontener grafu pojawia się dopiero po przerysowaniu widoku
+      setTimeout(() => this.renderGraph(), 0);
+    }
   }
 
   ngOnDestroy(): void {
