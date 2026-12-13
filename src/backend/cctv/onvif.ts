@@ -139,6 +139,12 @@ export class OnvifPtz {
   private ready: Promise<void> | null = null;
   private range: Promise<PtzRange | null> | null = null;
 
+  /**
+   * Odwrócona oś pozioma: część kamer (np. Sonoff CAM-PT2) przy pan + obraca się w lewo.
+   * Odwracamy na styku z kamerą, więc reszta panelu zawsze liczy „+ = w prawo”.
+   */
+  invertPan = false;
+
   constructor(
     readonly target: OnvifTarget,
     private readonly timeoutMs = 5000,
@@ -284,7 +290,10 @@ export class OnvifPtz {
    */
   absoluteRange(): Promise<PtzRange | null> {
     this.range ??= this.ptz(`<GetNodes xmlns="${NS_PTZ}"/>`)
-      .then((x) => parseAbsoluteRange(x))
+      .then((x) => {
+        const r = parseAbsoluteRange(x);
+        return r && this.invertPan ? { ...r, panMin: -r.panMax, panMax: -r.panMin } : r;
+      })
       .catch((err) => {
         this.range = null;
         throw err;
@@ -295,7 +304,7 @@ export class OnvifPtz {
   /** Ruch do pozycji absolutnej (jednostki jak w absoluteRange). */
   async absoluteMove(pan: number, tilt: number): Promise<void> {
     await this.ptz(
-      `<AbsoluteMove xmlns="${NS_PTZ}">{P}<Position><tt:PanTilt x="${round(pan)}" y="${round(tilt)}"/></Position></AbsoluteMove>`,
+      `<AbsoluteMove xmlns="${NS_PTZ}">{P}<Position><tt:PanTilt x="${round(this.invertPan ? -pan : pan)}" y="${round(tilt)}"/></Position></AbsoluteMove>`,
     );
   }
 
@@ -309,7 +318,7 @@ export class OnvifPtz {
   async move(pan: number, tilt: number, zoom = 0): Promise<void> {
     const z = clampUnit(zoom) ? `<tt:Zoom x="${clampUnit(zoom)}"/>` : '';
     await this.ptz(
-      `<ContinuousMove xmlns="${NS_PTZ}">{P}<Velocity><tt:PanTilt x="${clampUnit(pan)}" y="${clampUnit(tilt)}"/>${z}</Velocity></ContinuousMove>`,
+      `<ContinuousMove xmlns="${NS_PTZ}">{P}<Velocity><tt:PanTilt x="${clampUnit(this.invertPan ? -pan : pan)}" y="${clampUnit(tilt)}"/>${z}</Velocity></ContinuousMove>`,
     );
   }
 

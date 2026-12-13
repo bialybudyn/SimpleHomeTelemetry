@@ -228,6 +228,8 @@ describe('ONVIF PTZ', () => {
       req.on('end', () => {
         const op = /<s:Body><(\w+)/.exec(body)?.[1] ?? '';
         calls.push(op);
+        const xy = /PanTilt x="([^"]+)"/.exec(body);
+        if (xy) calls.push(`${op} x=${xy[1]}`);
         if (op !== 'GetSystemDateAndTime' && !body.includes('<Username>u</Username>')) {
           res.statusCode = 401;
           return res.end('<x>NotAuthorized</x>');
@@ -261,6 +263,14 @@ describe('ONVIF PTZ', () => {
       expect(await c.setPreset('Ogród')).toBe('3');
       expect(calls).toContain('ContinuousMove');
       expect(calls).toContain('Stop');
+      expect(calls).toContain('ContinuousMove x=1');
+      // Odwrócona oś: panel każe „w prawo” (+), kamera dostaje −
+      const inv = new OnvifPtz({ host: '127.0.0.1', port, user: 'u', pass: 'p' });
+      inv.invertPan = true;
+      await inv.move(0.5, 0);
+      await inv.absoluteMove(30, 10);
+      expect(calls).toContain('ContinuousMove x=-0.5');
+      expect(calls).toContain('AbsoluteMove x=-30');
     } finally {
       server.close();
     }

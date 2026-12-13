@@ -30,6 +30,8 @@ export interface CameraConfig {
   ptz?: boolean;
   /** Port usługi ONVIF znaleziony przy wykrywaniu (domyślnie 80). */
   onvif_port?: number;
+  /** Kamera obraca się w lewo, gdy każemy w prawo (Sonoff CAM-PT2) — odwracamy oś poziomą. */
+  ptz_invert_pan?: boolean;
   /** Alarm, gdy kamera sama wykryje osobę (zdarzenia ONVIF, np. PeopleDetect w Sonoff). */
   person_alarm?: boolean;
   /** Czuwanie tylko w tych godzinach (HH:MM); oba puste = całą dobę. Przez północ też działa. */
@@ -404,6 +406,7 @@ export class CctvService {
     const from = hhmm(input.person_alarm_from, stored?.person_alarm_from);
     const to = hhmm(input.person_alarm_to, stored?.person_alarm_to);
     if (Boolean(from) !== Boolean(to)) throw new CctvValidationError('Podaj obie godziny czuwania albo żadnej.');
+    const invert = typeof input.ptz_invert_pan === 'boolean' ? input.ptz_invert_pan : stored?.ptz_invert_pan;
     const track = typeof input.track_motion === 'boolean' ? input.track_motion : stored?.track_motion;
     const sens = input.track_sensitivity ?? stored?.track_sensitivity;
     if (sens !== undefined && !['low', 'medium', 'high'].includes(sens)) throw new CctvValidationError('Nieznana czułość śledzenia.');
@@ -420,6 +423,7 @@ export class CctvService {
       ...(ptz !== undefined ? { ptz } : {}),
       ...(onvif_port ? { onvif_port } : {}),
       ...(person_alarm !== undefined ? { person_alarm } : {}),
+      ...(invert ? { ptz_invert_pan: true } : {}),
       ...(from ? { person_alarm_from: from, person_alarm_to: to } : {}),
       ...(track !== undefined ? { track_motion: track } : {}),
       ...(sens ? { track_sensitivity: sens } : {}),
@@ -442,7 +446,8 @@ export class CctvService {
     const i = list.findIndex((c) => c.id === id);
     if (i < 0) throw new CctvValidationError('Nie ma takiej kamery.');
     const cam = this.normalize(input, list[i]);
-    const moved = cam.url !== list[i].url;
+    // Inny adres albo odwrócona oś: zapisana pozycja i zakres liczone były po staremu
+    const moved = cam.url !== list[i].url || Boolean(cam.ptz_invert_pan) !== Boolean(list[i].ptz_invert_pan);
     list[i] = cam;
     this.save(list);
     this.stopCamera(id); // nowy adres: oglądający połączą się ponownie
@@ -630,12 +635,13 @@ export class CctvService {
     if (!cam) throw new CctvValidationError('Nie ma takiej kamery.');
     if (!cam.ptz) throw new CctvValidationError('Ta kamera nie ma włączonego sterowania obrotem.');
     const port = cam.onvif_port ?? 80;
-    const key = `${cam.url}|${port}`;
+    const key = `${cam.url}|${port}|${cam.ptz_invert_pan ? 'inv' : ''}`;
     const cached = this.ptzClients.get(id);
     if (cached?.key === key) return cached.client;
     const target = targetFromRtsp(cam.url, port);
     if (!target) throw new CctvValidationError('Z adresu RTSP nie da się odczytać adresu kamery.');
     const client = new OnvifPtz(target);
+    client.invertPan = cam.ptz_invert_pan === true;
     this.ptzClients.set(id, { key, client });
     return client;
   }

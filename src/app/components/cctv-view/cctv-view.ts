@@ -27,6 +27,7 @@ interface Draft {
   enabled: boolean;
   /** Obrót przez ONVIF; undefined = wykryj automatycznie po zapisaniu. */
   ptz?: boolean;
+  ptz_invert_pan?: boolean;
   person_alarm?: boolean;
   person_alarm_from?: string;
   person_alarm_to?: string;
@@ -129,6 +130,15 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
                   </span>
                 </span>
               </label>
+              @if (draft().ptz !== false) {
+                <label class="flex items-start gap-2 text-slate-300">
+                  <input type="checkbox" class="accent-cyan-500 mt-0.5" [checked]="draft().ptz_invert_pan === true" (change)="patch({ ptz_invert_pan: $any($event.target).checked })" />
+                  <span>
+                    Odwróć obrót w poziomie
+                    <span class="block text-[11px] text-slate-500">Zaznacz, jeśli strzałka „w prawo” obraca kamerę w lewo (tak ma np. Sonoff CAM-PT2).</span>
+                  </span>
+                </label>
+              }
               <div class="rounded-lg border border-slate-800 p-2.5 space-y-2">
                 <label class="flex items-start gap-2 text-slate-300">
                   <input type="checkbox" class="accent-rose-500 mt-0.5" [checked]="draft().person_alarm === true" (change)="patch({ person_alarm: $any($event.target).checked })" />
@@ -387,7 +397,7 @@ export class CctvView implements OnDestroy {
 
   edit(c: Camera): void {
     this.draft.set({
-      id: c.id, name: c.name, url: c.url, sub_url: c.sub_url, enabled: c.enabled, ptz: c.ptz,
+      id: c.id, name: c.name, url: c.url, sub_url: c.sub_url, enabled: c.enabled, ptz: c.ptz, ptz_invert_pan: c.ptz_invert_pan,
       person_alarm: c.person_alarm, person_alarm_from: c.person_alarm_from, person_alarm_to: c.person_alarm_to,
     });
     this.testImage.set(null);
@@ -406,6 +416,7 @@ export class CctvView implements OnDestroy {
     const d = this.draft();
     const body = {
       name: d.name, url: d.url, sub_url: d.sub_url, enabled: d.enabled, ...(d.ptz !== undefined ? { ptz: d.ptz } : {}),
+      ptz_invert_pan: d.ptz_invert_pan === true,
       person_alarm: d.person_alarm === true, person_alarm_from: d.person_alarm_from ?? '', person_alarm_to: d.person_alarm_to ?? '',
     };
     this.busy.set(true);
