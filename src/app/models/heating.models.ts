@@ -25,6 +25,12 @@ export interface HeatingController {
   sensorIds: string[];
   /** Jak liczyć temperaturę z kilku czujników. */
   aggregate: 'avg' | 'min';
+  /**
+   * Przy średniej: najniższa dopuszczalna temperatura w pojedynczym pomieszczeniu (null = nie pilnuj).
+   * Gdy któryś czujnik spadnie poniżej, piec grzeje, nawet jeśli średnia mówi, że jest ciepło.
+   * Nigdy powyżej bieżącej temperatury zadanej.
+   */
+  roomMinTemp: number | null;
   /** Piec rusza, gdy temperatura spadnie o tyle poniżej zadanej (°C). */
   hysteresis: number;
 
@@ -144,6 +150,7 @@ export function newHeatingController(): HeatingController {
     boilerId: '',
     sensorIds: [],
     aggregate: 'avg',
+    roomMinTemp: null,
     hysteresis: 0.3,
     mode: 'auto',
     manualTemp: 20,

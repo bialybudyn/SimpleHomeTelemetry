@@ -17,6 +17,7 @@ import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { Icon } from '../../utils/icon';
 import { FireplacePanel } from './fireplace-panel';
+import { HeatingWizard } from './heating-wizard';
 import { firstValueFrom } from 'rxjs';
 import { Chart, registerables } from 'chart.js';
 import { Telemetry } from '../../services/telemetry';
@@ -61,7 +62,7 @@ export function tempColor(t: number): string {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-heating-modal',
-  imports: [Icon, FireplacePanel],
+  imports: [Icon, FireplacePanel, HeatingWizard],
   template: `
     <div class="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/85 backdrop-blur-md" (click)="closed.emit()">
       <div class="w-full max-w-3xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl flex flex-col max-h-[96vh]" (click)="$event.stopPropagation()">
@@ -80,7 +81,7 @@ export function tempColor(t: number): string {
         </div>
 
         <!-- Zakładki -->
-        <div class="flex gap-1 px-5 pt-3">
+        <div class="flex gap-1 px-5 pt-3" [class.hidden]="wizard()">
           @for (t of tabs; track t.id) {
             <button
               (click)="tab.set(t.id)"
@@ -98,6 +99,9 @@ export function tempColor(t: number): string {
             <div class="p-2.5 rounded-xl border text-xs" [class]="m.ok ? 'bg-emerald-950/40 border-emerald-800 text-emerald-300' : 'bg-rose-950/40 border-rose-800 text-rose-300'">{{ m.text }}</div>
           }
 
+          @if (wizard()) {
+            <app-heating-wizard [start]="draft()" [saving]="saving()" (done)="wizardDone($event)" (cancel)="wizardCancel()" />
+          } @else {
           <app-fireplace-panel (changed)="changed.emit()" />
 
           @switch (tab()) {
@@ -284,6 +288,11 @@ export function tempColor(t: number): string {
 
             <!-- ================= USTAWIENIA ================= -->
             @case ('settings') {
+              <button (click)="wizard.set(true)" class="w-full p-3 rounded-xl border border-orange-800/60 bg-orange-950/30 hover:bg-orange-950/50 text-left flex items-center gap-3 cursor-pointer">
+                <mat-icon class="text-orange-400">auto_fix_high</mat-icon>
+                <span class="flex-1"><span class="block text-sm font-bold text-orange-200">Kreator konfiguracji</span><span class="block text-[11px] text-slate-400">Przejdź przez ustawienia pytanie po pytaniu.</span></span>
+                <mat-icon class="text-slate-500">chevron_right</mat-icon>
+              </button>
               <section class="space-y-3">
                 <div class="sec"><mat-icon class="text-sm !w-4 !h-4">tune</mat-icon>Podstawowe</div>
                 <label class="block"><span class="lbl">Nazwa</span><input class="field" [value]="draft().name" (input)="patch({ name: val($event) })" /></label>
@@ -315,6 +324,15 @@ export function tempColor(t: number): string {
                       <button (click)="patch({ aggregate: 'avg' })" class="btn-mini" [class.!bg-orange-600]="draft().aggregate === 'avg'">średnią</button>
                       <button (click)="patch({ aggregate: 'min' })" class="btn-mini" [class.!bg-orange-600]="draft().aggregate === 'min'">najzimniejsze pomieszczenie</button>
                     </div>
+                    @if (draft().aggregate === 'avg') {
+                      <div class="mt-2 p-2.5 rounded-xl bg-slate-950/60 border border-slate-800">
+                        <label class="flex items-center gap-2 text-xs text-slate-200"><input type="checkbox" [checked]="draft().roomMinTemp !== null" (change)="patch({ roomMinTemp: chk($event) ? 18 : null })" />Pilnuj minimum w każdym pomieszczeniu</label>
+                        @if (draft().roomMinTemp !== null) {
+                          <div class="flex items-center gap-2 mt-1 text-xs text-slate-400">grzej, gdy którykolwiek czujnik pokaże mniej niż<input type="number" step="0.5" min="5" max="30" class="field !w-20" [value]="draft().roomMinTemp" (change)="patch({ roomMinTemp: num($event) })" />°C</div>
+                        }
+                        <span class="hint">Średnia 19°C nie wystarczy, jeśli w jednym pokoju jest 16°C. Minimum nie przekracza temperatury z harmonogramu.</span>
+                      </div>
+                    }
                   }
                 </div>
                 <div>
@@ -399,9 +417,10 @@ export function tempColor(t: number): string {
               </section>
             }
           }
+          }
         </div>
 
-        <div class="px-5 py-4 border-t border-slate-800 flex items-center gap-2">
+        <div class="px-5 py-4 border-t border-slate-800 flex items-center gap-2" [class.hidden]="wizard()">
           @if (draft().id) {
             <button (click)="remove()" class="px-3 py-2 rounded-xl text-xs bg-rose-950/60 hover:bg-rose-900 text-rose-300 cursor-pointer flex items-center gap-1"><mat-icon class="text-sm !w-4 !h-4">delete</mat-icon>Usuń</button>
             <label class="flex items-center gap-2 text-xs text-slate-300 ml-2"><input type="checkbox" [checked]="draft().enabled" (change)="patch({ enabled: chk($event) })" />Regulator włączony</label>
@@ -469,6 +488,8 @@ export class HeatingModal implements OnDestroy {
   readonly range = signal<string>('24h');
   readonly vacationDate = signal<string>('');
   readonly saving = signal(false);
+  /** Kreator krok po kroku (domyślnie przy nowym piecu). */
+  readonly wizard = signal(false);
   readonly message = signal<{ text: string; ok: boolean } | null>(null);
   readonly stats = signal<HeatingDayStat[]>([]);
   private readonly chartCanvas = viewChild<ElementRef<HTMLCanvasElement>>('chart');
@@ -498,6 +519,7 @@ export class HeatingModal implements OnDestroy {
       untracked(() => {
         this.draft.set(structuredClone(c ?? newHeatingController()));
         this.tab.set(c ? 'control' : 'settings');
+        this.wizard.set(!c);
         this.day.set(new Date().getDay());
         if (c) void this.loadStats(c.id);
       });
@@ -642,6 +664,21 @@ export class HeatingModal implements OnDestroy {
     } finally {
       this.saving.set(false);
     }
+  }
+
+  async wizardDone(c: HeatingController): Promise<void> {
+    this.draft.set(c);
+    await this.save();
+    // Po błędzie (np. przekaźnik zajęty) zostajemy w kreatorze — komunikat jest nad nim
+    if (this.message()?.ok) {
+      this.wizard.set(false);
+      this.tab.set('control');
+    }
+  }
+
+  wizardCancel(): void {
+    this.wizard.set(false);
+    this.tab.set(this.draft().id ? 'control' : 'settings');
   }
 
   /** Szybkie sterowanie (tryb, boost, urlop) — zapisuje od razu, bez reszty edycji. */

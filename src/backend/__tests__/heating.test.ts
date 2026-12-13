@@ -62,6 +62,34 @@ describe('piec: logika', () => {
     expect(decide({ ...base, controller: trv, temp: null, trvDemand: true, windowOpen: true }).demand).toBe(false);
   });
 
+  it('średnia z czujników: minimum w pojedynczym pomieszczeniu', () => {
+    const rooms = [
+      { name: 'Salon', temp: 20.5 },
+      { name: 'Sypialnia', temp: 16 },
+      { name: 'Kuchnia', temp: 20.5 },
+    ];
+    const c = ctrl({ mode: 'manual', manualTemp: 19, sensorIds: ['a', 'b', 'c'], roomMinTemp: 18 });
+    // średnia 19°C = cel, ale sypialnia 16°C < 18°C → grzej
+    const d = decide({ ...base, controller: c, temp: 19, rooms });
+    expect(d.demand).toBe(true);
+    expect(d.reason).toContain('Sypialnia');
+    // bez progu — średnia wystarcza
+    expect(decide({ ...base, controller: ctrl({ ...c, roomMinTemp: null }), temp: 19, rooms }).demand).toBe(false);
+    // tryb „najzimniejsze pomieszczenie” ignoruje próg (sam z siebie pilnuje minimum)
+    expect(decide({ ...base, controller: ctrl({ ...c, aggregate: 'min' }), temp: 19, rooms }).demand).toBe(false);
+    // histereza: grzeje, aż pokój dojdzie do 18°C, a rusza dopiero przy 18 − 0,3
+    const warmer = [{ name: 'A', temp: 21 }, { name: 'B', temp: 17.8 }];
+    expect(decide({ ...base, controller: c, temp: 19.4, rooms: warmer, relayOn: false }).demand).toBe(false);
+    expect(decide({ ...base, controller: c, temp: 19.4, rooms: warmer, relayOn: true }).demand).toBe(true);
+    // minimum nie przekracza celu: noc 16°C, pokój 16,5°C → nie grzej
+    const night = ctrl({ ...c, manualTemp: 16 });
+    expect(decide({ ...base, controller: night, temp: 18, rooms: [{ name: 'A', temp: 19.5 }, { name: 'B', temp: 16.5 }] }).demand).toBe(false);
+    // tryb letni / okno: bez grzania
+    expect(decide({ ...base, controller: c, temp: 19, rooms, windowOpen: true }).demand).toBe(false);
+    expect(sanitizeController({ ...c, roomMinTemp: 40 }, newHeatingController())).toMatchObject({ ok: true, value: { roomMinTemp: 30 } });
+    expect(sanitizeController({ ...c, roomMinTemp: null }, newHeatingController())).toMatchObject({ ok: true, value: { roomMinTemp: null } });
+  });
+
   it('wcześniejszy start wg tempa nagrzewania', () => {
     const c = ctrl({ optimumStart: true });
     // 05:00, za 30 min komfort 21°C, jest 20°C, tempo 1°C/h → potrzeba 60 min → już grzej
@@ -150,6 +178,35 @@ describe('piec: serwis', () => {
     advance(5 * 60_000);
     st = await svc.evaluate(c);
     expect(sent.at(-1)).toEqual({ state: 'OFF' });
+  });
+
+  it('minimum w pomieszczeniu: piec rusza mimo średniej i raportuje to raz na epizod', async () => {
+    const { msg, sent, svc, c, advance } = setup();
+    await svc.update(c.id, { manualTemp: 20, roomMinTemp: 18 });
+    msg('Piec', { state: 'OFF' });
+    msg('Salon', { temperature: 24 });
+    msg('Sypialnia', { temperature: 16 });
+    let st = await svc.evaluate(c);
+    expect(st.currentTemp).toBe(20);
+    expect(st.demand).toBe(true);
+    expect(st.reason).toContain('Sypialnia');
+    expect(sent.at(-1)).toMatchObject({ state: 'ON' });
+    await svc.evaluate(c);
+    const report = () => b.notifier.list().filter((n) => n.message.includes('pojedynczy czujnik'));
+    expect(report()).toHaveLength(1);
+    expect(report()[0].message).toContain('Sypialnia ma 16°C, poniżej minimum 18°C, choć średnia to 20°C');
+
+    // pokój się nagrzał → koniec epizodu; kolejny spadek raportuje się znowu
+    msg('Piec', { state: 'ON' });
+    msg('Sypialnia', { temperature: 18.2 });
+    advance(10 * 60_000);
+    st = await svc.evaluate(c);
+    expect(st.demand).toBe(false);
+    msg('Piec', { state: 'OFF' });
+    msg('Sypialnia', { temperature: 17.5 });
+    advance(10 * 60_000);
+    await svc.evaluate(c);
+    expect(report()).toHaveLength(2);
   });
 
   it('martwe czujniki: wyłącza piec i wysyła powiadomienie raz', async () => {

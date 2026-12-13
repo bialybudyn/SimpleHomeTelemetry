@@ -74,7 +74,8 @@ export class HeatingService {
     private readonly clock: () => Date = () => new Date(),
   ) {
     const list = this.db.getSetting<HeatingController[]>('heating.controllers', []);
-    this.controllers = Array.isArray(list) ? list : [];
+    // Starsze zapisy nie mają nowszych pól
+    this.controllers = Array.isArray(list) ? list.map((c) => ({ ...c, roomMinTemp: c.roomMinTemp ?? null })) : [];
     this.learned = this.db.getSetting<Record<string, number>>('heating.learned', {});
     this.fireplaceState = { ...FIREPLACE_OFF, ...this.db.getSetting<Partial<FireplaceMode>>('heating.fireplace', {}) };
   }
@@ -418,6 +419,7 @@ export class HeatingService {
       outdoorTemp,
       windowOpen: windowOpen.length > 0,
       trvDemand: trvDemand.length > 0,
+      rooms: sensors.filter((s) => !s.stale).map((s) => ({ name: s.name, temp: s.temp as number })),
       heatRate: this.heatRate(c.id),
     });
 
@@ -427,6 +429,7 @@ export class HeatingService {
       d = { ...d, demand: false, reason: `kominek do ${hhmm(this.fireplaceState.until!)} — piec wstrzymany` };
     }
     const waitingSec = await this.applyDecision(c, r, d.demand, relayOn, nowMs);
+    this.reportColdRoom(c, r, d.demand ? d.coldRoom ?? null : null, temp);
     if (c.syncTrvSetpoints && !fireplace) await this.syncTrvs(c, r, d.target ?? c.frostTemp);
     this.checkAlerts(c, r, { temp, relayOn, sensorFailure: d.sensorFailure, nowMs, anySensors: c.sensorIds.length > 0 });
 
@@ -562,6 +565,20 @@ export class HeatingService {
     if (r.notified.has(key)) return;
     r.notified.add(key);
     this.notifier.system('heating', level, `Piec: ${c.name}`, message);
+  }
+
+  /**
+   * Raport: piec grzeje, bo jedno pomieszczenie spadło poniżej minimum, choć średnia wystarcza.
+   * Raz na epizod (aż pokój się nagrzeje); osobno dla każdego pomieszczenia.
+   */
+  private reportColdRoom(c: HeatingController, r: Runtime, cold: { name: string; temp: number; floor: number } | null, avg: number | null): void {
+    const key = cold ? `cold_room:${cold.name}` : null;
+    for (const k of r.notified) if (k.startsWith('cold_room:') && k !== key) r.notified.delete(k);
+    if (!cold || !key) return;
+    const f = (t: number) => `${t.toLocaleString('pl-PL', { maximumFractionDigits: 1 })}°C`;
+    this.alert(c, r, key, 'info',
+      `Piec włączony przez pojedynczy czujnik: ${cold.name} ma ${f(cold.temp)}, poniżej minimum ${f(cold.floor)}` +
+      (avg !== null ? `, choć średnia to ${f(avg)}.` : '.'));
   }
 
   private checkAlerts(

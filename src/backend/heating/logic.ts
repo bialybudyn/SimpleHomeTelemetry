@@ -84,6 +84,8 @@ export interface DecisionInput {
   outdoorTemp: number | null;
   windowOpen: boolean;
   trvDemand: boolean;
+  /** Świeże odczyty z poszczególnych czujników (do pilnowania minimum w pomieszczeniu przy średniej). */
+  rooms?: { name: string; temp: number }[];
   /** Tempo nagrzewania (°C/h) do wcześniejszego startu. */
   heatRate: number;
 }
@@ -95,6 +97,8 @@ export interface Decision {
   summer: boolean;
   preheat: boolean;
   sensorFailure: boolean;
+  /** Piec grzeje (także) dlatego, że to pomieszczenie spadło poniżej minimum, choć średnia wystarcza. */
+  coldRoom?: { name: string; temp: number; floor: number } | null;
 }
 
 /** Termostat z histerezą: rusza przy (zadana − histereza), staje po osiągnięciu zadanej. */
@@ -160,11 +164,25 @@ export function decide(i: DecisionInput): Decision {
   if (target === null) return { target, demand: false, reason, summer, preheat, sensorFailure: false };
 
   const sensorWanted = c.demandSource !== 'trv' && thermostat(i.temp, target, c.hysteresis, i.relayOn);
-  const demand = sensorWanted || trvWanted;
+  const cold = sensorWanted ? null : coldRoom(c, i, target);
+  const demand = sensorWanted || !!cold || trvWanted;
   if (sensorWanted) reason = `${reason}: ${fmt(i.temp)} → ${fmt(target)}`;
+  else if (cold) reason = `${reason}: średnio ${fmt(i.temp)}, ale ${cold.name} ma ${fmt(cold.temp)} (minimum ${fmt(cold.floor)})`;
   else if (trvWanted) reason = `${reason}: głowice zgłaszają grzanie`;
   else reason = `${reason}: ${fmt(i.temp)}, cel ${fmt(target)} osiągnięty`;
-  return { target, demand, reason, summer, preheat, sensorFailure: false };
+  return { target, demand, reason, summer, preheat, sensorFailure: false, coldRoom: cold };
+}
+
+/**
+ * Przy średniej z kilku czujników: najzimniejsze pomieszczenie poniżej dopuszczalnego minimum
+ * (z tą samą histerezą co regulator). Minimum nie przekracza bieżącej temperatury zadanej.
+ */
+export function coldRoom(c: HeatingController, i: DecisionInput, target: number): { name: string; temp: number; floor: number } | null {
+  const min = c.roomMinTemp ?? null;
+  if (min === null || c.aggregate !== 'avg' || c.demandSource === 'trv' || !i.rooms || i.rooms.length < 2) return null;
+  const floor = Math.min(min, target);
+  const coldest = i.rooms.reduce((a, b) => (b.temp < a.temp ? b : a));
+  return thermostat(coldest.temp, floor, c.hysteresis, i.relayOn) ? { ...coldest, floor } : null;
 }
 
 /** Uczenie tempa nagrzewania (średnia krocząca). Zwraca poprzednią wartość, gdy próbka jest niewiarygodna. */
@@ -220,6 +238,7 @@ export function sanitizeController(body: unknown, defaults: HeatingController): 
       boilerId,
       sensorIds,
       aggregate: b['aggregate'] === 'min' ? 'min' : 'avg',
+      roomMinTemp: b['roomMinTemp'] === null || b['roomMinTemp'] === undefined || b['roomMinTemp'] === '' ? null : clamp(b['roomMinTemp'], 5, 30, 18),
       hysteresis: clamp(b['hysteresis'], 0.1, 2, defaults.hysteresis),
       mode,
       manualTemp: temp(b['manualTemp'], defaults.manualTemp),
