@@ -59,7 +59,7 @@ export const DEFAULT_TRACKER: TrackerOptions = {
   minStepDeg: 3,
   settleMs: 1200,
   stillFrames: 3,
-  stillShare: 0.2,
+  stillShare: 0.35,
   stillTimeoutMs: 10_000,
   confirmFrames: 3,
   manualPauseMs: 120_000,
@@ -277,8 +277,10 @@ export class MotionTracker {
       // Obraz musi stać przez kilka klatek — dopiero wtedy kamera naprawdę skończyła obrót
       const change = prev ? frameChange(prev, frame, this.o.width, this.o.height) : 1;
       w.still = change < this.o.stillShare ? w.still + 1 : 0;
-      if (w.still < this.o.stillFrames && (!w.settleDeadline || now < w.settleDeadline)) return;
+      if (!w.settleDeadline) w.settleDeadline = now + this.o.stillTimeoutMs; // pierwsza klatka po starcie
+      if (w.still < this.o.stillFrames && now < w.settleDeadline) return;
       w.settling = false;
+      w.settleDeadline = 0;
       w.detector.reset();
       return;
     }
