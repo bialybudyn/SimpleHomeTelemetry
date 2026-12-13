@@ -16,6 +16,9 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
     if (!OPS.has(String(trigger?.['op']))) return { ok: false, error: 'Nieprawidłowy operator wyzwalacza.' };
   } else if (kind === 'schedule') {
     if (!/^\d{1,2}:\d{2}$/.test(String(trigger?.['time']))) return { ok: false, error: 'Nieprawidłowa godzina harmonogramu.' };
+  } else if (kind === 'button') {
+    if (typeof trigger?.['deviceId'] !== 'string' || !trigger['deviceId']) return { ok: false, error: 'Wybierz przycisk.' };
+    if (typeof trigger?.['action'] !== 'string' || !/^[a-z0-9_]{1,30}$/i.test(trigger['action'])) return { ok: false, error: 'Wybierz rodzaj kliknięcia.' };
   } else if (kind === 'sun') {
     if (trigger?.['event'] !== 'sunrise' && trigger?.['event'] !== 'sunset') return { ok: false, error: 'Nieprawidłowe zdarzenie słoneczne.' };
   } else {

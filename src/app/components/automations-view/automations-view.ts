@@ -11,6 +11,8 @@ import type {
   AutomationOp,
   InverterMetric,
 } from '../../models/automation.models';
+import { BUTTON_ACTION_LABELS } from '../../models/automation.models';
+import type { Device } from '../../models/telemetry.models';
 import type { FireplaceMode, HeatingController, HeatingStatus } from '../../models/heating.models';
 import { ACTION_LABELS, MODE_LABELS, type SwitchLink } from '../../models/switch-link.models';
 import { HeatingModal } from '../heating-modal/heating-modal';
@@ -184,8 +186,28 @@ function newDraft(): Automation {
                 <option value="schedule">Harmonogram (godzina)</option>
                 <option value="sun">Wschód / zachód słońca</option>
                 <option value="inverter">Falownik / PV</option>
+                <option value="button">Kliknięcie przycisku</option>
               </select>
               @switch (d.trigger.kind) {
+                @case ('button') {
+                  <div class="space-y-2">
+                    <select class="field" [value]="anyTrig().deviceId" (change)="setButton(val($event))">
+                      <option value="">— wybierz przycisk —</option>
+                      @for (dev of buttons(); track dev.ieee_address) { <option [value]="dev.ieee_address">{{ dev.friendly_name }}</option> }
+                    </select>
+                    @if (anyTrig().deviceId) {
+                      <div class="flex flex-wrap gap-1.5">
+                        @for (act of buttonActions(anyTrig().deviceId); track act) {
+                          <button (click)="patchTrig({ action: act })" class="px-2.5 py-1.5 rounded-lg text-xs cursor-pointer"
+                            [class.bg-fuchsia-600]="anyTrig().action === act" [class.text-white]="anyTrig().action === act"
+                            [class.bg-slate-800]="anyTrig().action !== act" [class.text-slate-300]="anyTrig().action !== act">{{ actionName(act) }}</button>
+                        }
+                      </div>
+                    }
+                    @if (!buttons().length) { <div class="text-[11px] text-amber-300">Brak sparowanych przycisków.</div> }
+                    <div class="text-[11px] text-slate-500">Każde kliknięcie tego rodzaju uruchamia automatyzację. Dla innego rodzaju kliknięcia dodaj osobną automatyzację.</div>
+                  </div>
+                }
                 @case ('device_state') {
                   <div class="grid grid-cols-2 gap-2">
                     <select class="field col-span-2" [value]="anyTrig().deviceId" (change)="patchTrig({ deviceId: val($event) })">
@@ -468,8 +490,34 @@ export class AutomationsView {
     return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
   }
 
+  /** Przyciski i piloty (kategoria „button” albo zdarzenia „action” w exposes). */
+  readonly buttons = computed(() => this.telemetry.devices().filter((d) => d.category === 'button' || !!this.actionExpose(d)));
+  private actionExpose(d: Device) {
+    const flat = (d.exposes ?? []).flatMap((e) => [e, ...((e as { features?: typeof d.exposes }).features ?? [])]);
+    return flat.find((e) => e?.property === 'action');
+  }
+  /** Rodzaje kliknięć, które zgłasza dany przycisk (z Zigbee2MQTT), bez technicznych zdarzeń. */
+  buttonActions(id: string): string[] {
+    const dev = this.telemetry.devices().find((d) => d.ieee_address === id);
+    const values = (dev && (this.actionExpose(dev) as { values?: unknown[] } | undefined)?.values) ?? [];
+    const list = values.filter((v): v is string => typeof v === 'string' && v !== '');
+    return list.length ? list : ['single', 'double', 'long'];
+  }
+  actionName(a: string): string {
+    return BUTTON_ACTION_LABELS[a] ?? a;
+  }
+  setButton(id: string): void {
+    const acts = id ? this.buttonActions(id) : [];
+    this.set((d) => {
+      if (d.trigger.kind !== 'button') return;
+      d.trigger.deviceId = id;
+      if (!acts.includes(d.trigger.action)) d.trigger.action = acts[0] ?? 'single';
+    });
+  }
+
   triggerSummary(a: Automation): string {
     const t = a.trigger;
+    if (t.kind === 'button') return `${this.deviceName(t.deviceId)}: ${this.actionName(t.action)}`;
     if (t.kind === 'device_state') return `${this.deviceName(t.deviceId)}: ${t.attribute} ${t.op}${t.op === 'changed' ? '' : ' ' + t.value}`;
     if (t.kind === 'schedule') return `o ${t.time}${t.days.length ? ' (' + t.days.map((d) => DAYS.find((x) => x.v === d)?.l).join(',') + ')' : ' codziennie'}`;
     if (t.kind === 'sun') return `${t.event === 'sunrise' ? 'wschód' : 'zachód'} słońca${t.offsetMin ? (t.offsetMin > 0 ? ' +' : ' ') + t.offsetMin + ' min' : ''}`;
@@ -491,10 +539,16 @@ export class AutomationsView {
 
   setTriggerKind(kind: string): void {
     this.set((d) => {
+      // Przycisk ma reagować na każde kliknięcie — 30 s przerwy gubiłoby kolejne
+      if (kind === 'button' && (d.cooldownSec ?? 30) >= 30) d.cooldownSec = 1;
+      else if (kind !== 'button' && d.cooldownSec === 1) d.cooldownSec = 30;
       if (kind === 'device_state') d.trigger = { kind, deviceId: '', attribute: 'last_temperature', op: '<', value: 20 };
       else if (kind === 'schedule') d.trigger = { kind, time: '07:00', days: [] };
       else if (kind === 'sun') d.trigger = { kind, event: 'sunset', offsetMin: 0 };
-      else d.trigger = { kind: 'inverter', metric: 'pv_power', op: '>', value: 1000 };
+      else if (kind === 'button') {
+        const first = this.buttons()[0]?.ieee_address ?? '';
+        d.trigger = { kind, deviceId: first, action: first ? this.buttonActions(first)[0] : 'single' };
+      } else d.trigger = { kind: 'inverter', metric: 'pv_power', op: '>', value: 1000 };
     });
   }
   hasDay(v: number): boolean { const t = this.draft()!.trigger; return t.kind === 'schedule' && t.days.includes(v); }

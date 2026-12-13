@@ -12,7 +12,7 @@ import type { Notifier } from '../notifications';
 import type { DeviceRegistry } from '../registry';
 import type { InverterLive } from '../../app/models/inverter.models';
 import type { Automation, AutomationAction, AutomationLocation } from '../../app/models/automation.models';
-import { DEFAULT_AUTOMATION_LOCATION } from '../../app/models/automation.models';
+import { BUTTON_ACTION_LABELS, DEFAULT_AUTOMATION_LOCATION } from '../../app/models/automation.models';
 import { compareOp, evalConditionGroup, scheduleMatches, type EvalContext } from './engine';
 import { sunTimes } from './sun';
 
@@ -111,6 +111,16 @@ export class RulesService {
 
   // --- wyzwalacze stanu urządzenia (zdarzeniowe) ---
   private onEvent(ev: Record<string, unknown>): void {
+    if (ev['type'] === 'device_action') {
+      const id = ev['device_ieee'];
+      const action = ev['action'];
+      for (const a of this.automations) {
+        if (a.enabled && a.trigger.kind === 'button' && a.trigger.deviceId === id && a.trigger.action === action) {
+          void this.fire(a, `przycisk: ${BUTTON_ACTION_LABELS[String(action)] ?? action}`);
+        }
+      }
+      return;
+    }
     if (ev['type'] !== 'device_updated') return;
     const dev = ev['device'] as Record<string, unknown> | undefined;
     const id = dev?.['ieee_address'] as string | undefined;
@@ -170,7 +180,8 @@ export class RulesService {
   // --- odpalenie: cooldown → warunki → akcje ---
   async fire(a: Automation, reason: string): Promise<void> {
     const now = Date.now();
-    const cd = (a.cooldownSec ?? DEFAULT_COOLDOWN_SEC) * 1000;
+    // Przycisk: każde kliknięcie ma działać — domyślnie tylko 1 s (Zigbee czasem dubluje wiadomość)
+    const cd = (a.cooldownSec ?? (a.trigger.kind === 'button' ? 1 : DEFAULT_COOLDOWN_SEC)) * 1000;
     if (now - (this.lastFired.get(a.id) ?? 0) < cd) return;
     if (!evalConditionGroup(a.conditions, this.ctx())) return;
     this.lastFired.set(a.id, now);

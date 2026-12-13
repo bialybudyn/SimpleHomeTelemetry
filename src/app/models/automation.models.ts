@@ -15,7 +15,19 @@ export type AutomationTrigger =
   | { kind: 'device_state'; deviceId: string; attribute: string; op: AutomationOp; value?: number | string | boolean }
   | { kind: 'schedule'; time: string /* HH:MM */; days: number[] /* 0=niedziela…6=sobota; [] = codziennie */ }
   | { kind: 'sun'; event: 'sunrise' | 'sunset'; offsetMin: number }
-  | { kind: 'inverter'; metric: InverterMetric; op: AutomationOp; value: number };
+  | { kind: 'inverter'; metric: InverterMetric; op: AutomationOp; value: number }
+  /** Kliknięcie przycisku/pilota (np. SNZB-01P): każde kliknięcie danego rodzaju, także kilka takich samych z rzędu. */
+  | { kind: 'button'; deviceId: string; action: string };
+
+/** Rodzaje kliknięć przycisków (wartości „action” z Zigbee2MQTT) z polskimi nazwami. */
+export const BUTTON_ACTION_LABELS: Record<string, string> = {
+  single: 'pojedyncze kliknięcie',
+  double: 'podwójne kliknięcie',
+  triple: 'potrójne kliknięcie',
+  long: 'długie przytrzymanie',
+  hold: 'przytrzymanie',
+  release: 'puszczenie',
+};
 
 /** Warunek-strażnik sprawdzany przed wykonaniem akcji. */
 export type AutomationCondition =
