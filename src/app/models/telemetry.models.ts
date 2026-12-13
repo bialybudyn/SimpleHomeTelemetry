@@ -594,3 +594,7 @@ export interface BackupImportResponse {
 
 
 
+
+/** Kliknięcia przycisków w historii (liczbowo, bo historia trzyma liczby). Inne zdarzenia = 9. */
+export const BUTTON_CLICK_CODES: Record<string, number> = { single: 1, double: 2, triple: 3, long: 4, hold: 5, release: 6 };
+export const BUTTON_CLICK_NAMES: Record<number, string> = { 1: 'pojedyncze', 2: 'podwójne', 3: 'potrójne', 4: 'długie', 5: 'przytrzymanie', 6: 'puszczenie', 9: 'inne' };

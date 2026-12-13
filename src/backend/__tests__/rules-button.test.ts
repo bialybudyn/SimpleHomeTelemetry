@@ -53,5 +53,10 @@ describe('automatyzacje: wyzwalacz „kliknięcie przycisku”', () => {
     msg('Przycisk', { action: 'single' });
     await tick();
     expect(count('Jedno')).toBe(2);
+
+    // Historia: każde kliknięcie osobno (także takie same z rzędu), kod 1 = pojedyncze, 4 = długie
+    const clicks = b.db.sql.prepare("SELECT value FROM samples WHERE device = '0xbtn' AND key = 'click' ORDER BY ts").all() as { value: number }[];
+    expect(clicks.map((c) => c.value)).toEqual([2, 4, 4, 1, 1, 1]);
+    expect(b.registry.get('0xbtn')?.last_action).toBe('single');
   });
 });

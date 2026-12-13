@@ -86,7 +86,7 @@ describe('CCTV: śledzenie ruchu', () => {
     s.tracker.sync();
     expect(s.spawned).toHaveLength(1);
     expect(s.tracker.status('c1').active).toBe(true);
-    await s.send(frame(), 5); // tło
+    await s.send(frame(), 10); // tło (uspokojenie obrazu + nauka tła)
     await s.send(frame({ x: 130, y: 30, w: 25, h: 40 }), 3); // ruch po prawej, trzy klatki
     expect(s.aims).toHaveLength(1);
     expect(s.aims[0].pan).toBeGreaterThan(15);
@@ -102,7 +102,7 @@ describe('CCTV: śledzenie ruchu', () => {
     const s = setup();
     t = s.tracker;
     s.tracker.sync();
-    await s.send(frame(), 5);
+    await s.send(frame(), 10);
     await s.send(frame({ x: 130, y: 30, w: 25, h: 40 }), 2); // za krótko (potrzeba 3 klatek)
     await s.send(frame(), 3);
     expect(s.aims).toHaveLength(0);
@@ -113,7 +113,7 @@ describe('CCTV: śledzenie ruchu', () => {
     t = s.tracker;
     s.tracker.sync();
     s.setManual(5000);
-    await s.send(frame(), 5);
+    await s.send(frame(), 10);
     await s.send(frame({ x: 130, y: 30, w: 25, h: 40 }), 3);
     expect(s.aims).toHaveLength(0);
     expect(s.tracker.status('c1').paused).toBe('sterowanie ręczne');
@@ -121,6 +121,22 @@ describe('CCTV: śledzenie ruchu', () => {
     s.setBusy(true);
     await s.send(frame({ x: 0, y: 30, w: 25, h: 40 }), 3);
     expect(s.aims).toHaveLength(0);
+  });
+
+  it('po obrocie czeka, aż obraz przestanie się zmieniać (opóźnienie strumienia)', async () => {
+    const s = setup();
+    t = s.tracker;
+    s.tracker.sync();
+    await s.send(frame(), 10);
+    await s.send(frame({ x: 130, y: 30, w: 25, h: 40 }), 3);
+    expect(s.aims).toHaveLength(1);
+    // spóźnione klatki z obrotu: cały kadr się przesuwa — to nie ruch do śledzenia
+    for (let i = 0; i < 6; i++) await s.send(frame({ x: (i * 37) % 120, y: 10, w: 60, h: 80 }), 1);
+    expect(s.aims).toHaveLength(1);
+    await s.send(frame(), 10); // obraz stanął
+    await s.send(frame({ x: 0, y: 30, w: 25, h: 40 }), 3);
+    expect(s.aims).toHaveLength(2);
+    expect(s.aims[1].pan).toBeLessThan(s.aims[0].pan);
   });
 
   it('wyłączenie w ustawieniach zatrzymuje ffmpeg', async () => {

@@ -1,6 +1,8 @@
 import type { Db } from './db';
 import type { HistoryStats, TelemetryPoint } from '../app/models/telemetry.models';
 
+/** Każda próbka to osobne zdarzenie (kliknięcie) — bez pomijania powtórzeń. */
+const ALWAYS_KEYS = new Set(['click']);
 const HOUR = 3600_000;
 /** Ta sama wartość nie jest zapisywana częściej niż co tyle ms (oszczędza miejsce). */
 const SAME_VALUE_INTERVAL = 5 * 60_000;
@@ -17,7 +19,7 @@ export const RANGE_MS: Record<string, number> = {
 };
 
 /** Klucze atrybutów zdarzeniowych — dla nich zwracamy surowe zmiany, a nie średnie. */
-const EVENT_KEYS = new Set(['contact', 'occupancy', 'presence', 'water_leak', 'smoke', 'state']);
+const EVENT_KEYS = new Set(['contact', 'occupancy', 'presence', 'water_leak', 'smoke', 'state', 'click']);
 
 /**
  * Historia telemetrii: surowe próbki (krótka retencja) + agregaty godzinowe (długa retencja).
@@ -44,7 +46,8 @@ export class History {
       // Agregat godzinowy dostaje każdą próbkę — pomijanie powtórzeń zawyżało średnią na rzecz
       // wartości zmiennych (np. krótkie skoki mocy przy długim, stałym 0 W)
       upsertHourly.run(device, key, hour, value, value, value);
-      if (prev && prev.value === value && ts - prev.ts < SAME_VALUE_INTERVAL) continue;
+      // Zdarzenia (kliknięcia przycisku) zapisujemy zawsze — dwa „pojedyncze” z rzędu to dwa kliknięcia
+      if (!ALWAYS_KEYS.has(key) && prev && prev.value === value && ts - prev.ts < SAME_VALUE_INTERVAL) continue;
       this.last.set(cacheKey, { ts, value });
       insertSample.run(device, key, ts, value);
     }

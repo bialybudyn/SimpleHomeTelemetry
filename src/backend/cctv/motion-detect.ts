@@ -173,3 +173,27 @@ export class MotionDetector {
     };
   }
 }
+
+/**
+ * Jaka część kadru zmieniła się między dwiema kolejnymi klatkami (ułamek komórek 10×10 px).
+ * Gdy kamera się obraca, zmienia się prawie wszystko; gdy stoi, zmienia się najwyżej to, co się rusza.
+ */
+export function frameChange(a: Uint8Array, b: Uint8Array, width: number, height: number, ignoreTop = 0.1, cell = 10, pixel = 20): number {
+  const top = Math.round(ignoreTop * height);
+  const cols = Math.ceil(width / cell);
+  const rows = Math.ceil((height - top) / cell);
+  const counts = new Uint16Array(cols * rows);
+  const totals = new Uint16Array(cols * rows);
+  for (let y = top; y < height; y++) {
+    const r = Math.floor((y - top) / cell) * cols;
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      const c = r + Math.floor(x / cell);
+      totals[c]++;
+      if (Math.abs(a[i] - b[i]) > pixel) counts[c]++;
+    }
+  }
+  let changed = 0;
+  for (let c = 0; c < counts.length; c++) if (totals[c] && counts[c] / totals[c] >= 0.25) changed++;
+  return changed / counts.length;
+}

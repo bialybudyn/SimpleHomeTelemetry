@@ -14,7 +14,7 @@ import {
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { Icon } from '../../utils/icon';
-import { Device, HistoryResponse, HistoryStats, TelemetryPoint } from '../../models/telemetry.models';
+import { BUTTON_CLICK_CODES, BUTTON_CLICK_NAMES, Device, HistoryResponse, HistoryStats, TelemetryPoint } from '../../models/telemetry.models';
 import { Telemetry } from '../../services/telemetry';
 import { Chart, registerables } from 'chart.js';
 import { formatEuropeanDateTime, formatChartTimeLabel } from '../../utils/date-format';
@@ -156,7 +156,55 @@ import { formatEuropeanDateTime, formatChartTimeLabel } from '../../utils/date-f
               </div>
             }
 
-            @if (isEventSensor()) {
+            @if (category() === 'button') {
+              <!-- PRZYCISK / PILOT: kliknięcia zamiast pomiarów -->
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800/80">
+                  <div class="text-slate-400 mb-1 flex items-center justify-between">
+                    <span>Kliknięcia</span>
+                    <mat-icon class="text-pink-400 !w-3.5 !h-3.5 text-xs">radio_button_checked</mat-icon>
+                  </div>
+                  <div class="text-xl font-bold font-mono text-pink-300 tabular-nums">{{ clicks().length }}</div>
+                  <div class="text-[11px] text-slate-500 mt-1">Zakres: {{ activeRange() }}</div>
+                </div>
+                <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800/80 sm:col-span-2">
+                  <div class="text-slate-400 mb-1">Rodzaje kliknięć</div>
+                  <div class="flex flex-wrap gap-1.5 mt-1">
+                    @for (k of clickKinds(); track k.code) {
+                      <span class="px-2 py-0.5 rounded-md bg-pink-950/60 border border-pink-900 text-pink-200 font-mono">{{ k.name }}: {{ k.count }}</span>
+                    } @empty { <span class="text-slate-500">brak kliknięć w tym zakresie</span> }
+                  </div>
+                </div>
+                <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800/80">
+                  <div class="text-slate-400 mb-1 flex items-center justify-between">
+                    <span>Bateria</span>
+                    <mat-icon class="text-emerald-400 !w-3.5 !h-3.5 text-xs">battery_full</mat-icon>
+                  </div>
+                  <div class="text-xl font-bold font-mono text-emerald-400">{{ device()?.battery ?? '—' }}{{ device()?.battery != null ? ' %' : '' }}</div>
+                  <div class="text-[11px] text-slate-500 mt-1">Ostatni odczyt</div>
+                </div>
+              </div>
+              <div class="rounded-xl bg-slate-950/80 border border-slate-800/80 p-3">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Ostatnie kliknięcia</div>
+                @if (clicks().length) {
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-72 overflow-y-auto pr-1">
+                    @for (c of clicks(); track c.timestamp + c.code) {
+                      <div class="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-900/70 border border-slate-800 text-xs">
+                        <span class="font-bold text-pink-300">{{ clickName(c.code) }}</span>
+                        <span class="font-mono text-slate-400">{{ formatPointTime(c.timestamp) }}</span>
+                      </div>
+                    }
+                  </div>
+                } @else {
+                  <div class="text-xs text-slate-500">
+                    @if (longRange()) { Lista kliknięć jest dostępna dla zakresów do 7 dni. }
+                    @else { W wybranym zakresie nie zapisano kliknięć. }
+                    @if (device()?.last_action_at) { Ostatnie: {{ clickName(codeOf(device()!.last_action!)) }}, {{ formatPointTime(device()!.last_action_at!) }}. }
+                    Panel zapisuje kliknięcia od tej wersji.
+                  </div>
+                }
+              </div>
+            } @else if (isEventSensor()) {
               <!-- 1. KARTY STATYSTYK DLA CZUJNIKÓW ZDARZENIOWYCH (Ruch, Drzwi, Zalanie) -->
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                 @if (category() === 'occupancy') {
@@ -541,7 +589,12 @@ import { formatEuropeanDateTime, formatChartTimeLabel } from '../../utils/date-f
 
           <!-- Stopka modala -->
           <div class="p-4 border-t border-slate-800 bg-slate-900/50 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
-            @if (isEventSensor()) {
+            @if (category() === 'button') {
+              <div class="flex items-center gap-2">
+                <span class="inline-block w-2 h-2 rounded-full bg-pink-400"></span>
+                <span>Każde kliknięcie zapisane osobno</span>
+              </div>
+            } @else if (isEventSensor()) {
               <div class="flex items-center gap-2">
                 <span class="inline-block w-2 h-2 rounded-full bg-cyan-400"></span>
                 <span>Dziennik zdarzeń w czasie rzeczywistym</span>
@@ -616,6 +669,26 @@ export class AnalyticsModal {
     if (m.includes('trv') || m.includes('thermostat') || m.includes('termostat') || m.includes('sonoff trvzb') || f.includes('termostat') || f.includes('glowica') || f.includes('głowica') || d.occupied_heating_setpoint !== undefined) return 'climate';
     return 'sensor';
   });
+
+  /** Przycisk: kliknięcia z historii (najnowsze pierwsze). */
+  readonly clicks = computed(() =>
+    // Powyżej 7 dni historia to średnie godzinowe — kodów kliknięć nie da się z nich odczytać
+    (this.longRange() ? [] : this.historyPoints())
+      .filter((p) => typeof p.values?.['click'] === 'number')
+      .map((p) => ({ timestamp: p.timestamp, code: Math.round(p.values!['click']) }))
+      .reverse(),
+  );
+  readonly clickKinds = computed(() => {
+    const m = new Map<number, number>();
+    for (const c of this.clicks()) m.set(c.code, (m.get(c.code) ?? 0) + 1);
+    return [...m].sort((a, b) => a[0] - b[0]).map(([code, count]) => ({ code, count, name: this.clickName(code) }));
+  });
+  clickName(code: number): string {
+    return BUTTON_CLICK_NAMES[code] ?? 'inne';
+  }
+  codeOf(action: string): number {
+    return BUTTON_CLICK_CODES[action] ?? 9;
+  }
 
   readonly isEventSensor = computed(() => {
     const cat = this.category();

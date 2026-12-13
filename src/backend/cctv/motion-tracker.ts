@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { CameraConfig, CctvService } from './service';
 import { maskUrl } from './service';
-import { MotionDetector, type MotionBlob } from './motion-detect';
+import { MotionDetector, frameChange, type MotionBlob } from './motion-detect';
 
 /**
  * Śledzenie ruchu kamerą obrotową (np. Sonoff CAM-PT2). Osobny, lekki ffmpeg zmniejsza obraz do
@@ -29,6 +29,15 @@ export interface TrackerOptions {
   minStepDeg: number;
   /** Po obrocie: tyle ms obraz jest ignorowany ponad czas dojazdu (opóźnienie RTSP, hamowanie). */
   settleMs: number;
+  /**
+   * Potem czekamy, aż obraz naprawdę stanie: tyle kolejnych klatek z małą zmianą względem poprzedniej.
+   * Strumień RTSP spóźnia się o 1–3 s — bez tego tracker brał własny obrót kamery za ruch i uciekał.
+   */
+  stillFrames: number;
+  /** „Mała zmiana” = taka część kadru. */
+  stillShare: number;
+  /** Najdłużej tyle czekamy na uspokojenie obrazu. */
+  stillTimeoutMs: number;
   /** Ruch musi być widoczny w tylu kolejnych klatkach (odsiewa pojedyncze zakłócenia). */
   confirmFrames: number;
   /** Ręczne sterowanie wstrzymuje śledzenie na tyle ms. */
@@ -46,9 +55,12 @@ export const DEFAULT_TRACKER: TrackerOptions = {
   vfov: 52,
   gain: 0.7,
   deadX: 0.25,
-  deadY: 0.35,
+  deadY: 0.2,
   minStepDeg: 3,
   settleMs: 1200,
+  stillFrames: 3,
+  stillShare: 0.2,
+  stillTimeoutMs: 10_000,
   confirmFrames: 3,
   manualPauseMs: 120_000,
   restartMs: 15_000,
@@ -82,6 +94,12 @@ interface Watch {
   paused: string | null;
   restart: ReturnType<typeof setTimeout> | null;
   stopped: boolean;
+  /** Poprzednia klatka (do sprawdzania, czy obraz stoi). */
+  prev: Uint8Array | null;
+  /** Po obrocie: czekamy, aż obraz się uspokoi. */
+  settling: boolean;
+  settleDeadline: number;
+  still: number;
   errorLogged: boolean;
 }
 
@@ -172,6 +190,10 @@ export class MotionTracker {
       restart: null,
       stopped: false,
       errorLogged: false,
+      prev: null,
+      settling: true,
+      settleDeadline: 0,
+      still: 0,
     };
     this.watches.set(cam.id, w);
     console.log(`[CCTV] ${cam.name}: śledzenie ruchu włączone`);
@@ -239,9 +261,25 @@ export class MotionTracker {
     const now = Date.now();
     w.errorLogged = false;
     const ptz = this.cctv.ptz;
+    const prev = w.prev;
+    w.prev = Uint8Array.from(frame);
     if (w.moving || now < w.blindUntil) {
       w.detector.reset();
       w.streak = 0;
+      if (!w.settling) {
+        w.settling = true;
+        w.still = 0;
+      }
+      w.settleDeadline = Math.max(w.blindUntil, now) + this.o.stillTimeoutMs;
+      return;
+    }
+    if (w.settling) {
+      // Obraz musi stać przez kilka klatek — dopiero wtedy kamera naprawdę skończyła obrót
+      const change = prev ? frameChange(prev, frame, this.o.width, this.o.height) : 1;
+      w.still = change < this.o.stillShare ? w.still + 1 : 0;
+      if (w.still < this.o.stillFrames && (!w.settleDeadline || now < w.settleDeadline)) return;
+      w.settling = false;
+      w.detector.reset();
       return;
     }
     const pause = ptz.busy(id) ? 'trasa albo sterowanie' : ptz.sinceManual(id) < this.o.manualPauseMs ? 'sterowanie ręczne' : null;

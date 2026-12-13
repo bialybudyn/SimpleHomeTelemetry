@@ -5,6 +5,7 @@ import type { Notifier } from './notifications';
 import { applyFlatFields, numericSamples } from './state-mapper';
 import { effectiveDpMap, fanCapabilities } from './drivers/tuya-protocol';
 import type { Device, DeviceAuditLog, DeviceDriver } from '../app/models/telemetry.models';
+import { BUTTON_CLICK_CODES } from '../app/models/telemetry.models';
 
 export interface CommandResult {
   success: boolean;
@@ -162,6 +163,7 @@ export class DeviceRegistry {
     if (typeof state['action'] === 'string' && state['action'] !== '') {
       dev.last_action = state['action'];
       dev.last_action_at = dev.last_seen;
+      this.history.record(id, { click: BUTTON_CLICK_CODES[state['action']] ?? 9 });
       this.events.broadcast({ type: 'device_action', device_ieee: id, action: state['action'] });
     }
 
