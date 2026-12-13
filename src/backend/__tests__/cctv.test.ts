@@ -239,7 +239,9 @@ describe('ONVIF PTZ', () => {
           GetSystemDateAndTime: '<tt:UTCDateTime><tt:Date><tt:Year>2026</tt:Year><tt:Month>12</tt:Month><tt:Day>13</tt:Day></tt:Date><tt:Time><tt:Hour>15</tt:Hour><tt:Minute>0</tt:Minute><tt:Second>0</tt:Second></tt:Time></tt:UTCDateTime>',
           GetServices: `<tds:Service><tds:Namespace>http://www.onvif.org/ver10/media/wsdl</tds:Namespace><tds:XAddr>${base}/m</tds:XAddr></tds:Service><tds:Service><tds:Namespace>http://www.onvif.org/ver20/ptz/wsdl</tds:Namespace><tds:XAddr>${base}/p</tds:XAddr></tds:Service>`,
           GetProfiles: '<trt:Profiles token="Main" fixed="true"><tt:Name>Main</tt:Name><tt:PTZConfiguration token="P1"/></trt:Profiles>',
-          GetNodes: '<tt:URI>http://www.onvif.org/ver10/tptz/PanTiltSpaces/VelocityGenericSpace</tt:URI>',
+          GetNodes:
+            '<tt:URI>http://www.onvif.org/ver10/tptz/PanTiltSpaces/VelocityGenericSpace</tt:URI>' +
+            '<tt:AbsolutePanTiltPositionSpace><tt:XRange><tt:Min>-168</tt:Min><tt:Max>174</tt:Max></tt:XRange><tt:YRange><tt:Min>-78</tt:Min><tt:Max>101</tt:Max></tt:YRange></tt:AbsolutePanTiltPositionSpace>',
           GetPresets: '<tptz:Preset token="1"><tt:Name>Brama</tt:Name></tptz:Preset><tptz:Preset token="2"/>',
           SetPreset: '<tptz:PresetToken>3</tptz:PresetToken>',
         };
@@ -271,6 +273,9 @@ describe('ONVIF PTZ', () => {
       await inv.absoluteMove(30, 10);
       expect(calls).toContain('ContinuousMove x=-0.5');
       expect(calls).toContain('AbsoluteMove x=-30');
+      // Odwrócona oś i granica w dół widoczne w zakresie
+      inv.tiltMin = -32;
+      expect(await inv.absoluteRange()).toEqual({ panMin: -174, panMax: 168, tiltMin: -32, tiltMax: 101 });
     } finally {
       server.close();
     }

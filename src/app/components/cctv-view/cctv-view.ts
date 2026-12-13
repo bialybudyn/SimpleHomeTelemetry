@@ -28,6 +28,7 @@ interface Draft {
   /** Obrót przez ONVIF; undefined = wykryj automatycznie po zapisaniu. */
   ptz?: boolean;
   ptz_invert_pan?: boolean;
+  ptz_tilt_min?: number | null;
   person_alarm?: boolean;
   person_alarm_from?: string;
   person_alarm_to?: string;
@@ -137,6 +138,14 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
                     Odwróć obrót w poziomie
                     <span class="block text-[11px] text-slate-500">Zaznacz, jeśli strzałka „w prawo” obraca kamerę w lewo (tak ma np. Sonoff CAM-PT2).</span>
                   </span>
+                </label>
+                <label class="flex flex-wrap items-center gap-2 text-slate-300">
+                  <span>Najniżej w dół</span>
+                  <input type="number" min="-90" max="0" step="1" placeholder="bez limitu" [value]="draft().ptz_tilt_min ?? ''"
+                    (input)="patch({ ptz_tilt_min: $any($event.target).value === '' ? null : +$any($event.target).value })"
+                    class="w-24 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white" aria-label="Najniżej w dół, stopnie" />
+                  <span class="text-slate-400">°</span>
+                  <span class="block basis-full text-[11px] text-slate-500">Kamera nie zejdzie niżej (strzałki, śledzenie, trasy). Ustaw, jeśli na dole widać obudowę — w Sonoff CAM-PT2 ok. −32°.</span>
                 </label>
               }
               <div class="rounded-lg border border-slate-800 p-2.5 space-y-2">
@@ -397,7 +406,7 @@ export class CctvView implements OnDestroy {
 
   edit(c: Camera): void {
     this.draft.set({
-      id: c.id, name: c.name, url: c.url, sub_url: c.sub_url, enabled: c.enabled, ptz: c.ptz, ptz_invert_pan: c.ptz_invert_pan,
+      id: c.id, name: c.name, url: c.url, sub_url: c.sub_url, enabled: c.enabled, ptz: c.ptz, ptz_invert_pan: c.ptz_invert_pan, ptz_tilt_min: c.ptz_tilt_min ?? null,
       person_alarm: c.person_alarm, person_alarm_from: c.person_alarm_from, person_alarm_to: c.person_alarm_to,
     });
     this.testImage.set(null);
@@ -417,6 +426,7 @@ export class CctvView implements OnDestroy {
     const body = {
       name: d.name, url: d.url, sub_url: d.sub_url, enabled: d.enabled, ...(d.ptz !== undefined ? { ptz: d.ptz } : {}),
       ptz_invert_pan: d.ptz_invert_pan === true,
+      ptz_tilt_min: d.ptz_tilt_min ?? '',
       person_alarm: d.person_alarm === true, person_alarm_from: d.person_alarm_from ?? '', person_alarm_to: d.person_alarm_to ?? '',
     };
     this.busy.set(true);

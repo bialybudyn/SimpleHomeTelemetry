@@ -153,6 +153,11 @@ export class PtzControl {
     }
   }
 
+  /** Zmiana granic ruchu w ustawieniach kamery: zakres zostanie odczytany od nowa. */
+  forgetRange(id: string): void {
+    this.ranges.delete(id);
+  }
+
   // --- tryb pracy ---
 
   private async range(id: string): Promise<PtzRange | null> {

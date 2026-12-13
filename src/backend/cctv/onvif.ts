@@ -144,6 +144,8 @@ export class OnvifPtz {
    * Odwracamy na styku z kamerą, więc reszta panelu zawsze liczy „+ = w prawo”.
    */
   invertPan = false;
+  /** Najniżej w dół (stopnie): poniżej kamera widzi już własną obudowę. null = zakres kamery. */
+  tiltMin: number | null = null;
 
   constructor(
     readonly target: OnvifTarget,
@@ -292,7 +294,10 @@ export class OnvifPtz {
     this.range ??= this.ptz(`<GetNodes xmlns="${NS_PTZ}"/>`)
       .then((x) => {
         const r = parseAbsoluteRange(x);
-        return r && this.invertPan ? { ...r, panMin: -r.panMax, panMax: -r.panMin } : r;
+        if (!r) return r;
+        const out = this.invertPan ? { ...r, panMin: -r.panMax, panMax: -r.panMin } : { ...r };
+        if (this.tiltMin !== null && this.tiltMin > out.tiltMin && this.tiltMin < out.tiltMax) out.tiltMin = this.tiltMin;
+        return out;
       })
       .catch((err) => {
         this.range = null;

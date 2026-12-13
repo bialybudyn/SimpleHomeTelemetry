@@ -15,6 +15,8 @@ export interface CctvCamera {
   onvif_port?: number;
   /** Odwrócona oś pozioma obrotu (kamera jedzie w lewo zamiast w prawo). */
   ptz_invert_pan?: boolean;
+  /** Najniżej w dół (stopnie); brak = pełny zakres kamery. */
+  ptz_tilt_min?: number;
   /** Alarm, gdy kamera wykryje osobę; czuwanie w godzinach od–do (puste = cała doba). */
   person_alarm?: boolean;
   person_alarm_from?: string;
