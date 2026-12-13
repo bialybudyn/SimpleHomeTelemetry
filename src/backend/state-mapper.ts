@@ -135,6 +135,8 @@ export function categoryFromExposes(exposes: Z2mExpose[] | undefined): DeviceCat
   }
   if (props.has('contact')) return 'contact';
   if (props.has('occupancy') || props.has('presence')) return 'occupancy';
+  // Przyciski i piloty (np. SNZB-01P): tylko zdarzenia „action”, bez pomiarów
+  if (props.has('action') && !props.has('temperature') && !props.has('humidity')) return 'button';
   return 'sensor';
 }
 

@@ -42,6 +42,7 @@ describe('state-mapper', () => {
     expect(categoryFromExposes([{ type: 'climate', features: [] }])).toBe('climate');
     expect(categoryFromExposes([{ type: 'binary', property: 'contact', access: 1 }])).toBe('contact');
     expect(categoryFromExposes([{ type: 'numeric', property: 'temperature', access: 1 }])).toBe('sensor');
+    expect(categoryFromExposes([{ type: 'enum', property: 'action', access: 1 }, { type: 'numeric', property: 'battery', access: 1 }])).toBe('button');
   });
 
   it('mapuje stan na płaskie pola i próbki', () => {

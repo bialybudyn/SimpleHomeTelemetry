@@ -31,7 +31,7 @@ import { TvSection } from './components/tv-section/tv-section';
 import { AlarmBanner } from './components/alarm-banner/alarm-banner';
 
 /** Klucze podzakładek (typów) Pulpitu Zigbee. */
-type ZigbeeGroupKey = 'all' | 'climate' | 'sensor' | 'occupancy' | 'contact' | 'water_leak' | 'plug' | 'switch' | 'other';
+type ZigbeeGroupKey = 'all' | 'climate' | 'sensor' | 'occupancy' | 'contact' | 'water_leak' | 'plug' | 'switch' | 'button' | 'other';
 
 /** Metadane podgrupy Zigbee (etykieta, ikona, kolor identyfikujący). */
 interface ZigbeeGroupDef {
@@ -107,6 +107,7 @@ export class App {
     { key: 'water_leak', label: 'Zalanie', icon: 'water_drop', color: '#22d3ee' },
     { key: 'plug', label: 'Gniazdka', icon: 'power', color: '#34d399' },
     { key: 'switch', label: 'Przekaźniki / Wyłączniki', icon: 'toggle_on', color: '#38bdf8' },
+    { key: 'button', label: 'Przyciski / Piloty', icon: 'radio_button_checked', color: '#f472b6' },
     { key: 'other', label: 'Pozostałe', icon: 'category', color: '#94a3b8' },
   ];
 
@@ -317,6 +318,8 @@ export class App {
         return 'plug';
       case 'switch':
         return 'switch';
+      case 'button':
+        return 'button';
       default:
         return 'other';
     }

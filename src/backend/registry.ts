@@ -160,6 +160,8 @@ export class DeviceRegistry {
     // Przyciski (np. SNZB-01P) zgłaszają kliknięcie w polu "action" — osobne zdarzenie, bo ta sama
     // wartość może przyjść kilka razy z rzędu, a raw_state zapamiętuje tylko ostatnią
     if (typeof state['action'] === 'string' && state['action'] !== '') {
+      dev.last_action = state['action'];
+      dev.last_action_at = dev.last_seen;
       this.events.broadcast({ type: 'device_action', device_ieee: id, action: state['action'] });
     }
 

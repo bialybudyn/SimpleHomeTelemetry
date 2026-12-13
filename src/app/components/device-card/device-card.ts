@@ -1109,6 +1109,24 @@ import {
         }
       }
 
+      <!-- 3b. PRZYCISK / PILOT (Sonoff SNZB-01P) -->
+      @else if (category() === 'button') {
+        <div class="p-4 rounded-xl bg-slate-950/90 border border-slate-800 mb-4 flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl flex items-center justify-center bg-pink-950 text-pink-400">
+            <mat-icon class="text-xl">radio_button_checked</mat-icon>
+          </div>
+          <div class="min-w-0">
+            <div class="text-[11px] text-slate-400 font-medium">Ostatnie kliknięcie</div>
+            <div class="text-base font-bold font-mono" [class.text-pink-300]="device().last_action" [class.text-slate-500]="!device().last_action">
+              {{ device().last_action ? actionLabel(device().last_action!) : 'JESZCZE NIE KLIKNIĘTO' }}
+            </div>
+            @if (device().last_action_at) {
+              <div class="text-[10px] text-slate-500">{{ actionTime(device().last_action_at!) }}</div>
+            }
+          </div>
+        </div>
+      }
+
       <!-- 4. CZUJNIK KONTAKTRONOWY DRZWI / OKIEN (Sonoff SNZB-04) -->
       @else if (category() === 'contact') {
         <div class="p-4 rounded-xl bg-slate-950/90 border border-slate-800 mb-4 flex items-center justify-between">
@@ -1736,6 +1754,18 @@ export class DeviceCard {
     return 'sensor';
   });
 
+  /** Nazwy kliknięć przycisku po polsku (wartości „action” z Zigbee2MQTT). */
+  actionLabel(a: string): string {
+    const map: Record<string, string> = { single: 'pojedyncze', double: 'podwójne', triple: 'potrójne', long: 'długie', hold: 'przytrzymanie', release: 'puszczenie' };
+    return map[a] ?? a;
+  }
+
+  actionTime(iso: string): string {
+    const d = new Date(iso);
+    const t = d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return d.toDateString() === new Date().toDateString() ? `dziś ${t}` : `${d.toLocaleDateString('pl-PL')} ${t}`;
+  }
+
   readonly isBasicZb1gsp = computed<boolean>(() => {
     const d = this.device();
     const m = (d.model || '').toLowerCase();
@@ -1867,6 +1897,8 @@ export class DeviceCard {
         return 'Czujnik ruchu';
       case 'water_leak':
         return 'Czujnik zalania';
+      case 'button':
+        return 'Przycisk';
       default:
         return 'Czujnik';
     }
@@ -1891,6 +1923,8 @@ export class DeviceCard {
         return 'bg-purple-500/10 text-purple-400 border-purple-500/20';
       case 'water_leak':
         return 'bg-blue-500/10 text-blue-400 border-blue-500/20';
+      case 'button':
+        return 'bg-pink-500/10 text-pink-400 border-pink-500/20';
       default:
         return 'bg-slate-800 text-slate-300 border-slate-700';
     }

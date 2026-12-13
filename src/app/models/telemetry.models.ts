@@ -1,4 +1,4 @@
-export type DeviceCategory = 'climate' | 'fan' | 'plug' | 'switch' | 'sensor' | 'smoke' | 'contact' | 'occupancy' | 'water_leak' | 'tv';
+export type DeviceCategory = 'climate' | 'fan' | 'plug' | 'switch' | 'sensor' | 'smoke' | 'contact' | 'occupancy' | 'water_leak' | 'button' | 'tv';
 
 export type DeviceDriver = 'zigbee2mqtt' | 'sonoff' | 'tuya' | 'tv';
 
@@ -42,6 +42,9 @@ export interface Device {
   friendly_name: string;
   model: string;
   category?: DeviceCategory;
+  /** Przyciski/piloty: ostatnie kliknięcie (np. single/double/long) i jego czas. */
+  last_action?: string | null;
+  last_action_at?: string | null;
   vendor?: string;
   protocol?: 'zigbee' | 'wifi';
   driver?: DeviceDriver;
