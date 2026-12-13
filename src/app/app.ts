@@ -10,6 +10,7 @@ import { isPlatformBrowser } from '@angular/common';
 import { Icon } from './utils/icon';
 import { CdkDragDrop, CdkDropList, CdkDrag, CdkDragHandle, moveItemInArray } from '@angular/cdk/drag-drop';
 import { Telemetry } from './services/telemetry';
+import { AppRefresh } from './services/app-refresh';
 import { Weather } from './services/weather';
 import { Device, DeviceCategory } from './models/telemetry.models';
 import { DeviceCard } from './components/device-card/device-card';
@@ -73,6 +74,11 @@ export class App {
   readonly auth = inject(Auth);
   readonly settingsSubTab = signal<ServerSubTab | undefined>(undefined);
   readonly weather = inject(Weather);
+
+  constructor() {
+    // Ekrany na ścianie same przeładują się po aktualizacji serwera
+    inject(AppRefresh).start();
+  }
 
   // Stan modala / rozwinięcia szczegółów ostrzeżenia meteorologicznego
   readonly showWeatherWarningDetailsModal = signal<boolean>(false);
