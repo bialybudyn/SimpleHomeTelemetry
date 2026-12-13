@@ -9,6 +9,8 @@ import {
   signal,
   untracked,
 } from '@angular/core';
+import { SensorFeedPicker } from './sensor-feed-picker';
+import { exposedProps, feedKindOf } from '../../models/sensor-feed.models';
 import { Icon } from '../../utils/icon';
 import { Device, DeviceCategory } from '../../models/telemetry.models';
 import { formatEuropeanDateTime, formatEuropeanDate, format24hTime } from '../../utils/date-format';
@@ -29,7 +31,7 @@ import {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-device-card',
-  imports: [Icon, ZigbeeSettings],
+  imports: [Icon, ZigbeeSettings, SensorFeedPicker],
   template: `
     <div
       tabindex="0"
@@ -417,6 +419,9 @@ import {
                 </div>
               </div>
 
+              @if (feedKind() === 'trv') {
+                <app-sensor-feed-picker [device]="device()" kind="trv" />
+              }
               <!-- 3. Wybór czujnika temperatury (local/remote) & Zdalna temp -->
               <div class="grid grid-cols-2 gap-2">
                 <div class="p-2.5 rounded-lg bg-slate-900 border border-slate-800 space-y-1">
@@ -1358,6 +1363,12 @@ import {
         </div>
       }
 
+      @if (feedKind() === 'display') {
+        <div class="mt-3">
+          <app-sensor-feed-picker [device]="device()" kind="display" />
+        </div>
+      }
+
       <!-- Ustawienia zapisywane w urządzeniu przez Zigbee2MQTT (MINI-ZBD/ZBMINIR2, SNZB-02DR2) -->
       @if (zigbeeSettingDefs().length > 0) {
         @defer (on idle) {
@@ -1544,6 +1555,9 @@ import {
 })
 export class DeviceCard {
   private readonly telemetry = inject(Telemetry);
+
+  /** Czy urządzenie przyjmuje odczyt innego czujnika (głowica TRVZB, ekran SNZB-02DR2). */
+  readonly feedKind = computed(() => feedKindOf(exposedProps(this.device().exposes as never)));
   private readonly cctvCameras = inject(CctvCameras);
   private readonly confirmDialog = inject(ConfirmDialog);
   /** Kamery CCTV do przypisania czujnikowi ruchu (lista pobierana raz dla wszystkich kafelków). */

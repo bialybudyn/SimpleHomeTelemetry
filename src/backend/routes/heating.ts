@@ -130,6 +130,33 @@ export function heatingRouter(b: Backend): Router {
     res.json({ days: heating.dailyStats(c.id, days), heatRate: heating.heatRate(c.id), boilerKw: c.boilerKw, pricePerKwh: c.pricePerKwh });
   });
 
+  // --- Odczyt czujnika → głowica / wyświetlacz ---
+  r.get('/api/sensor-feeds', (_req, res) => {
+    res.json({ feeds: b.sensorFeeds.list() });
+  });
+
+  r.put('/api/sensor-feeds/:targetId', async (req, res) => {
+    const targetId = String(req.params['targetId'] ?? '');
+    const raw = req.body?.sourceId;
+    const sourceId = typeof raw === 'string' && raw ? raw : null;
+    try {
+      const feed = await b.sensorFeeds.set(targetId, sourceId);
+      const target = b.registry.get(targetId);
+      const source = sourceId ? b.registry.get(sourceId) : null;
+      if (target)
+        b.registry.audit(
+          'control',
+          target,
+          source
+            ? `${feed?.kind === 'display' ? 'Ekran pokazuje' : 'Reguluje według'} czujnika „${source.friendly_name}”`
+            : 'Wrócono do własnego pomiaru temperatury',
+        );
+      res.json({ success: true, feed, feeds: b.sensorFeeds.list() });
+    } catch (err) {
+      res.status(400).json({ success: false, message: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
   // --- Włącznik → sterownik ---
   r.get('/api/switch-links', (_req, res) => {
     res.json({ links: links.list() });

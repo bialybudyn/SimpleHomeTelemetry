@@ -19,6 +19,7 @@ import { PushService } from './push';
 import { UpdateService } from './update';
 import { HeatingService, type OutdoorFetcher } from './heating/service';
 import { SwitchLinkService } from './switch-links/service';
+import { SensorFeedService } from './sensor-feeds/service';
 import { fetchPointWeather } from './weather/grid';
 import { join } from 'node:path';
 import { AccountStore } from './accounts';
@@ -43,6 +44,7 @@ export interface Backend {
   rules: RulesService;
   heating: HeatingService;
   switchLinks: SwitchLinkService;
+  sensorFeeds: SensorFeedService;
   update: UpdateService;
   accounts: AccountStore;
   start(): void;
@@ -106,6 +108,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     });
   const heating = new HeatingService(db, registry, notifier, events, fetchOutdoor);
   const switchLinks = new SwitchLinkService(db, registry, events);
+  const sensorFeeds = new SensorFeedService(db, registry, events);
 
   // version.json leży w dist/ obok app/server/server.mjs (zapisuje go install.sh)
   const update = new UpdateService({ versionFile: join(import.meta.dirname, '../../version.json'), dataDir: config.dataDir });
@@ -132,6 +135,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     rules,
     heating,
     switchLinks,
+    sensorFeeds,
     update,
     accounts,
     start() {
@@ -144,6 +148,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       rules.start();
       heating.start();
       switchLinks.start();
+      sensorFeeds.start();
       motionSnapshots.start();
       personAlarms.start();
       motionTracker.start();
@@ -160,6 +165,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       rules.stop();
       heating.stop();
       switchLinks.stop();
+      sensorFeeds.stop();
       motionSnapshots.stop();
       personAlarms.stop();
       motionTracker.stop();
