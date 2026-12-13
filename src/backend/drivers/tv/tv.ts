@@ -4,11 +4,16 @@ import type { Device, TvSource } from '../../../app/models/telemetry.models';
 import { LgWebosClient } from './lg-webos';
 import { PhilipsClient } from './philips';
 import { ATV_COMMON_APPS, ATV_KEYS, AtvRemote } from './androidtv';
+import { discoverTvs } from './discovery';
 
 const LG_RETRY_MS = 15_000;
 const PHILIPS_POLL_ON_MS = 5_000;
 const PHILIPS_POLL_OFF_MS = 20_000;
 const ATV_RETRY_MS = 15_000;
+/** Jak często (najwyżej) szukać w sieci telewizora, który zmienił adres IP. */
+const RELOCATE_EVERY_MS = 5 * 60_000;
+/** Po ilu sekundach od Wake-on-LAN uznać, że telewizor się nie obudził. */
+const WAKE_CHECK_MS = 30_000;
 
 /** Wejścia dostępne klawiszami Androida (TV, HDMI 1–4). */
 const ATV_INPUTS: TvSource[] = [
@@ -97,6 +102,17 @@ export function wakeOnLan(mac: string, broadcast = '255.255.255.255'): Promise<v
   });
 }
 
+/**
+ * Wybudzenie telewizora: magic packet na adres rozgłoszeniowy podsieci, globalny i wprost na ostatni
+ * znany adres IP (przez Wi-Fi broadcast często nie dociera do uśpionej karty, unicast — tak).
+ */
+export async function wakeTv(mac: string, ip?: string | null): Promise<void> {
+  const targets = [subnetBroadcast(ip), '255.255.255.255', ...(ip ? [ip] : [])];
+  for (let round = 0; round < 3; round++) {
+    for (const t of targets) await wakeOnLan(mac, t).catch(() => undefined);
+  }
+}
+
 /** Adres rozgłoszeniowy /24 dla IP telewizora (sieć domowa). */
 function subnetBroadcast(ip?: string | null): string {
   const m = ip?.match(/^(\d+\.\d+\.\d+)\.\d+$/);
@@ -146,16 +162,25 @@ export class TvDriver implements Driver {
   readonly name = 'tv' as const;
   private conns = new Map<string, Conn>();
   private running = false;
+  private relocateTimer: ReturnType<typeof setInterval> | null = null;
+  private lastRelocate = 0;
+  private relocating = false;
 
   constructor(private readonly registry: DeviceRegistry) {}
 
   start(): void {
     this.running = true;
     for (const dev of this.registry.byDriver('tv')) this.ensure(dev);
+    // Telewizor niedostępny może po prostu mieć nowy adres z DHCP — szukamy go po adresie MAC
+    this.relocateTimer = setInterval(() => {
+      if (this.registry.byDriver('tv').some((d) => !d.is_deleted && d.mac_address && !this.isConnected(d.ieee_address))) void this.relocate();
+    }, RELOCATE_EVERY_MS);
   }
 
   stop(): void {
     this.running = false;
+    if (this.relocateTimer) clearInterval(this.relocateTimer);
+    this.relocateTimer = null;
     for (const id of [...this.conns.keys()]) this.drop(id);
   }
 
@@ -198,6 +223,54 @@ export class TvDriver implements Driver {
     if (conn.kind === 'lg') conn.client?.close();
     if (conn.kind === 'androidtv') conn.remote?.close();
     this.conns.delete(id);
+  }
+
+  /**
+   * Szuka w sieci telewizorów po adresie MAC i poprawia zapisane IP, gdy router przydzielił nowe.
+   * Znajduje tylko telewizory włączone (albo w czuwaniu z aktywną siecią).
+   */
+  async relocate(force = false): Promise<number> {
+    if (this.relocating || (!force && Date.now() - this.lastRelocate < RELOCATE_EVERY_MS - 5000)) return 0;
+    this.relocating = true;
+    this.lastRelocate = Date.now();
+    let moved = 0;
+    try {
+      const found = await discoverTvs();
+      for (const dev of this.registry.byDriver('tv')) {
+        if (dev.is_deleted || !dev.mac_address) continue;
+        const mac = dev.mac_address.toLowerCase();
+        const hit = found.find((t) => t.mac?.toLowerCase() === mac);
+        if (!hit || hit.ip === dev.ip_address) continue;
+        const old = dev.ip_address;
+        const updated = this.registry.upsert(dev.ieee_address, { ip_address: hit.ip, last_error: null });
+        this.registry.audit('reconnected', updated, `Telewizor zmienił adres IP: ${old ?? '—'} → ${hit.ip}.`);
+        console.log(`[TV] ${dev.friendly_name}: nowy adres IP ${old} -> ${hit.ip}`);
+        this.sync(updated);
+        moved++;
+      }
+    } catch (err) {
+      console.warn('[TV] Wyszukiwanie telewizorów po MAC nie powiodło się:', err);
+    } finally {
+      this.relocating = false;
+    }
+    return moved;
+  }
+
+  /** Po Wake-on-LAN: jeśli telewizor nie wrócił — szukamy go pod innym IP, a potem podpowiadamy ustawienia. */
+  private checkWake(id: string): void {
+    setTimeout(async () => {
+      if (!this.running || this.isConnected(id)) return;
+      await this.relocate(true);
+      setTimeout(() => {
+        const dev = this.registry.get(id);
+        if (!dev || this.isConnected(id)) return;
+        const hint =
+          dev.tv_brand === 'lg'
+            ? 'Włącz w telewizorze: Ustawienia → Ogólne → „Mobile TV On” / „Włącz przez Wi-Fi”. Starsze LG (2015) przez Wi-Fi zwykle się nie wybudzają — pomaga kabel LAN.'
+            : 'Włącz w telewizorze: Ustawienia → Sieć i Internet → „Włącz z Wi-Fi (WoWLAN)” oraz „Chromecast zawsze dostępny” / „Sieciowy tryb czuwania”.';
+        this.registry.upsert(id, { last_error: `Telewizor nie obudził się po Wake-on-LAN. ${hint}` }, { silent: true });
+      }, 8000);
+    }, WAKE_CHECK_MS);
   }
 
   private markOff(id: string, power: 'off' | 'standby' = 'off'): void {
@@ -354,9 +427,9 @@ export class TvDriver implements Driver {
     const wantOff = isOff(command['state']) || command['tv_power'] === 'off';
     if (wantOn && !conn.client) {
       if (!dev.mac_address) throw new Error('Brak adresu MAC — nie da się włączyć telewizora przez sieć.');
-      await wakeOnLan(dev.mac_address, subnetBroadcast(dev.ip_address));
-      await wakeOnLan(dev.mac_address);
+      await wakeTv(dev.mac_address, dev.ip_address);
       setTimeout(() => void this.lgConnect(dev.ieee_address), 4000);
+      this.checkWake(dev.ieee_address);
       done.push('Wysłano Wake-on-LAN (telewizor musi mieć włączone „Włączanie przez sieć”)');
       return done;
     }
@@ -513,8 +586,8 @@ export class TvDriver implements Driver {
         done.push('włączono');
       } catch {
         if (!dev.mac_address) throw new Error('Telewizor nie odpowiada, a bez adresu MAC nie da się go wybudzić.');
-        await wakeOnLan(dev.mac_address, subnetBroadcast(dev.ip_address));
-        await wakeOnLan(dev.mac_address);
+        await wakeTv(dev.mac_address, dev.ip_address);
+        this.checkWake(dev.ieee_address);
         done.push('Wysłano Wake-on-LAN (wymaga „Włączanie z Wi-Fi” w ustawieniach TV)');
       }
     }
@@ -664,8 +737,9 @@ export class TvDriver implements Driver {
     const r = conn.remote;
     if (!r) {
       if (wantOn && dev.mac_address) {
-        await wakeOnLan(dev.mac_address, subnetBroadcast(dev.ip_address));
+        await wakeTv(dev.mac_address, dev.ip_address);
         setTimeout(() => void this.atvConnect(dev.ieee_address), 5000);
+        this.checkWake(dev.ieee_address);
         return ['Wysłano Wake-on-LAN'];
       }
       throw new Error('Telewizor jest wyłączony albo poza siecią.');
