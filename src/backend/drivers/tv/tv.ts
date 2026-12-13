@@ -130,6 +130,8 @@ interface AtvConn {
   remote: AtvRemote | null;
   timer: ReturnType<typeof setTimeout> | null;
   connecting: boolean;
+  /** Po wybudzeniu telewizor zrywa połączenie pilota — wracamy po kilku sekundach, nie po 15. */
+  quickReconnect?: boolean;
   signature: string;
 }
 
@@ -177,7 +179,7 @@ export class TvDriver implements Driver {
       this.conns.set(dev.ieee_address, conn);
       void this.lgConnect(dev.ieee_address);
     } else if (dev.tv_brand === 'androidtv') {
-      const conn: AtvConn = { kind: 'androidtv', remote: null, timer: null, connecting: false, signature: signatureOf(dev) };
+      const conn: AtvConn = { kind: 'androidtv', remote: null, timer: null, connecting: false, quickReconnect: true, signature: signatureOf(dev) };
       this.conns.set(dev.ieee_address, conn);
       void this.atvConnect(dev.ieee_address);
     } else if (dev.tv_brand === 'philips') {
@@ -594,9 +596,13 @@ export class TvDriver implements Driver {
       remote.on('close', () => {
         if (this.conns.get(id) !== conn) return;
         conn.remote = null;
-        this.markOff(id);
-        this.atvSchedule(id);
+        // Zerwanie zaraz po połączeniu albo po wybudzeniu to zwykle restart usługi pilota — szybki powrót
+        const quick = conn.quickReconnect === true;
+        conn.quickReconnect = false;
+        if (!quick) this.markOff(id);
+        this.atvSchedule(id, quick ? 3000 : ATV_RETRY_MS);
       });
+      conn.quickReconnect = false;
       const st = remote.state;
       const model = [st.vendor, st.model].filter(Boolean).join(' ');
       this.registry.upsert(id, { last_error: null, ...(model ? { model } : {}) }, { silent: true });
@@ -616,13 +622,13 @@ export class TvDriver implements Driver {
     }
   }
 
-  private atvSchedule(id: string): void {
+  private atvSchedule(id: string, delay = ATV_RETRY_MS): void {
     const conn = this.conns.get(id);
     if (!conn || conn.timer || !this.running) return;
     conn.timer = setTimeout(() => {
       conn.timer = null;
       void this.atvConnect(id);
-    }, ATV_RETRY_MS);
+    }, delay);
   }
 
   /** Stan z protokołu pilota -> atrybuty panelu. Telewizor w czuwaniu zostaje w sieci (power=false). */
@@ -669,13 +675,22 @@ export class TvDriver implements Driver {
       if (code === undefined) throw new Error(`Nieznany przycisk: ${name}`);
       r.key(code);
     };
+    // Wiele telewizorów (np. Philips) ignoruje WAKEUP/SLEEP — działa tylko POWER, który przełącza stan.
+    // Wysyłamy go wyłącznie wtedy, gdy telewizor sam zgłasza stan inny niż oczekiwany.
     if (wantOn) {
-      key('wakeup');
-      done.push('włączono');
+      if (r.state.power === true) done.push('telewizor już jest włączony');
+      else {
+        key('power');
+        conn.quickReconnect = true;
+        done.push('włączono');
+      }
     }
     if (wantOff) {
-      key('sleep');
-      done.push('wyłączono');
+      if (r.state.power === false) done.push('telewizor już jest w czuwaniu');
+      else {
+        key('power');
+        done.push('wyłączono');
+      }
     }
     if (typeof command['tv_volume'] === 'number') {
       const cur = r.state.volume ?? 0;

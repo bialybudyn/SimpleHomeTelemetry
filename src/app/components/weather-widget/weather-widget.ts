@@ -15,8 +15,19 @@ export interface WeatherWidgetCloudInfo {
   colorClass: string;
 }
 
+export type PrecipKind = 'rain' | 'sleet' | 'snow';
+
+/** Rodzaj opadu z temperatury powietrza (przybliżenie: ≤0 °C śnieg, do 2 °C deszcz ze śniegiem). */
+export function precipKind(temp: number | null | undefined): PrecipKind {
+  if (temp === null || temp === undefined || Number.isNaN(temp)) return 'rain';
+  if (temp <= 0) return 'snow';
+  if (temp <= 2) return 'sleet';
+  return 'rain';
+}
+
 export interface WeatherRainForecast {
   hasRain: boolean;
+  kind?: PrecipKind;
   rainAmount: number; // mm
   chancePercent: number; // 0 - 100
   intensityLabel: string;
@@ -189,7 +200,7 @@ export interface WeatherRainForecast {
               [class]="rainForecast().intensityColor"
             >
               <mat-icon class="text-xl !w-5 !h-5">
-                {{ rainForecast().hasRain ? 'umbrella' : 'water_drop' }}
+                {{ rainForecast().hasRain ? (rainForecast().kind === 'snow' ? 'ac_unit' : rainForecast().kind === 'sleet' ? 'cloudy_snowing' : 'umbrella') : 'water_drop' }}
               </mat-icon>
             </div>
             <div class="min-w-0">
@@ -289,22 +300,14 @@ export class WeatherWidget {
     const hum = loc.humidity !== null && loc.humidity !== undefined ? Number(loc.humidity) : 65;
     const press = loc.pressure !== null && loc.pressure !== undefined ? Number(loc.pressure) : 1013;
 
-    // 1. Jeśli pada deszcz
-    if (rain > 1.5) {
-      return {
-        icon: 'thunderstorm',
-        label: 'Całkowite (Burzowe)',
-        description: `Opady ${rain} mm`,
-        colorClass: 'bg-violet-950/60 border-violet-700/60 text-violet-300',
-      };
-    }
-
+    // 1. Jeśli stacja notuje opad (suma za kilka godzin — nie oznacza burzy)
     if (rain > 0) {
+      const kind = precipKind(loc.temp !== null && loc.temp !== undefined ? Number(loc.temp) : null);
       return {
-        icon: 'umbrella',
-        label: 'Całkowite (Deszcz)',
+        icon: kind === 'snow' ? 'ac_unit' : kind === 'sleet' ? 'cloudy_snowing' : 'umbrella',
+        label: kind === 'snow' ? 'Całkowite (Śnieg)' : kind === 'sleet' ? 'Całkowite (Śnieg z deszczem)' : 'Całkowite (Deszcz)',
         description: `Opady ${rain} mm`,
-        colorClass: 'bg-blue-950/60 border-blue-700/60 text-blue-300',
+        colorClass: kind === 'rain' ? 'bg-blue-950/60 border-blue-700/60 text-blue-300' : 'bg-sky-950/60 border-sky-700/60 text-sky-200',
       };
     }
 
@@ -345,7 +348,9 @@ export class WeatherWidget {
     };
   });
 
-  // Obliczenie przewidywanych opadów (analiza bieżącego odczytu + trend z historii godzinowej)
+  // Opad z odczytu stacji IMGW + rodzaj opadu z temperatury.
+  // Uwaga: suma_opadu w IMGW to wartość narastająca za kilka godzin, powtarzana w kolejnych odczytach —
+  // nie wolno jej sumować po historii (4 odczyty po 1,6 mm dawały fałszywe „6,4 mm, ulewa”).
   readonly rainForecast = computed<WeatherRainForecast>(() => {
     const loc = this.weather.selectedLocation();
     const history = this.weather.stationHistory();
@@ -353,49 +358,35 @@ export class WeatherWidget {
     const currentRain = loc && loc.rain !== null && loc.rain !== undefined ? Number(loc.rain) : 0;
     const hum = loc && loc.humidity !== null && loc.humidity !== undefined ? Number(loc.humidity) : 60;
     const press = loc && loc.pressure !== null && loc.pressure !== undefined ? Number(loc.pressure) : 1013;
+    const lastPoint = Array.isArray(history) && history.length > 0 ? history[history.length - 1] : null;
+    const temp =
+      loc && loc.temp !== null && loc.temp !== undefined
+        ? Number(loc.temp)
+        : lastPoint?.temperatura !== null && lastPoint?.temperatura !== undefined
+          ? Number(lastPoint.temperatura)
+          : null;
 
-    // Sprawdź czy w ostatnich godzinach na stacji notowano opady
-    let recentRainSum = 0;
-    if (Array.isArray(history) && history.length > 0) {
-      const recentPoints = history.slice(-4);
-      recentRainSum = recentPoints.reduce((acc, p) => acc + (p.opad ? Number(p.opad) : 0), 0);
-    }
-
-    const effectiveRain = Math.max(currentRain, Math.round(recentRainSum * 10) / 10);
-
-    if (effectiveRain > 5.0) {
-      return {
-        hasRain: true,
-        rainAmount: effectiveRain,
-        chancePercent: 95,
-        intensityLabel: 'Ulewny deszcz',
-        intensityColor: 'bg-rose-950/60 border-rose-700/70 text-rose-300',
-        summary: 'Intensywne opady atmosferyczne wg stacji IMGW',
-        nextHoursText: 'Opady ulewne (>5mm)',
-      };
-    }
-
-    if (effectiveRain > 1.0) {
-      return {
-        hasRain: true,
-        rainAmount: effectiveRain,
-        chancePercent: 85,
-        intensityLabel: 'Umiarkowany opad',
-        intensityColor: 'bg-cyan-950/60 border-cyan-700/70 text-cyan-300',
-        summary: 'Ciągłe opady deszczu w rejonie stacji',
-        nextHoursText: 'Opady umiarkowane',
-      };
-    }
+    const effectiveRain = Math.round(Math.max(currentRain, lastPoint?.opad ? Number(lastPoint.opad) : 0) * 10) / 10;
+    const kind = precipKind(temp);
 
     if (effectiveRain > 0) {
+      const level = effectiveRain > 10 ? 2 : effectiveRain > 3 ? 1 : 0;
+      const strength = ['Słaby', 'Umiarkowany', 'Silny'][level];
+      const color =
+        kind === 'snow'
+          ? ['bg-sky-950/60 border-sky-700/60 text-sky-200', 'bg-sky-900/60 border-sky-500/70 text-sky-100', 'bg-indigo-950/60 border-indigo-500/70 text-indigo-200'][level]
+          : ['bg-blue-950/60 border-blue-700/60 text-blue-300', 'bg-cyan-950/60 border-cyan-700/70 text-cyan-300', 'bg-rose-950/60 border-rose-700/70 text-rose-300'][level];
+      const noun = kind === 'snow' ? 'opad śniegu' : kind === 'sleet' ? 'deszcz ze śniegiem' : 'deszcz';
       return {
         hasRain: true,
+        kind,
         rainAmount: effectiveRain,
-        chancePercent: 70,
-        intensityLabel: 'Lekka mżawka / deszcz',
-        intensityColor: 'bg-blue-950/60 border-blue-700/60 text-blue-300',
-        summary: 'Drobny opad deszczu zarejestrowany na stacji',
-        nextHoursText: 'Drobne opady',
+        chancePercent: [70, 85, 95][level],
+        intensityLabel: `${kind === 'sleet' ? (level === 0 ? 'Słaby' : strength) : strength} ${noun}`,
+        intensityColor: color,
+        summary: `Suma opadu z ostatnich godzin wg stacji IMGW${temp !== null ? `, temperatura ${temp.toFixed(1)} °C` : ''}`,
+        nextHoursText:
+          kind === 'snow' ? 'Śnieg (temperatura poniżej zera)' : kind === 'sleet' ? 'Śnieg z deszczem (około zera)' : 'Suma z ostatnich godzin',
       };
     }
 
@@ -405,7 +396,7 @@ export class WeatherWidget {
         hasRain: false,
         rainAmount: 0,
         chancePercent: 60,
-        intensityLabel: 'Możliwy przelotny opad',
+        intensityLabel: precipKind(temp) === 'snow' ? 'Możliwy opad śniegu' : 'Możliwy przelotny opad',
         intensityColor: 'bg-slate-900 border-amber-600/50 text-amber-300',
         summary: 'Spadek ciśnienia i wysoka wilgotność (ryzyko deszczu)',
         nextHoursText: 'Szansa opadu ~60%',
