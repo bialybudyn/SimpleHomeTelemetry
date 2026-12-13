@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, PLATFORM_ID, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { Icon } from '../../utils/icon';
@@ -14,6 +14,8 @@ import type {
 import type { HeatingController, HeatingStatus } from '../../models/heating.models';
 import { ACTION_LABELS, MODE_LABELS, type SwitchLink } from '../../models/switch-link.models';
 import { HeatingModal } from '../heating-modal/heating-modal';
+import { CctvCameras } from '../../services/cctv-cameras';
+import { PTZ_OP_LABELS, type PtzActionOp, type PtzState } from '../../models/cctv-ptz.models';
 import { SwitchLinkModal } from '../switch-link-modal/switch-link-modal';
 
 const OPS: { v: AutomationOp; label: string }[] = [
@@ -279,8 +281,23 @@ function newDraft(): Automation {
                   <select class="field !w-auto" [value]="act.kind" (change)="setActKind($index, val($event))">
                     <option value="device_command">Steruj urządzeniem</option>
                     <option value="notification">Powiadomienie</option>
+                    @if (ptzCameras().length) { <option value="cctv_ptz">Obróć kamerę</option> }
                   </select>
-                  @if (act.kind === 'device_command') {
+                  @if (act.kind === 'cctv_ptz') {
+                    <select class="field !w-auto" [value]="anyA(act).cameraId" (change)="setPtzCamera($index, val($event))" aria-label="Kamera">
+                      <option value="">— kamera —</option>
+                      @for (c of ptzCameras(); track c.id) { <option [value]="c.id" [selected]="c.id === anyA(act).cameraId">{{ c.name }}</option> }
+                    </select>
+                    <select class="field !w-auto" [value]="anyA(act).op" (change)="patchAct($index, { op: val($event), target: '' })" aria-label="Polecenie">
+                      @for (o of ptzOps; track o) { <option [value]="o" [selected]="o === anyA(act).op">{{ ptzOpLabels[o] }}</option> }
+                    </select>
+                    @if (anyA(act).op === 'preset' || anyA(act).op === 'tour') {
+                      <select class="field !w-auto" [value]="anyA(act).target" (change)="patchAct($index, { target: val($event) })" aria-label="Pozycja albo trasa">
+                        <option value="">— {{ anyA(act).op === 'tour' ? 'trasa' : 'pozycja' }} —</option>
+                        @for (o of ptzTargets(anyA(act).cameraId, anyA(act).op); track o.id) { <option [value]="o.id" [selected]="o.id === anyA(act).target">{{ o.name }}</option> }
+                      </select>
+                    }
+                  } @else if (act.kind === 'device_command') {
                     <select class="field !w-auto" [value]="anyA(act).deviceId" (change)="patchAct($index, { deviceId: val($event) })"><option value="">— urządzenie —</option>@for (dev of telemetry.devices(); track dev.ieee_address) { <option [value]="dev.ieee_address">{{ dev.friendly_name }}</option> }</select>
                     <select class="field !w-auto" [value]="cmdMode(act)" (change)="setCmd($index, val($event))">
                       <option value="on">Włącz</option>
@@ -337,6 +354,12 @@ function newDraft(): Automation {
 export class AutomationsView {
   readonly telemetry = inject(Telemetry);
   private readonly http = inject(HttpClient);
+  private readonly cctv = inject(CctvCameras);
+  /** Kamery obrotowe do akcji „Obróć kamerę”. */
+  readonly ptzCameras = computed(() => this.cctv.cameras().filter((c) => c.ptz));
+  readonly ptzOps: PtzActionOp[] = ['preset', 'tour', 'stop_tour', 'home'];
+  readonly ptzOpLabels = PTZ_OP_LABELS;
+  private readonly ptzStates = signal<Record<string, PtzState>>({});
 
   readonly automations = signal<Automation[]>([]);
   readonly draft = signal<Automation | null>(null);
@@ -491,7 +514,9 @@ export class AutomationsView {
     this.set((d) => {
       d.actions[i] = kind === 'notification'
         ? { kind, level: 'info', subject: '', message: '' }
-        : { kind: 'device_command', deviceId: '', command: { state: 'ON' } };
+        : kind === 'cctv_ptz'
+          ? { kind, cameraId: '', op: 'preset', target: '' }
+          : { kind: 'device_command', deviceId: '', command: { state: 'ON' } };
     });
   }
   cmdMode(a: AutomationAction): string {
@@ -510,8 +535,33 @@ export class AutomationsView {
   setSetpoint(i: number, v: number): void { this.set((d) => { const a = d.actions[i]; if (a.kind === 'device_command') a.command = { current_heating_setpoint: v }; }); }
 
   // --- list actions ---
-  startNew(): void { this.error.set(null); this.draft.set(newDraft()); }
-  edit(a: Automation): void { this.error.set(null); this.draft.set(structuredClone(a)); }
+  startNew(): void { this.error.set(null); this.draft.set(newDraft()); void this.cctv.load(); }
+  edit(a: Automation): void {
+    this.error.set(null);
+    this.draft.set(structuredClone(a));
+    void this.cctv.load();
+    for (const act of a.actions) if (act.kind === 'cctv_ptz') void this.loadPtz(act.cameraId);
+  }
+
+  // --- akcja „Obróć kamerę” ---
+  setPtzCamera(i: number, cameraId: string): void {
+    this.patchAct(i, { cameraId, target: '' });
+    if (cameraId) void this.loadPtz(cameraId);
+  }
+  ptzTargets(cameraId: string, op: string): { id: string; name: string }[] {
+    const st = this.ptzStates()[cameraId];
+    if (!st) return [];
+    return op === 'tour' ? st.tours : st.presets;
+  }
+  private async loadPtz(cameraId: string): Promise<void> {
+    if (!cameraId || this.ptzStates()[cameraId]) return;
+    try {
+      const res = await firstValueFrom(this.http.get<{ state: PtzState }>(`/api/cctv/cameras/${encodeURIComponent(cameraId)}/ptz/state`));
+      this.ptzStates.update((m) => ({ ...m, [cameraId]: res.state }));
+    } catch {
+      // kamera nie odpowiada — lista pozycji pusta, reszta formularza działa
+    }
+  }
   cancel(): void { this.draft.set(null); }
 
   async save(): Promise<void> {

@@ -1,0 +1,68 @@
+/**
+ * Obrót kamer (PTZ): zapamiętane pozycje, trasy (sekwencje pozycji, także w pętli) i stan sterowania.
+ * Współdzielone przez backend (PtzControl) i panel (krzyżak, edytor tras, harmonogram).
+ */
+
+/** Pozycja absolutna w jednostkach kamery (Sonoff: stopnie). */
+export interface PtzPosition {
+  pan: number;
+  tilt: number;
+}
+
+/**
+ * Zapamiętana pozycja. Z pan/tilt — trzymana przez serwer (kamera z ruchem absolutnym);
+ * z token — zapisana w samej kamerze (ONVIF SetPreset, kamery bez ruchu absolutnego).
+ */
+export interface PtzSavedPreset {
+  id: string;
+  name: string;
+  pan?: number;
+  tilt?: number;
+  token?: string;
+}
+
+export interface PtzTourStep {
+  presetId: string;
+  /** Ile sekund kamera patrzy w tę stronę po dojechaniu. */
+  dwellSec: number;
+}
+
+/** Trasa: kolejne pozycje z czasem postoju; w pętli zaczyna od nowa po ostatniej. */
+export interface PtzTour {
+  id: string;
+  name: string;
+  loop: boolean;
+  steps: PtzTourStep[];
+}
+
+export interface PtzRunning {
+  tourId: string;
+  name: string;
+  /** Numer bieżącego kroku (od 0). */
+  step: number;
+  /** Ręczne sterowanie wstrzymuje trasę do tej chwili (ISO); potem trasa rusza dalej. */
+  pausedUntil: string | null;
+}
+
+export interface PtzState {
+  /** absolute — pozycje i trasy liczone przez serwer; continuous — tylko ruch ciągły i pozycje kamery. */
+  mode: 'absolute' | 'continuous';
+  /** Gdzie kamera patrzy (śledzone przez serwer); null = nie wiadomo, np. po restarcie. */
+  position: PtzPosition | null;
+  presets: PtzSavedPreset[];
+  tours: PtzTour[];
+  running: PtzRunning | null;
+}
+
+/** Polecenie dla kamery z automatyzacji / harmonogramu. */
+export type PtzActionOp = 'preset' | 'tour' | 'stop_tour' | 'home';
+
+export const PTZ_OP_LABELS: Record<PtzActionOp, string> = {
+  preset: 'Obróć na pozycję',
+  tour: 'Uruchom trasę',
+  stop_tour: 'Zatrzymaj trasę',
+  home: 'Pozycja domowa',
+};
+
+/** Ręczne sterowanie wstrzymuje trasę na tyle sekund. */
+export const PTZ_MANUAL_PAUSE_SEC = 120;

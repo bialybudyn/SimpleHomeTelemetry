@@ -2,6 +2,7 @@
  * Model automatyzacji (reguł): wyzwalacz → warunki (AND/OR) → akcje.
  * Współdzielony między backendem (silnik RulesService) a frontendem (widok + modal).
  */
+import type { PtzActionOp } from './cctv-ptz.models';
 
 /** Operatory porównania wartości. `changed` = reaguj na każdą zmianę. */
 export type AutomationOp = '<' | '<=' | '>' | '>=' | '==' | '!=' | 'changed';
@@ -31,7 +32,9 @@ export interface AutomationConditionGroup {
 /** Co robi reguła po spełnieniu wyzwalacza i warunków. Scena = wiele akcji device_command. */
 export type AutomationAction =
   | { kind: 'device_command'; deviceId: string; command: Record<string, unknown> }
-  | { kind: 'notification'; level: 'info' | 'warning' | 'critical'; subject: string; message: string };
+  | { kind: 'notification'; level: 'info' | 'warning' | 'critical'; subject: string; message: string }
+  /** Obrót kamery: pozycja, trasa (sekwencja pozycji), stop trasy, pozycja domowa. */
+  | { kind: 'cctv_ptz'; cameraId: string; op: PtzActionOp; target?: string };
 
 export interface Automation {
   id: string;

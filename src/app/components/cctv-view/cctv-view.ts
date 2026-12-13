@@ -222,7 +222,7 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
             </div>
           }
           @if (c.ptz && ptzVisible()) {
-            <app-ptz-pad [cameraId]="c.id" class="absolute bottom-3 right-3 sm:bottom-5 sm:right-5" />
+            <app-ptz-pad [cameraId]="c.id" [cameraName]="c.name" class="absolute bottom-3 right-3 sm:bottom-5 sm:right-5" />
           }
         </div>
       </div>
@@ -301,6 +301,8 @@ export class CctvView implements OnDestroy {
   @HostListener('document:keydown', ['$event'])
   onKey(e: KeyboardEvent): void {
     if (!this.zoomedId()) return;
+    // Otwarte okno tras/harmonogramu samo obsługuje klawisze (Escape zamyka tylko je)
+    if (typeof document !== 'undefined' && document.querySelector('app-ptz-planner')) return;
     if (e.key === 'Escape') this.closeZoom();
     // Kamera obrotowa: strzałki obracają kamerę (obsługuje je krzyżak PTZ)
     else if (this.zoomed()?.ptz && this.ptzVisible()) return;

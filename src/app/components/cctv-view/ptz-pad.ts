@@ -1,12 +1,9 @@
 import { ChangeDetectionStrategy, Component, HostListener, OnDestroy, effect, inject, input, signal, untracked } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, type Observable } from 'rxjs';
 import { Icon } from '../../utils/icon';
-
-interface Preset {
-  token: string;
-  name: string;
-}
+import type { PtzSavedPreset, PtzState, PtzTour } from '../../models/cctv-ptz.models';
+import { PtzPlanner } from './ptz-planner';
 
 type Dir = 'up' | 'down' | 'left' | 'right';
 
@@ -21,15 +18,18 @@ const KEY_DIRS: Record<string, Dir> = { ArrowUp: 'up', ArrowDown: 'down', ArrowL
 
 /** Co ile ponawiać ruch przy wciśniętym przycisku (serwer zatrzymuje kamerę po 2,5 s bez potwierdzenia). */
 const REPEAT_MS = 1000;
+/** Odświeżanie stanu (pozycja, działająca trasa) przy otwartym panelu. */
+const POLL_MS = 3000;
 
 /**
- * Sterowanie obrotem kamery (ONVIF PTZ) w powiększonym podglądzie: krzyżak „trzymaj, żeby obracać”
- * (mysz, dotyk, strzałki na klawiaturze), pozycja domowa, prędkość i zapamiętane pozycje.
+ * Sterowanie obrotem kamery w powiększonym podglądzie: krzyżak „trzymaj, żeby obracać”
+ * (mysz, dotyk, strzałki), pozycja domowa, prędkość, zapamiętane pozycje i trasy.
+ * Edycja tras i harmonogram — w oknie „Trasy i harmonogram”.
  */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-ptz-pad',
-  imports: [Icon],
+  imports: [Icon, PtzPlanner],
   template: `
     <div class="flex flex-col items-center gap-2 select-none" (click)="$event.stopPropagation()">
       <div class="relative w-36 h-36 rounded-full bg-black/55 border border-white/15 backdrop-blur-sm touch-none" role="group" aria-label="Obrót kamery">
@@ -71,36 +71,100 @@ const REPEAT_MS = 1000;
         }
       </div>
 
-      <div class="w-56 max-w-full rounded-xl bg-black/55 border border-white/10 p-2 text-xs space-y-1.5">
-        <div class="flex items-center justify-between text-slate-300">
-          <span class="font-bold flex items-center gap-1"><mat-icon class="text-sm !w-4 !h-4">bookmark</mat-icon>Pozycje</span>
-          <button type="button" (click)="savePreset()" [disabled]="busy()" class="flex items-center gap-0.5 text-rose-300 hover:text-rose-200 cursor-pointer disabled:opacity-40" title="Zapamiętaj bieżący widok">
-            <mat-icon class="text-sm !w-4 !h-4">bookmark_add</mat-icon>Zapisz
-          </button>
-        </div>
-        @for (p of presets(); track p.token) {
-          <div class="flex items-center gap-1">
-            <button type="button" (click)="gotoPreset(p)" class="flex-1 min-w-0 text-left px-2 py-1 rounded-md bg-white/5 hover:bg-white/15 text-white truncate cursor-pointer">{{ p.name }}</button>
-            <button type="button" (click)="removePreset(p)" class="p-1 rounded-md text-slate-500 hover:text-rose-300 cursor-pointer" [attr.aria-label]="'Usuń pozycję ' + p.name" title="Usuń">
-              <mat-icon class="text-sm !w-4 !h-4">delete</mat-icon>
+      @if (state(); as st) {
+        @if (st.running; as run) {
+          <div class="w-60 max-w-full rounded-xl bg-rose-950/85 border border-rose-500/40 px-2 py-1.5 text-xs text-rose-100 flex items-center gap-2">
+            <mat-icon class="text-base !w-4 !h-4 shrink-0">{{ run.pausedUntil ? 'pause' : 'route' }}</mat-icon>
+            <div class="flex-1 min-w-0">
+              <div class="font-bold truncate">{{ run.name }}</div>
+              <div class="text-[10px] text-rose-200/80">
+                @if (run.pausedUntil) { wstrzymana do {{ clock(run.pausedUntil) }} (sterowanie ręczne) }
+                @else { krok {{ run.step + 1 }} z {{ stepsOf(run.tourId) }} }
+              </div>
+            </div>
+            <button type="button" (click)="stopTour()" class="p-1 rounded-md hover:bg-white/15 cursor-pointer" title="Zatrzymaj trasę" aria-label="Zatrzymaj trasę">
+              <mat-icon class="text-base !w-4 !h-4">stop</mat-icon>
             </button>
           </div>
-        } @empty {
-          <div class="text-slate-500 text-[11px]">Brak zapisanych pozycji. Ustaw widok i kliknij „Zapisz”.</div>
         }
-      </div>
+
+        <div class="w-60 max-w-full rounded-xl bg-black/60 border border-white/10 p-2 text-xs space-y-1.5 max-h-[40vh] overflow-y-auto">
+          <div class="flex items-center justify-between text-slate-300">
+            <span class="font-bold flex items-center gap-1"><mat-icon class="text-sm !w-4 !h-4">bookmark</mat-icon>Pozycje</span>
+            <button type="button" (click)="savePreset()" [disabled]="busy()" class="flex items-center gap-0.5 text-rose-300 hover:text-rose-200 cursor-pointer disabled:opacity-40" title="Zapamiętaj bieżący widok">
+              <mat-icon class="text-sm !w-4 !h-4">bookmark_add</mat-icon>Zapisz
+            </button>
+          </div>
+          @if (st.mode === 'absolute' && !st.position) {
+            <div class="text-[11px] text-amber-200/90 bg-amber-950/60 rounded-md px-2 py-1">
+              Kamera nie podaje, gdzie patrzy. Kliknij <b>⌂</b> w środku krzyżaka — potem panel śledzi obrót i można zapisywać pozycje.
+            </div>
+          }
+          @for (p of st.presets; track p.id) {
+            <div class="flex items-center gap-1">
+              <button type="button" (click)="gotoPreset(p)" class="flex-1 min-w-0 text-left px-2 py-1 rounded-md bg-white/5 hover:bg-white/15 text-white truncate cursor-pointer" [title]="'Obróć na: ' + p.name">{{ p.name }}</button>
+              @if (st.mode === 'absolute') {
+                <button type="button" (click)="renamePreset(p)" class="p-1 rounded-md text-slate-500 hover:text-white cursor-pointer" [attr.aria-label]="'Zmień nazwę pozycji ' + p.name" title="Zmień nazwę">
+                  <mat-icon class="text-sm !w-4 !h-4">edit</mat-icon>
+                </button>
+              }
+              <button type="button" (click)="removePreset(p)" class="p-1 rounded-md text-slate-500 hover:text-rose-300 cursor-pointer" [attr.aria-label]="'Usuń pozycję ' + p.name" title="Usuń">
+                <mat-icon class="text-sm !w-4 !h-4">delete</mat-icon>
+              </button>
+            </div>
+          } @empty {
+            <div class="text-slate-500 text-[11px]">Brak zapisanych pozycji. Ustaw widok i kliknij „Zapisz”.</div>
+          }
+
+          <div class="pt-1.5 mt-1 border-t border-white/10 flex items-center justify-between text-slate-300">
+            <span class="font-bold flex items-center gap-1"><mat-icon class="text-sm !w-4 !h-4">route</mat-icon>Trasy</span>
+            <button type="button" (click)="plannerOpen.set(true)" class="flex items-center gap-0.5 text-rose-300 hover:text-rose-200 cursor-pointer" title="Tworzenie tras i harmonogram obrotu">
+              <mat-icon class="text-sm !w-4 !h-4">event_repeat</mat-icon>Trasy i harmonogram
+            </button>
+          </div>
+          @for (t of st.tours; track t.id) {
+            <div class="flex items-center gap-1">
+              <div class="flex-1 min-w-0 px-2 py-1 text-white truncate flex items-center gap-1">
+                @if (t.loop) { <mat-icon class="text-sm !w-4 !h-4 text-slate-400" title="W pętli">repeat</mat-icon> }
+                <span class="truncate">{{ t.name }}</span>
+                <span class="text-slate-500 shrink-0">· {{ t.steps.length }}</span>
+              </div>
+              @if (st.running?.tourId === t.id) {
+                <button type="button" (click)="stopTour()" class="p-1 rounded-md text-rose-300 hover:bg-white/15 cursor-pointer" [attr.aria-label]="'Zatrzymaj trasę ' + t.name" title="Zatrzymaj">
+                  <mat-icon class="text-base !w-4 !h-4">stop</mat-icon>
+                </button>
+              } @else {
+                <button type="button" (click)="startTour(t)" [disabled]="!t.steps.length" class="p-1 rounded-md text-emerald-300 hover:bg-white/15 cursor-pointer disabled:opacity-30" [attr.aria-label]="'Uruchom trasę ' + t.name" title="Uruchom">
+                  <mat-icon class="text-base !w-4 !h-4">play_arrow</mat-icon>
+                </button>
+              }
+            </div>
+          } @empty {
+            <div class="text-slate-500 text-[11px]">Trasa to kolejne pozycje z czasem postoju, np. Brama 20 s → Ogród 20 s, w pętli.</div>
+          }
+        </div>
+      } @else if (!error()) {
+        <div class="text-[11px] text-slate-400">Łączenie z kamerą…</div>
+      }
 
       @if (error(); as e) {
-        <div class="max-w-56 text-[11px] text-rose-300 bg-rose-950/80 rounded-lg px-2 py-1 text-center">{{ e }}</div>
+        <div class="max-w-60 text-[11px] text-rose-300 bg-rose-950/80 rounded-lg px-2 py-1 text-center">{{ e }}</div>
       }
       <div class="text-[10px] text-slate-500 text-center">Strzałki na klawiaturze też obracają kamerę</div>
     </div>
+
+    @if (plannerOpen() && state(); as st) {
+      @defer (on immediate) {
+        <app-ptz-planner [cameraId]="cameraId()" [cameraName]="cameraName()" [state]="st" (changed)="state.set($event)" (closed)="plannerOpen.set(false)" />
+      }
+    }
   `,
 })
 export class PtzPad implements OnDestroy {
   private readonly http = inject(HttpClient);
 
   readonly cameraId = input.required<string>();
+  readonly cameraName = input('');
 
   readonly dirs: { dir: Dir; icon: string; label: string; pos: string }[] = [
     { dir: 'up', icon: 'keyboard_arrow_up', label: 'Obróć w górę', pos: 'top-0 left-1/2 -translate-x-1/2' },
@@ -116,11 +180,13 @@ export class PtzPad implements OnDestroy {
 
   readonly speed = signal(0.6);
   readonly active = signal<Dir | null>(null);
-  readonly presets = signal<Preset[]>([]);
+  readonly state = signal<PtzState | null>(null);
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
+  readonly plannerOpen = signal(false);
 
   private repeat: ReturnType<typeof setInterval> | null = null;
+  private poll: ReturnType<typeof setInterval> | null = null;
   private errorTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
@@ -128,21 +194,27 @@ export class PtzPad implements OnDestroy {
       const id = this.cameraId();
       untracked(() => {
         this.release();
-        this.presets.set([]);
-        void this.loadPresets(id);
+        this.state.set(null);
+        this.plannerOpen.set(false);
+        void this.loadState(id, true);
+        if (this.poll) clearInterval(this.poll);
+        this.poll = setInterval(() => {
+          if (!this.active() && !this.busy()) void this.loadState(id, false);
+        }, POLL_MS);
       });
     });
   }
 
   ngOnDestroy(): void {
     this.release();
+    if (this.poll) clearInterval(this.poll);
     if (this.errorTimer) clearTimeout(this.errorTimer);
   }
 
   @HostListener('document:keydown', ['$event'])
   onKeyDown(e: KeyboardEvent): void {
     const dir = KEY_DIRS[e.key];
-    if (!dir || isTyping(e)) return;
+    if (!dir || isTyping(e) || this.plannerOpen()) return;
     e.preventDefault();
     if (!e.repeat && this.active() !== dir) this.start(dir);
   }
@@ -175,7 +247,7 @@ export class PtzPad implements OnDestroy {
     if (!this.active()) return;
     this.active.set(null);
     this.stopRepeat();
-    void this.command({ action: 'stop' });
+    void this.command({ action: 'stop' }).then(() => this.loadState(this.cameraId(), false));
   }
 
   private stopRepeat(): void {
@@ -184,29 +256,58 @@ export class PtzPad implements OnDestroy {
   }
 
   home(): void {
-    void this.command({ action: 'home' });
+    void this.command({ action: 'home' }).then(() => this.loadState(this.cameraId(), false));
   }
 
-  gotoPreset(p: Preset): void {
-    void this.command({ action: 'goto', preset: p.token });
+  gotoPreset(p: PtzSavedPreset): void {
+    void this.command({ action: 'goto', preset: p.id }).then(() => this.loadState(this.cameraId(), false));
+  }
+
+  stepsOf(tourId: string): number {
+    return this.state()?.tours.find((t) => t.id === tourId)?.steps.length ?? 0;
+  }
+
+  clock(iso: string): string {
+    return new Date(iso).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   }
 
   async savePreset(): Promise<void> {
-    const name = prompt('Nazwa pozycji (np. Wejście, Ogród):', `Pozycja ${this.presets().length + 1}`);
+    const st = this.state();
+    if (st?.mode === 'absolute' && !st.position) {
+      this.showError('Najpierw kliknij ⌂ (pozycja domowa) — kamera nie podaje, gdzie patrzy.');
+      return;
+    }
+    const name = prompt('Nazwa pozycji (np. Wejście, Ogród):', `Pozycja ${(st?.presets.length ?? 0) + 1}`);
     if (!name?.trim()) return;
-    await this.presetRequest(this.http.post<{ presets: Preset[] }>(this.url('/ptz/presets'), { name: name.trim() }));
+    await this.stateRequest(this.http.post<{ state: PtzState }>(this.url('/ptz/presets'), { name: name.trim() }));
   }
 
-  async removePreset(p: Preset): Promise<void> {
-    if (!confirm(`Usunąć pozycję „${p.name}”?`)) return;
-    await this.presetRequest(this.http.delete<{ presets: Preset[] }>(this.url(`/ptz/presets/${encodeURIComponent(p.token)}`)));
+  async renamePreset(p: PtzSavedPreset): Promise<void> {
+    const name = prompt('Nowa nazwa pozycji:', p.name);
+    if (!name?.trim() || name.trim() === p.name) return;
+    await this.stateRequest(this.http.put<{ state: PtzState }>(this.url(`/ptz/presets/${encodeURIComponent(p.id)}`), { name: name.trim() }));
   }
 
-  private async presetRequest(req: ReturnType<HttpClient['get']>): Promise<void> {
+  async removePreset(p: PtzSavedPreset): Promise<void> {
+    const used = this.state()?.tours.filter((t) => t.steps.some((s) => s.presetId === p.id)).map((t) => t.name) ?? [];
+    const note = used.length ? `\nZniknie też z tras: ${used.join(', ')}.` : '';
+    if (!confirm(`Usunąć pozycję „${p.name}”?${note}`)) return;
+    await this.stateRequest(this.http.delete<{ state: PtzState }>(this.url(`/ptz/presets/${encodeURIComponent(p.id)}`)));
+  }
+
+  async startTour(t: PtzTour): Promise<void> {
+    await this.stateRequest(this.http.post<{ state: PtzState }>(this.url(`/ptz/tours/${encodeURIComponent(t.id)}/start`), {}));
+  }
+
+  async stopTour(): Promise<void> {
+    await this.stateRequest(this.http.post<{ state: PtzState }>(this.url('/ptz/tours-stop'), {}));
+  }
+
+  private async stateRequest(req: Observable<{ state: PtzState }>): Promise<void> {
     this.busy.set(true);
     try {
-      const res = (await firstValueFrom(req)) as { presets: Preset[] };
-      this.presets.set(res.presets ?? []);
+      const res = await firstValueFrom(req);
+      if (res.state) this.state.set(res.state);
     } catch (err) {
       this.showError(err);
     } finally {
@@ -214,12 +315,12 @@ export class PtzPad implements OnDestroy {
     }
   }
 
-  private async loadPresets(id: string): Promise<void> {
+  private async loadState(id: string, showErrors: boolean): Promise<void> {
     try {
-      const res = await firstValueFrom(this.http.get<{ presets: Preset[] }>(`/api/cctv/cameras/${encodeURIComponent(id)}/ptz/presets`));
-      if (this.cameraId() === id) this.presets.set(res.presets ?? []);
-    } catch {
-      // brak listy pozycji nie blokuje obracania
+      const res = await firstValueFrom(this.http.get<{ state: PtzState }>(`/api/cctv/cameras/${encodeURIComponent(id)}/ptz/state`));
+      if (this.cameraId() === id) this.state.set(res.state);
+    } catch (err) {
+      if (showErrors && this.cameraId() === id) this.showError(err);
     }
   }
 
@@ -241,13 +342,13 @@ export class PtzPad implements OnDestroy {
 
   private showError(err: unknown): void {
     const e = err as { error?: { message?: string } };
-    this.error.set(e?.error?.message || 'Kamera nie przyjęła polecenia.');
+    this.error.set(typeof err === 'string' ? err : e?.error?.message || 'Kamera nie przyjęła polecenia.');
     if (this.errorTimer) clearTimeout(this.errorTimer);
-    this.errorTimer = setTimeout(() => this.error.set(null), 5000);
+    this.errorTimer = setTimeout(() => this.error.set(null), 6000);
   }
 }
 
 function isTyping(e: KeyboardEvent): boolean {
   const t = e.target as HTMLElement | null;
-  return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+  return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
 }

@@ -1,8 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../db';
+import { CctvValidationError } from './errors';
 import { JpegSplitter } from './mjpeg';
-import { OnvifError, OnvifPtz, detectPtz, targetFromRtsp, type PtzPreset } from './onvif';
+import { OnvifError, OnvifPtz, detectPtz, targetFromRtsp } from './onvif';
+import { PtzControl, type PtzTimings } from './ptz-control';
+import type { PtzState } from '../../app/models/cctv-ptz.models';
 
 /**
  * Podgląd kamer RTSP na żywo. Nic nie jest nagrywane: ffmpeg czyta strumień z kamery, przerabia go
@@ -38,7 +41,7 @@ export interface StreamStatus {
   fps: number;
 }
 
-export class CctvValidationError extends Error {}
+export { CctvValidationError };
 
 /**
  * fps to górny limit: wolniejsza kamera idzie ze swoją prędkością (klatki nigdy nie są dublowane).
@@ -169,6 +172,7 @@ export type FrameListener = (frame: Buffer) => void;
 export interface CctvOptions {
   /** Wykrywanie obrotu ONVIF (testy). */
   detectPtz?: typeof detectPtz;
+  ptzTimings?: Partial<PtzTimings>;
   ffmpegPath?: string;
   /** Podmiana procesu (testy). */
   spawn?: SpawnFfmpeg;
@@ -326,10 +330,11 @@ export class CctvService {
   private readonly streams = new Map<string, LiveStream>();
   private readonly spawnFfmpeg: SpawnFfmpeg;
   private readonly ptzClients = new Map<string, { key: string; client: OnvifPtz }>();
-  private readonly ptzWatchdogs = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly detecting = new Map<string, Promise<{ ptz: boolean; message: string }>>();
   /** Wykrywanie ONVIF (podmienialne w testach). */
   private readonly detectFn: typeof detectPtz;
+  /** Pozycje, trasy i ruch kamer obrotowych. */
+  readonly ptz: PtzControl;
 
   constructor(
     private readonly db: Db,
@@ -339,6 +344,7 @@ export class CctvService {
     // stdin zamknięte, wyjście tylko na pipe; ffmpeg nie dostaje ścieżki do żadnego pliku
     this.spawnFfmpeg = options.spawn ?? ((args) => spawn(path, args, { stdio: ['ignore', 'pipe', 'pipe'] }));
     this.detectFn = options.detectPtz ?? detectPtz;
+    this.ptz = new PtzControl(db, (id, fn) => this.ptzCall(id, fn), (id) => this.find(id)?.name ?? null, options.ptzTimings);
   }
 
   // --- konfiguracja kamer ---
@@ -394,10 +400,12 @@ export class CctvService {
     const i = list.findIndex((c) => c.id === id);
     if (i < 0) throw new CctvValidationError('Nie ma takiej kamery.');
     const cam = this.normalize(input, list[i]);
+    const moved = cam.url !== list[i].url;
     list[i] = cam;
     this.save(list);
     this.stopCamera(id); // nowy adres: oglądający połączą się ponownie
     this.ptzClients.delete(id);
+    if (moved) this.ptz.reset(id); // inna kamera pod tym wpisem: pozycja i zakres do ustalenia od nowa
     if (cam.ptz === undefined || (cam.ptz && !cam.onvif_port)) void this.detect(id).catch(() => undefined);
     return this.cameras().find((c) => c.id === id)!;
   }
@@ -405,6 +413,8 @@ export class CctvService {
   remove(id: string): void {
     this.save(this.load().filter((c) => c.id !== id));
     this.stopCamera(id);
+    this.ptzClients.delete(id);
+    this.ptz.reset(id, true);
   }
 
   reorder(ids: string[]): PublicCamera[] {
@@ -572,7 +582,8 @@ export class CctvService {
     };
   }
 
-  private ptzClient(id: string): OnvifPtz {
+  /** Klient ONVIF kamery; rzuca, gdy kamery nie ma albo nie ma włączonego obrotu. */
+  ptzClient(id: string): OnvifPtz {
     const cam = this.find(id);
     if (!cam) throw new CctvValidationError('Nie ma takiej kamery.');
     if (!cam.ptz) throw new CctvValidationError('Ta kamera nie ma włączonego sterowania obrotem.');
@@ -599,57 +610,34 @@ export class CctvService {
     }
   }
 
-  /**
-   * Ruch ciągły. Panel ponawia polecenie co sekundę, dopóki przycisk jest wciśnięty;
-   * bez potwierdzenia kamera zatrzymuje się sama po PTZ_WATCHDOG_MS.
-   */
+  /** Polecenia obrotu z panelu: ruch, pozycje, trasy (szczegóły w PtzControl). */
   async ptzMove(id: string, pan: number, tilt: number, zoom = 0): Promise<void> {
-    await this.ptzCall(id, (c) => c.move(pan, tilt, zoom));
-    const prev = this.ptzWatchdogs.get(id);
-    if (prev) clearTimeout(prev);
-    this.ptzWatchdogs.set(
-      id,
-      setTimeout(() => {
-        this.ptzWatchdogs.delete(id);
-        void this.ptzStop(id).catch(() => undefined);
-      }, PTZ_WATCHDOG_MS),
-    );
+    this.ptzClient(id);
+    return this.ptz.move(id, pan, tilt, zoom);
   }
 
   async ptzStop(id: string): Promise<void> {
-    const prev = this.ptzWatchdogs.get(id);
-    if (prev) clearTimeout(prev);
-    this.ptzWatchdogs.delete(id);
-    await this.ptzCall(id, (c) => c.stop());
+    this.ptzClient(id);
+    return this.ptz.stop(id);
   }
 
-  ptzHome(id: string): Promise<void> {
-    return this.ptzCall(id, (c) => c.home());
+  async ptzHome(id: string): Promise<void> {
+    this.ptzClient(id);
+    return this.ptz.home(id);
   }
 
-  ptzPresets(id: string): Promise<PtzPreset[]> {
-    return this.ptzCall(id, (c) => c.presets());
+  async ptzGotoPreset(id: string, presetId: string): Promise<void> {
+    this.ptzClient(id);
+    return this.ptz.gotoPreset(id, presetId);
   }
 
-  ptzGotoPreset(id: string, token: string): Promise<void> {
-    return this.ptzCall(id, (c) => c.gotoPreset(token));
-  }
-
-  async ptzSavePreset(id: string, name: string, token?: string): Promise<PtzPreset[]> {
-    const clean = name.trim().slice(0, 30);
-    if (!clean) throw new CctvValidationError('Podaj nazwę pozycji.');
-    await this.ptzCall(id, (c) => c.setPreset(clean, token));
-    return this.ptzPresets(id);
-  }
-
-  async ptzRemovePreset(id: string, token: string): Promise<PtzPreset[]> {
-    await this.ptzCall(id, (c) => c.removePreset(token));
-    return this.ptzPresets(id);
+  async ptzState(id: string): Promise<PtzState> {
+    this.ptzClient(id);
+    return this.ptz.state(id);
   }
 
   stop(): void {
-    for (const t of this.ptzWatchdogs.values()) clearTimeout(t);
-    this.ptzWatchdogs.clear();
+    this.ptz.shutdown();
     for (const s of this.streams.values()) s.stop();
     this.streams.clear();
   }

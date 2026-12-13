@@ -36,6 +36,8 @@ export class RulesService {
     private readonly notifier: Notifier,
     private readonly events: EventBus,
     private readonly inverterLive: () => InverterLive | null,
+    /** Polecenia obrotu kamer (akcja cctv_ptz). */
+    private readonly cctvPtz?: (act: Extract<AutomationAction, { kind: 'cctv_ptz' }>) => Promise<string>,
   ) {
     const arr = this.db.getSetting<Automation[]>('automations', []);
     this.automations = Array.isArray(arr) ? arr : [];
@@ -195,6 +197,10 @@ export class RulesService {
     if (act.kind === 'notification') {
       this.notifier.system('automation', act.level, act.subject, act.message);
       return `powiadomienie "${act.subject}"`;
+    }
+    if (act.kind === 'cctv_ptz') {
+      if (!this.cctvPtz) return 'obrót kamer niedostępny';
+      return this.cctvPtz(act);
     }
     const dev = this.registry.get(act.deviceId);
     if (!dev) return `urządzenie ${act.deviceId} nieznane`;

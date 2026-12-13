@@ -18,6 +18,14 @@ export interface PtzPreset {
   name: string;
 }
 
+/** Zakres pozycji absolutnej (w jednostkach kamery: stopnie albo −1…1). */
+export interface PtzRange {
+  panMin: number;
+  panMax: number;
+  tiltMin: number;
+  tiltMax: number;
+}
+
 export class OnvifError extends Error {
   constructor(
     message: string,
@@ -83,6 +91,20 @@ function attr(chunk: string, name: string): string | null {
   return m ? m[1] : null;
 }
 
+const round = (v: number) => Math.round(v * 100) / 100;
+
+/** Zakres AbsolutePanTiltPositionSpace z odpowiedzi GetNodes. */
+export function parseAbsoluteRange(nodesXml: string): PtzRange | null {
+  const space = xmlAll(nodesXml, 'AbsolutePanTiltPositionSpace')[0];
+  if (!space) return null;
+  const inner = space.split('\u0000')[1];
+  const x = xmlAll(inner, 'XRange')[0]?.split('\u0000')[1] ?? '';
+  const y = xmlAll(inner, 'YRange')[0]?.split('\u0000')[1] ?? '';
+  const r = { panMin: Number(xmlText(x, 'Min')), panMax: Number(xmlText(x, 'Max')), tiltMin: Number(xmlText(y, 'Min')), tiltMax: Number(xmlText(y, 'Max')) };
+  if (!Object.values(r).every(Number.isFinite) || r.panMax <= r.panMin || r.tiltMax <= r.tiltMin) return null;
+  return r;
+}
+
 const clampUnit = (v: number) => Math.max(-1, Math.min(1, Number.isFinite(v) ? v : 0));
 
 export class OnvifPtz {
@@ -91,6 +113,7 @@ export class OnvifPtz {
   /** Różnica zegara kamery względem serwera — kamery odrzucają token z „przyszłości/przeszłości”. */
   private clockOffsetMs = 0;
   private ready: Promise<void> | null = null;
+  private range: Promise<PtzRange | null> | null = null;
 
   constructor(
     readonly target: OnvifTarget,
@@ -183,6 +206,27 @@ export class OnvifPtz {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Zakres ruchu absolutnego z GetNodes albo null, gdy kamera go nie ma.
+   * Z nim pozycje można trzymać na serwerze — nawet gdy kamera nie zapisuje własnych (Sonoff).
+   */
+  absoluteRange(): Promise<PtzRange | null> {
+    this.range ??= this.ptz(`<GetNodes xmlns="${NS_PTZ}"/>`)
+      .then((x) => parseAbsoluteRange(x))
+      .catch((err) => {
+        this.range = null;
+        throw err;
+      });
+    return this.range;
+  }
+
+  /** Ruch do pozycji absolutnej (jednostki jak w absoluteRange). */
+  async absoluteMove(pan: number, tilt: number): Promise<void> {
+    await this.ptz(
+      `<AbsoluteMove xmlns="${NS_PTZ}">{P}<Position><tt:PanTilt x="${round(pan)}" y="${round(tilt)}"/></Position></AbsoluteMove>`,
+    );
   }
 
   private async ptz(body: string): Promise<string> {

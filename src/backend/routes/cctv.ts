@@ -95,31 +95,31 @@ export function cctvRouter(b: Backend): Router {
     }
   });
 
-  r.get('/api/cctv/cameras/:id/ptz/presets', async (req, res) => {
-    try {
-      res.json({ success: true, presets: await cctv.ptzPresets(req.params['id']) });
-    } catch (err) {
-      fail(res, err);
-    }
-  });
+  const ptzRoute = (fn: (id: string, req: import('express').Request) => Promise<unknown>) =>
+    (async (req, res) => {
+      try {
+        res.json({ success: true, state: await fn(String(req.params['id']), req) });
+      } catch (err) {
+        fail(res, err);
+      }
+    }) as import('express').RequestHandler;
 
-  r.post('/api/cctv/cameras/:id/ptz/presets', async (req, res) => {
-    try {
-      const token = typeof req.body?.token === 'string' && req.body.token ? req.body.token : undefined;
-      const presets = await cctv.ptzSavePreset(req.params['id'], String(req.body?.name ?? ''), token);
-      res.json({ success: true, presets });
-    } catch (err) {
-      fail(res, err);
-    }
-  });
-
-  r.delete('/api/cctv/cameras/:id/ptz/presets/:token', async (req, res) => {
-    try {
-      res.json({ success: true, presets: await cctv.ptzRemovePreset(req.params['id'], req.params['token']) });
-    } catch (err) {
-      fail(res, err);
-    }
-  });
+  /** Pozycje, trasy, bieżąca pozycja i działająca trasa. */
+  r.get('/api/cctv/cameras/:id/ptz/state', ptzRoute((id) => cctv.ptzState(id)));
+  r.post('/api/cctv/cameras/:id/ptz/presets', ptzRoute((id, req) => (cctv.ptzClient(id), cctv.ptz.savePreset(id, String(req.body?.name ?? '')))));
+  r.put('/api/cctv/cameras/:id/ptz/presets/:pid', ptzRoute((id, req) => (cctv.ptzClient(id), cctv.ptz.renamePreset(id, String(req.params['pid']), String(req.body?.name ?? '')))));
+  r.delete('/api/cctv/cameras/:id/ptz/presets/:pid', ptzRoute((id, req) => (cctv.ptzClient(id), cctv.ptz.removePreset(id, String(req.params['pid'])))));
+  r.post('/api/cctv/cameras/:id/ptz/tours', ptzRoute((id, req) => (cctv.ptzClient(id), cctv.ptz.saveTour(id, req.body))));
+  r.delete('/api/cctv/cameras/:id/ptz/tours/:tid', ptzRoute((id, req) => (cctv.ptzClient(id), cctv.ptz.removeTour(id, String(req.params['tid'])))));
+  r.post('/api/cctv/cameras/:id/ptz/tours/:tid/start', ptzRoute((id, req) => (cctv.ptzClient(id), cctv.ptz.startTour(id, String(req.params['tid'])))));
+  r.post(
+    '/api/cctv/cameras/:id/ptz/tours-stop',
+    ptzRoute(async (id) => {
+      cctv.ptzClient(id);
+      cctv.ptz.stopTour(id);
+      return cctv.ptz.state(id);
+    }),
+  );
 
   r.post('/api/cctv/cameras/:id/ptz/detect', async (req, res) => {
     const result = await cctv.detect(req.params['id']);

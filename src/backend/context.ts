@@ -82,9 +82,15 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   const inverter = new InverterService(db, registry, notifier, { retentionDays: config.inverterRetentionDays });
   const cctv = new CctvService(db, { ffmpegPath: config.ffmpegPath });
   // Kamery dodane przed obsługą PTZ: sprawdź w tle, które się obracają
-  setTimeout(() => cctv.detectPending(), 5000).unref();
+  setTimeout(() => {
+    cctv.detectPending();
+    // Trasy kamer, które jeździły przed restartem, ruszają dalej
+    cctv.ptz.resumeTours((id) => cctv.cameras().some((c) => c.id === id && c.ptz));
+  }, 5000).unref();
   const motionSnapshots = new MotionSnapshots(events, registry, (id) => cctv.snapshot(id));
-  const rules = new RulesService(db, registry, notifier, events, () => inverter.live);
+  const rules = new RulesService(db, registry, notifier, events, () => inverter.live, (act) =>
+    cctv.ptzClient(act.cameraId) && cctv.ptz.runAction(act.cameraId, act.op, act.target),
+  );
   // Temperatura zewnętrzna dla trybu letniego pieca: prognoza dla lokalizacji z automatyzacji
   const fetchOutdoor: OutdoorFetcher =
     opts.fetchOutdoor ??

@@ -23,6 +23,12 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
   }
   const actions = Array.isArray(b['actions']) ? (b['actions'] as unknown[]) : [];
   if (actions.length === 0) return { ok: false, error: 'Dodaj co najmniej jedną akcję.' };
+  for (const act of actions as Record<string, unknown>[]) {
+    if (act?.['kind'] !== 'cctv_ptz') continue;
+    if (!act['cameraId']) return { ok: false, error: 'Wybierz kamerę w akcji obrotu.' };
+    if (!['preset', 'tour', 'stop_tour', 'home'].includes(String(act['op']))) return { ok: false, error: 'Nieznane polecenie obrotu kamery.' };
+    if ((act['op'] === 'preset' || act['op'] === 'tour') && !act['target']) return { ok: false, error: 'Wybierz pozycję albo trasę kamery.' };
+  }
   const conditions =
     b['conditions'] && typeof b['conditions'] === 'object'
       ? (b['conditions'] as Automation['conditions'])
