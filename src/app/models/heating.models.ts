@@ -78,6 +78,12 @@ export interface HeatingController {
   demandSource: HeatingDemandSource;
   /** Ustawiaj temperaturę zadaną głowic zgodnie z harmonogramem pieca. */
   syncTrvSetpoints: boolean;
+  /**
+   * Własne harmonogramy pojedynczych głowic (id głowicy → tydzień jak `schedule`).
+   * Głowica z własnym harmonogramem dostaje z niego temperaturę w trybie harmonogramu
+   * (także gdy syncTrvSetpoints jest wyłączone); urlop, wyłączenie, okno i tryb letni działają jak dla domu.
+   */
+  trvSchedules?: Record<string, HeatingSchedulePoint[][]>;
   /** Tryb letni: powyżej tej temperatury zewnętrznej nie grzej (null = wyłączony). */
   summerCutoff: number | null;
   /** Czujnik zewnętrzny; bez niego temperatura z prognozy dla lokalizacji z automatyzacji. */
@@ -116,6 +122,8 @@ export interface HeatingStatus {
   /** Wyuczone tempo nagrzewania (°C/h). */
   heatRate: number;
   boostUntil: string | null;
+  /** Temperatura wysyłana do każdej głowicy (own = z jej własnego harmonogramu). */
+  trvTargets?: { id: string; name: string; target: number | null; own: boolean; preheat: boolean }[];
   updatedAt: string;
 }
 
@@ -176,6 +184,7 @@ export function newHeatingController(): HeatingController {
     trvIds: [],
     demandSource: 'sensors',
     syncTrvSetpoints: false,
+    trvSchedules: {},
     summerCutoff: 16,
     outdoorSensorId: null,
     optimumStart: true,

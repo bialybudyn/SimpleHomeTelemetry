@@ -185,6 +185,39 @@ export function coldRoom(c: HeatingController, i: DecisionInput, target: number)
   return thermostat(coldest.temp, floor, c.hysteresis, i.relayOn) ? { ...coldest, floor } : null;
 }
 
+/**
+ * Temperatura dla głowicy: z jej własnego harmonogramu (gdy ma i dom jest w trybie harmonogramu),
+ * w przeciwnym razie ta sama co dla całego domu. Urlop, wyłączenie, otwarte okno, tryb letni
+ * i ochrona przed zamarzaniem wygrywają z własnym harmonogramem.
+ */
+export function trvTarget(
+  c: HeatingController,
+  trvId: string,
+  house: Decision,
+  i: { now: Date; windowOpen: boolean; localTemp: number | null; heatRate: number },
+): { target: number | null; own: boolean; preheat: boolean } {
+  const own = c.trvSchedules?.[trvId];
+  const base = baseTarget(c, i.now);
+  const follows = !own || c.mode !== 'auto' || active(c.vacationUntil, i.now) || house.summer || i.windowOpen || house.target === null;
+  if (follows) return { target: house.target, own: false, preheat: house.preheat };
+  let target = scheduleTargetAt(own, i.now);
+  if (target === null) return { target: house.target, own: false, preheat: house.preheat };
+  if (base.boost) return { target: target + c.boostDelta, own: true, preheat: false };
+  let preheat = false;
+  if (c.optimumStart && i.localTemp !== null) {
+    const next = nextScheduleChange(own, i.now);
+    if (next && next.temp > target && i.localTemp < next.temp) {
+      const needMin = Math.min(c.maxPreheatMin, ((next.temp - i.localTemp) / Math.max(0.2, i.heatRate)) * 60);
+      if (next.at.getTime() - i.now.getTime() <= needMin * 60_000) {
+        target = next.temp;
+        preheat = true;
+      }
+    }
+  }
+  // Własny harmonogram może być chłodniejszy niż dom (np. sypialnia), ale nie poniżej ochrony przed zamarzaniem
+  return { target: Math.max(target, c.frostTemp), own: true, preheat };
+}
+
 /** Uczenie tempa nagrzewania (średnia krocząca). Zwraca poprzednią wartość, gdy próbka jest niewiarygodna. */
 export function updateHeatRate(prev: number, deltaTemp: number, hours: number): number {
   if (hours < 0.25 || deltaTemp < 0.2) return prev;
@@ -213,19 +246,30 @@ export function sanitizeController(body: unknown, defaults: HeatingController): 
   if (demandSource !== 'sensors' && trvIds.length === 0) return { ok: false, error: 'Wybierz co najmniej jedną głowicę.' };
   const temp = (v: unknown, fb: number) => clamp(v, 5, 30, fb);
 
-  const rawSchedule = Array.isArray(b['schedule']) ? (b['schedule'] as unknown[]) : defaults.schedule;
-  const schedule: HeatingSchedulePoint[][] = [];
-  for (let d = 0; d < 7; d++) {
-    const day = Array.isArray(rawSchedule[d]) ? (rawSchedule[d] as unknown[]) : [];
-    const points = day
-      .map((p) => p as Record<string, unknown>)
-      .filter((p) => typeof p?.['time'] === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(p['time'] as string))
-      .map((p) => ({ time: p['time'] as string, temp: temp(p['temp'], 20) }))
-      .sort((x, y) => x.time.localeCompare(y.time))
-      .slice(0, 12);
-    schedule.push(points);
-  }
+  const week = (raw: unknown[]): HeatingSchedulePoint[][] => {
+    const out: HeatingSchedulePoint[][] = [];
+    for (let d = 0; d < 7; d++) {
+      const day = Array.isArray(raw[d]) ? (raw[d] as unknown[]) : [];
+      const points = day
+        .map((p) => p as Record<string, unknown>)
+        .filter((p) => typeof p?.['time'] === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(p['time'] as string))
+        .map((p) => ({ time: p['time'] as string, temp: temp(p['temp'], 20) }))
+        .sort((x, y) => x.time.localeCompare(y.time))
+        .slice(0, 12);
+      out.push(points);
+    }
+    return out;
+  };
+  const schedule = week(Array.isArray(b['schedule']) ? (b['schedule'] as unknown[]) : defaults.schedule);
   if (schedule.every((d) => d.length === 0)) return { ok: false, error: 'Harmonogram jest pusty.' };
+  // Własne harmonogramy tylko dla głowic tego pieca; pusty = głowica wraca do wspólnego
+  const rawTrv = (b['trvSchedules'] && typeof b['trvSchedules'] === 'object' ? b['trvSchedules'] : defaults.trvSchedules ?? {}) as Record<string, unknown>;
+  const trvSchedules: Record<string, HeatingSchedulePoint[][]> = {};
+  for (const id of trvIds) {
+    if (!Array.isArray(rawTrv[id])) continue;
+    const w = week(rawTrv[id] as unknown[]);
+    if (w.some((d) => d.length > 0)) trvSchedules[id] = w;
+  }
 
   const p = (b['presets'] ?? {}) as Record<string, unknown>;
   const mode = ['auto', 'manual', 'off', 'vacation'].includes(String(b['mode'])) ? (b['mode'] as HeatingController['mode']) : defaults.mode;
@@ -264,6 +308,7 @@ export function sanitizeController(body: unknown, defaults: HeatingController): 
       trvIds,
       demandSource,
       syncTrvSetpoints: b['syncTrvSetpoints'] === true,
+      trvSchedules,
       summerCutoff: b['summerCutoff'] === null || b['summerCutoff'] === '' ? null : clamp(b['summerCutoff'], 5, 30, 16),
       outdoorSensorId: outdoor,
       optimumStart: b['optimumStart'] !== false,

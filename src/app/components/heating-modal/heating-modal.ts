@@ -236,6 +236,39 @@ export function tempColor(t: number): string {
 
             <!-- ================= HARMONOGRAM ================= -->
             @case ('schedule') {
+              @if (draft().trvIds.length) {
+                <div class="flex flex-wrap items-center gap-1 text-[11px]">
+                  <span class="text-slate-500 mr-1">Harmonogram dla:</span>
+                  <button (click)="scheduleFor.set('')" class="btn-mini" [class.!bg-orange-600]="scheduleFor() === ''">🏠 cały dom</button>
+                  @for (id of draft().trvIds; track id) {
+                    <button (click)="scheduleFor.set(id)" class="btn-mini" [class.!bg-orange-600]="scheduleFor() === id"
+                      [title]="ownSchedule(id) ? 'Głowica ma własny harmonogram' : 'Głowica idzie za harmonogramem domu'">
+                      {{ trvName(id) }}@if (ownSchedule(id)) { <span class="text-orange-300"> ★</span> }
+                    </button>
+                  }
+                </div>
+              }
+              @if (scheduleFor() && !ownSchedule(scheduleFor())) {
+                <div class="p-3 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2 text-xs text-slate-300">
+                  <p><b class="text-white">{{ trvName(scheduleFor()) }}</b> grzeje według harmonogramu całego domu.</p>
+                  <p class="text-slate-400">Własny harmonogram ustawia tej głowicy inne temperatury, np. cieplej w łazience rano. Wyłączenie ogrzewania, urlop, otwarte okno i tryb letni dalej działają dla całego domu.</p>
+                  <button (click)="startOwnSchedule()" class="btn-mini !bg-orange-600">Ustaw własny harmonogram</button>
+                </div>
+              } @else {
+              @if (scheduleFor()) {
+                <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                  <span>Własny harmonogram: <b class="text-white">{{ trvName(scheduleFor()) }}</b></span>
+                  @if (trvNow(scheduleFor()); as t) {
+                    <span class="chip">teraz {{ t.target ?? '—' }}°C{{ t.preheat ? ' (wcześniejszy start)' : t.own ? '' : ' (jak dom)' }}</span>
+                  }
+                  <button (click)="dropOwnSchedule()" class="ml-auto text-rose-400 hover:text-rose-300 cursor-pointer">wróć do harmonogramu domu</button>
+                </div>
+                @if (draft().demandSource === 'sensors') {
+                  <div class="p-2 rounded-lg bg-amber-950/40 border border-amber-800/60 text-[11px] text-amber-200">
+                    Piec słucha teraz tylko czujników, więc głowica z wyższą temperaturą sama go nie uruchomi. Ustaw w „Ustawieniach” źródło „Czujniki lub głowice”.
+                  </div>
+                }
+              }
               <div class="space-y-1.5">
                 @for (d of days; track d.v) {
                   <button (click)="day.set(d.v)" class="w-full flex items-center gap-2 cursor-pointer group">
@@ -262,7 +295,7 @@ export function tempColor(t: number): string {
                     <button (click)="copyDay('all')" class="btn-mini">cały tydzień</button>
                   </div>
                 </div>
-                @for (p of draft().schedule[day()]; track $index) {
+                @for (p of activeSchedule()[day()]; track $index) {
                   <div class="flex flex-wrap items-center gap-2">
                     <span class="text-[11px] text-slate-500 w-5">od</span>
                     <input type="time" class="field !w-28" [value]="p.time" (change)="setPoint($index, { time: val($event) })" />
@@ -278,6 +311,7 @@ export function tempColor(t: number): string {
                 }
                 <button (click)="addPoint()" class="text-xs text-orange-400 hover:text-orange-300 cursor-pointer flex items-center gap-1"><mat-icon class="text-sm !w-4 !h-4">add</mat-icon>Dodaj zmianę temperatury</button>
               </div>
+              }
 
               <div class="grid grid-cols-3 gap-2">
                 <label class="text-[11px] text-slate-400">☀ Komfort<input type="number" step="0.5" class="field mt-1" [value]="draft().presets.comfort" (change)="setPreset('comfort', num($event))" /></label>
@@ -485,6 +519,13 @@ export class HeatingModal implements OnDestroy {
   readonly draft = signal<HeatingController>(newHeatingController());
   readonly tab = signal<Tab>('settings');
   readonly day = signal<number>(1);
+  /** Czyj harmonogram edytujemy: '' = cały dom, inaczej id głowicy. */
+  readonly scheduleFor = signal<string>('');
+  readonly activeSchedule = computed(() => {
+    const d = this.draft();
+    const id = this.scheduleFor();
+    return (id && d.trvSchedules?.[id]) || d.schedule;
+  });
   readonly range = signal<string>('24h');
   readonly vacationDate = signal<string>('');
   readonly saving = signal(false);
@@ -582,6 +623,7 @@ export class HeatingModal implements OnDestroy {
     this.draft.update((d) => ({ ...d, ...p }));
   }
   toggleId(key: 'sensorIds' | 'trvIds' | 'windowSensorIds', id: string): void {
+    if (key === 'trvIds' && this.scheduleFor() === id) this.scheduleFor.set('');
     this.draft.update((d) => {
       const list = d[key].includes(id) ? d[key].filter((x) => x !== id) : [...d[key], id];
       return { ...d, [key]: list };
@@ -593,7 +635,7 @@ export class HeatingModal implements OnDestroy {
 
   /** Odcinki doby z temperaturą (do paska harmonogramu). */
   segments(day: number): { from: string; to: string; temp: number; width: number }[] {
-    const schedule = this.draft().schedule;
+    const schedule = this.activeSchedule();
     const points = [...(schedule[day] ?? [])].sort((a, b) => toMin(a.time) - toMin(b.time));
     // Temperatura na początku doby: ostatni punkt z wcześniejszych dni
     let carry: number | null = null;
@@ -617,30 +659,57 @@ export class HeatingModal implements OnDestroy {
     return `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
   }
 
-  private setDay(day: number, points: HeatingSchedulePoint[]): void {
+  /** Edytowany harmonogram: domu albo własny wybranej głowicy. */
+  private writeSchedule(fn: (s: HeatingSchedulePoint[][]) => HeatingSchedulePoint[][]): void {
+    const id = this.scheduleFor();
     this.draft.update((d) => {
-      const schedule = d.schedule.map((x) => x.map((p) => ({ ...p })));
-      schedule[day] = points;
-      return { ...d, schedule };
+      if (!id) return { ...d, schedule: fn(d.schedule.map((x) => x.map((p) => ({ ...p })))) };
+      const own = (d.trvSchedules?.[id] ?? d.schedule).map((x) => x.map((p) => ({ ...p })));
+      return { ...d, trvSchedules: { ...(d.trvSchedules ?? {}), [id]: fn(own) } };
     });
   }
+  private setDay(day: number, points: HeatingSchedulePoint[]): void {
+    this.writeSchedule((s) => s.map((x, i) => (i === day ? points : x)));
+  }
+  ownSchedule(id: string): boolean {
+    return !!this.draft().trvSchedules?.[id];
+  }
+  trvName(id: string): string {
+    return this.telemetry.devices().find((d) => d.ieee_address === id)?.friendly_name ?? id;
+  }
+  trvNow(id: string): { target: number | null; own: boolean; preheat: boolean } | null {
+    return this.status()?.trvTargets?.find((t) => t.id === id) ?? null;
+  }
+  startOwnSchedule(): void {
+    this.writeSchedule((s) => s);
+    this.flash('Skopiowano harmonogram domu — zmień temperatury i zapisz.', true);
+  }
+  dropOwnSchedule(): void {
+    const id = this.scheduleFor();
+    this.draft.update((d) => {
+      const rest = { ...(d.trvSchedules ?? {}) };
+      delete rest[id];
+      return { ...d, trvSchedules: rest };
+    });
+    this.flash('Głowica wróci do harmonogramu domu po zapisaniu.', true);
+  }
   setPoint(i: number, p: Partial<HeatingSchedulePoint>): void {
-    const points = this.draft().schedule[this.day()].map((x, j) => (j === i ? { ...x, ...p } : { ...x }));
+    const points = this.activeSchedule()[this.day()].map((x, j) => (j === i ? { ...x, ...p } : { ...x }));
     this.setDay(this.day(), points.sort((a, b) => toMin(a.time) - toMin(b.time)));
   }
   removePoint(i: number): void {
-    this.setDay(this.day(), this.draft().schedule[this.day()].filter((_, j) => j !== i));
+    this.setDay(this.day(), this.activeSchedule()[this.day()].filter((_, j) => j !== i));
   }
   addPoint(): void {
-    const points = this.draft().schedule[this.day()];
+    const points = this.activeSchedule()[this.day()];
     const last = points.at(-1);
     const next = last ? Math.min(23 * 60 + 30, toMin(last.time) + 60) : 6 * 60;
     this.setDay(this.day(), [...points.map((p) => ({ ...p })), { time: this.hm(next), temp: this.draft().presets.comfort }].sort((a, b) => toMin(a.time) - toMin(b.time)));
   }
   copyDay(to: 'workdays' | 'weekend' | 'all'): void {
-    const src = this.draft().schedule[this.day()];
+    const src = this.activeSchedule()[this.day()];
     const targets = to === 'workdays' ? [1, 2, 3, 4, 5] : to === 'weekend' ? [6, 0] : [0, 1, 2, 3, 4, 5, 6];
-    this.draft.update((d) => ({ ...d, schedule: d.schedule.map((x, i) => (targets.includes(i) ? src.map((p) => ({ ...p })) : x)) }));
+    this.writeSchedule((s) => s.map((x, i) => (targets.includes(i) ? src.map((p) => ({ ...p })) : x)));
     this.flash(`Skopiowano ${this.dayName(this.day()).toLowerCase()} — zapisz, żeby zatwierdzić.`, true);
   }
 

@@ -13,7 +13,7 @@ import type { DeviceRegistry } from '../registry';
 import type { Device } from '../../app/models/telemetry.models';
 import type { FireplaceMode, HeatingController, HeatingDayStat, HeatingStatus } from '../../app/models/heating.models';
 import { FIREPLACE_MAX_HOURS, FIREPLACE_OFF } from '../../app/models/heating.models';
-import { aggregateTemps, decide, nextScheduleChange, splitOnTimeByDay, updateHeatRate } from './logic';
+import { aggregateTemps, decide, nextScheduleChange, splitOnTimeByDay, updateHeatRate, trvTarget } from './logic';
 
 const TICK_MS = 30_000;
 /** Polecenie o tym samym stanie nie częściej niż co tyle (czekamy na potwierdzenie przekaźnika). */
@@ -430,7 +430,17 @@ export class HeatingService {
     }
     const waitingSec = await this.applyDecision(c, r, d.demand, relayOn, nowMs);
     this.reportColdRoom(c, r, d.demand ? d.coldRoom ?? null : null, temp);
-    if (c.syncTrvSetpoints && !fireplace) await this.syncTrvs(c, r, d.target ?? c.frostTemp);
+    const trvTargets = c.trvIds.map((id) => {
+      const dev = this.registry.get(id);
+      const t = trvTarget(c, id, d, {
+        now,
+        windowOpen: windowOpen.length > 0,
+        localTemp: typeof dev?.local_temperature === 'number' ? dev.local_temperature : null,
+        heatRate: this.heatRate(c.id),
+      });
+      return { id, name: dev?.friendly_name ?? id, ...t };
+    });
+    if (!fireplace) await this.syncTrvs(c, r, trvTargets);
     this.checkAlerts(c, r, { temp, relayOn, sensorFailure: d.sensorFailure, nowMs, anySensors: c.sensorIds.length > 0 });
 
     const next = c.mode === 'auto' && !c.vacationUntil ? nextScheduleChange(c.schedule, now) : null;
@@ -453,6 +463,7 @@ export class HeatingService {
       nextChange: next ? { at: next.at.toISOString(), temp: next.temp } : null,
       heatRate: this.heatRate(c.id),
       boostUntil: c.boostUntil,
+      trvTargets,
       updatedAt: now.toISOString(),
     };
     r.status = status;
@@ -548,9 +559,11 @@ export class HeatingService {
     if (dev && driver && isOn(dev) !== false) await driver.sendCommand(dev, { state: 'OFF' });
   }
 
-  private async syncTrvs(c: HeatingController, r: Runtime, target: number): Promise<void> {
-    const sp = Math.round(target * 2) / 2;
-    for (const id of c.trvIds) {
+  /** Nastawy głowic: wspólna temperatura (gdy syncTrvSetpoints) albo z własnego harmonogramu głowicy. */
+  private async syncTrvs(c: HeatingController, r: Runtime, targets: { id: string; target: number | null; own: boolean }[]): Promise<void> {
+    for (const { id, target, own } of targets) {
+      if (!own && !c.syncTrvSetpoints && !c.trvSchedules?.[id]) continue;
+      const sp = Math.round((target ?? c.frostTemp) * 2) / 2;
       const dev = this.registry.get(id);
       const driver = dev ? this.registry.driverFor(dev) : undefined;
       if (!dev || !driver || dev.available === false) continue;
