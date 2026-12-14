@@ -19,6 +19,7 @@ import { CctvClient, type CctvQuality as Quality, type CctvStreamStatus as Strea
 import { CctvCameras, type CctvCamera as Camera } from '../../services/cctv-cameras';
 import { PtzPad } from './ptz-pad';
 import { SonoffPanel } from './sonoff-panel';
+import { RecordingsPanel } from './recordings-panel';
 
 interface Draft {
   id: string | null;
@@ -48,7 +49,7 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-cctv-view',
-  imports: [Icon, CctvStreamCanvas, PtzPad, SonoffPanel],
+  imports: [Icon, CctvStreamCanvas, PtzPad, SonoffPanel, RecordingsPanel],
   providers: [CctvPlayers],
   template: `
     <div class="space-y-4">
@@ -271,6 +272,10 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
                 <span class="hidden sm:inline">Obrót</span>
               </button>
             }
+            <button (click)="recordingsOpen.set(true)" class="px-2 py-1.5 rounded-lg hover:bg-white/10 text-xs flex items-center gap-1 cursor-pointer text-slate-300" title="Nagrania z dysku serwera, oś czasu z alarmami">
+              <mat-icon class="text-lg !w-5 !h-5" [class.text-rose-400]="!!c.record">video_library</mat-icon>
+              <span class="hidden sm:inline">Nagrania</span>
+            </button>
             @if (c.sonoff_api) {
               <button (click)="sonoffOpen.set(true)" class="px-2 py-1.5 rounded-lg hover:bg-white/10 text-xs flex items-center gap-1 cursor-pointer text-slate-300" title="Ustawienia kamery (noktowizja, syrena, śledzenie…)">
                 <mat-icon class="text-lg !w-5 !h-5">tune</mat-icon>
@@ -292,6 +297,10 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
           }
           @if (c.ptz && ptzVisible()) {
             <app-ptz-pad [cameraId]="c.id" [cameraName]="c.name" class="absolute bottom-3 right-3 sm:bottom-5 sm:right-5" />
+          }
+          @if (recordingsOpen()) {
+            <app-recordings-panel [cameraId]="c.id" [cameraName]="c.name" [record]="c.record ?? 'off'" [recordQuality]="c.record_quality ?? 'main'" [hasSub]="!!c.sub_url"
+              (changed)="load()" (closed)="recordingsOpen.set(false)" (click)="$event.stopPropagation()" />
           }
           @if (sonoffOpen() && c.sonoff_api) {
             <app-sonoff-panel [cameraId]="c.id" [cameraName]="c.name" (closed)="sonoffOpen.set(false)" (click)="$event.stopPropagation()" />
@@ -318,6 +327,7 @@ export class CctvView implements OnDestroy {
   readonly ptzVisible = signal(true);
   /** Okno ustawień kamery Sonoff (lokalne API). */
   readonly sonoffOpen = signal(false);
+  readonly recordingsOpen = signal(false);
   private readonly hidden = signal(false);
 
   /** Odtwarzacze strumieni: równe tempo wyświetlania mimo nierównego przychodzenia klatek. */
@@ -404,6 +414,7 @@ export class CctvView implements OnDestroy {
 
   closeZoom(): void {
     this.sonoffOpen.set(false);
+    this.recordingsOpen.set(false);
     this.zoomedId.set(null);
   }
 
@@ -416,7 +427,7 @@ export class CctvView implements OnDestroy {
 
   // --- konfiguracja ---
 
-  private async load(): Promise<void> {
+  async load(): Promise<void> {
     try {
       const res = await firstValueFrom(this.http.get<{ cameras: Camera[] }>('/api/cctv'));
       this.cameras.set(res.cameras);

@@ -14,6 +14,7 @@ import { CctvService } from './cctv/service';
 import { PersonAlarms } from './cctv/person-alarm';
 import { MotionTracker } from './cctv/motion-tracker';
 import { MotionSnapshots } from './cctv/motion-snapshots';
+import { Recorder } from './cctv/recorder';
 import { RulesService } from './rules/service';
 import { PushService } from './push';
 import { UpdateService } from './update';
@@ -41,6 +42,7 @@ export interface Backend {
   motionSnapshots: MotionSnapshots;
   personAlarms: PersonAlarms;
   motionTracker: MotionTracker;
+  recorder: Recorder;
   rules: RulesService;
   heating: HeatingService;
   switchLinks: SwitchLinkService;
@@ -57,7 +59,7 @@ export interface MqttSettings {
   topic?: string;
 }
 
-export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchOutdoor?: OutdoorFetcher } = {}): Backend {
+export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchOutdoor?: OutdoorFetcher; recordingsDir?: string } = {}): Backend {
   const db = new Db(dbPath);
   const accounts = new AccountStore(db);
   const events = new EventBus();
@@ -94,7 +96,13 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     cctv.ptz.resumeTours((id) => cctv.cameras().some((c) => c.id === id && c.ptz));
   }, 5000).unref();
   const motionSnapshots = new MotionSnapshots(events, registry, (id) => cctv.snapshot(id));
-  const personAlarms = new PersonAlarms(cctv, notifier);
+  const recorder = new Recorder(db, cctv, events, registry, {
+    dir: opts.recordingsDir ?? join(config.dataDir, 'recordings'),
+    ffmpegPath: config.ffmpegPath,
+  });
+  const personAlarms = new PersonAlarms(cctv, notifier, {
+    onDetect: (id, kind) => recorder.addEvent(id, kind, kind === 'person' ? 'Kamera wykryła osobę' : 'Kamera wykryła ruch'),
+  });
   const motionTracker = new MotionTracker(cctv);
   const rules = new RulesService(db, registry, notifier, events, () => inverter.live, (act) =>
     cctv.ptzClient(act.cameraId) && cctv.ptz.runAction(act.cameraId, act.op, act.target),
@@ -132,6 +140,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     motionSnapshots,
     personAlarms,
     motionTracker,
+    recorder,
     rules,
     heating,
     switchLinks,
@@ -152,6 +161,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       motionSnapshots.start();
       personAlarms.start();
       motionTracker.start();
+      recorder.start();
       registry.startEnergyIntegration();
       history.prune(config.rawRetentionDays, config.hourlyRetentionDays);
       inverter.prune();
@@ -169,6 +179,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       motionSnapshots.stop();
       personAlarms.stop();
       motionTracker.stop();
+      recorder.stop();
       watchdog.stop();
       inverter.stop();
       cctv.stop();

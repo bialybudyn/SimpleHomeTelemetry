@@ -1,3 +1,4 @@
+import type { RecordMode } from '../../app/models/cctv-recording.models';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../db';
@@ -56,6 +57,10 @@ export interface CameraConfig {
   track_return_to?: string;
   /** Tryb śledzenia przy kamerze z wbudowanym śledzeniem: 'camera' (domyślnie) albo 'panel'. */
   track_mode?: 'camera' | 'panel';
+  /** Nagrywanie na dysk serwera: off, ciągłe albo tylko wokół zdarzeń. */
+  record?: RecordMode;
+  /** Który strumień nagrywać: główny (domyślnie) albo pomocniczy (mniej miejsca). */
+  record_quality?: Quality;
 }
 
 /** Kamera bez haseł w adresach — tak wychodzi do przeglądarki. */
@@ -520,6 +525,10 @@ export class CctvService {
     if (ret !== undefined && (!Number.isFinite(ret) || ret < 0 || ret > 3600)) throw new CctvValidationError('Powrót po: od 0 do 3600 s.');
     const retTo = String(input.track_return_to ?? stored?.track_return_to ?? '').slice(0, 80);
     const trackMode = input.track_mode ?? stored?.track_mode;
+    const record = input.record ?? stored?.record;
+    if (record !== undefined && !['off', 'continuous', 'events'].includes(record)) throw new CctvValidationError('Nieznany tryb nagrywania.');
+    const recordQuality = input.record_quality ?? stored?.record_quality;
+    if (recordQuality !== undefined && recordQuality !== 'main' && recordQuality !== 'sub') throw new CctvValidationError('Nieznana jakość nagrywania.');
     if (trackMode !== undefined && trackMode !== 'camera' && trackMode !== 'panel') throw new CctvValidationError('Nieznany tryb śledzenia.');
     return {
       id: stored?.id ?? randomUUID(),
@@ -539,6 +548,8 @@ export class CctvService {
       ...(ret !== undefined ? { track_return_sec: ret } : {}),
       ...(retTo ? { track_return_to: retTo } : {}),
       ...(trackMode ? { track_mode: trackMode } : {}),
+      ...(record && record !== 'off' ? { record } : {}),
+      ...(recordQuality === 'sub' ? { record_quality: recordQuality } : {}),
     };
   }
 
@@ -560,9 +571,11 @@ export class CctvService {
     const moved = cam.url !== list[i].url || Boolean(cam.ptz_invert_pan) !== Boolean(list[i].ptz_invert_pan);
     // Nowa granica w dół: zakres kamery liczony od nowa (pozycja zostaje)
     if (!moved && cam.ptz_tilt_min !== list[i].ptz_tilt_min) this.ptz.forgetRange(id);
+    const prev = list[i];
     list[i] = cam;
     this.save(list);
-    this.stopCamera(id); // nowy adres: oglądający połączą się ponownie
+    // Nowy adres: oglądający połączą się ponownie (inne zmiany, np. nagrywanie, nie przerywają podglądu)
+    if (cam.url !== prev.url || cam.sub_url !== prev.sub_url || cam.enabled !== prev.enabled || moved) this.stopCamera(id);
     this.ptzClients.delete(id);
     if (moved) this.ptz.reset(id); // inna kamera pod tym wpisem: pozycja i zakres do ustalenia od nowa
     if (cam.ptz === undefined || (cam.ptz && !cam.onvif_port)) void this.detect(id).catch(() => undefined);

@@ -25,6 +25,7 @@ export function cctvRouter(b: Backend): Router {
       const camera = cctv.add(req.body ?? {});
       b.personAlarms.sync(); // alarm wykrycia osoby: nasłuch od razu, nie po 30 s
       b.motionTracker.sync();
+      b.recorder.sync();
       b.registry.audit('control', AUDIT_DEVICE, `CCTV: dodano kamerę „${camera.name}”`);
       res.json({ success: true, camera, cameras: cctv.cameras() });
     } catch (err) {
@@ -37,6 +38,7 @@ export function cctvRouter(b: Backend): Router {
       const camera = cctv.update(req.params['id'], req.body ?? {});
       b.personAlarms.sync(); // alarm wykrycia osoby: nasłuch od razu, nie po 30 s
       b.motionTracker.sync();
+      b.recorder.sync();
       b.registry.audit('control', AUDIT_DEVICE, `CCTV: zmieniono kamerę „${camera.name}”`);
       res.json({ success: true, camera, cameras: cctv.cameras() });
     } catch (err) {
@@ -50,8 +52,42 @@ export function cctvRouter(b: Backend): Router {
     b.motionSnapshots.forget(req.params['id']);
     b.personAlarms.sync();
     b.motionTracker.sync();
+    b.recorder.sync();
     if (cam) b.registry.audit('control', AUDIT_DEVICE, `CCTV: usunięto kamerę „${cam.name}”`);
     res.json({ success: true, cameras: cctv.cameras() });
+  });
+
+  // --- nagrania ---
+
+  r.get('/api/cctv/recordings', (_req, res) => {
+    res.json({ usage: b.recorder.usage() });
+  });
+
+  r.put('/api/cctv/recordings/settings', (req, res) => {
+    const settings = b.recorder.setSettings(req.body ?? {});
+    b.registry.audit('control', AUDIT_DEVICE, `CCTV: rotacja nagrań — ${settings.maxGb} GB, ${settings.maxDays} dni`);
+    res.json({ success: true, usage: b.recorder.usage() });
+  });
+
+  /** Oś czasu: pliki nagrań i zdarzenia/alarmy w przedziale (domyślnie ostatnia doba). */
+  r.get('/api/cctv/cameras/:id/recordings', (req, res) => {
+    const to = Number(req.query['to']) || Date.now();
+    const from = Number(req.query['from']) || to - 86_400_000;
+    if (to - from > 8 * 86_400_000 || to <= from) return void res.status(400).json({ success: false, message: 'Zły przedział czasu.' });
+    res.json(b.recorder.timeline(req.params['id'], from, to));
+  });
+
+  r.get('/api/cctv/cameras/:id/recordings/:file', (req, res) => {
+    const path = b.recorder.filePath(req.params['id'], req.params['file']);
+    if (!path) return void res.status(404).json({ success: false, message: 'Nie ma takiego nagrania.' });
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (req.query['download']) {
+      const cam = cctv.cameras().find((c) => c.id === req.params['id'])?.name ?? 'kamera';
+      const at = new Date(Number(req.params['file'].split('.')[0]) * 1000);
+      const stamp = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}_${String(at.getHours()).padStart(2, '0')}-${String(at.getMinutes()).padStart(2, '0')}`;
+      res.attachment(`${cam.replace(/[^\p{L}\p{N} _-]/gu, '')}_${stamp}.mp4`);
+    }
+    res.sendFile(path, { headers: { 'Content-Type': 'video/mp4' } });
   });
 
   r.post('/api/cctv/reorder', (req, res) => {

@@ -23,6 +23,9 @@ export interface CctvCamera {
   person_alarm?: boolean;
   person_alarm_from?: string;
   person_alarm_to?: string;
+  /** Nagrywanie na serwerze (brak = wyłączone) i strumień do nagrywania. */
+  record?: 'continuous' | 'events';
+  record_quality?: 'main' | 'sub';
 }
 
 /** Lista kamer CCTV wspólna dla Pulpitu (przypisanie do czujników ruchu) i okienek podglądu. */

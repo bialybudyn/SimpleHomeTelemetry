@@ -12,6 +12,8 @@ import type { CameraConfig, CctvService } from './service';
 
 /** Tematy wykrycia osoby u różnych producentów (Sonoff/Reolink PeopleDetect, Tapo People, Hikvision Human…). */
 export const PERSON_TOPIC = /people|person|human/i;
+/** Ruch wykryty przez kamerę (ONVIF CellMotionDetector, MotionAlarm…). */
+export const MOTION_TOPIC = /motion/i;
 
 const SUBSCRIPTION_TTL_SEC = 120;
 const RENEW_EVERY_MS = 60_000;
@@ -52,6 +54,8 @@ export interface PersonAlarmOptions {
   client?: (cam: CameraConfig) => EventSource | null;
   retryMs?: number;
   now?: () => Date;
+  /** Każde wykrycie (osoba/ruch) — np. na oś czasu nagrań; działa też bez włączonego alarmu. */
+  onDetect?: (cameraId: string, kind: 'person' | 'motion') => void;
 }
 
 class Watcher {
@@ -63,7 +67,7 @@ class Watcher {
     readonly key: string,
     private readonly cam: CameraConfig,
     private readonly client: EventSource,
-    private readonly onPerson: (cam: CameraConfig) => void,
+    private readonly onDetect: (cam: CameraConfig, kind: 'person' | 'motion') => void,
     private readonly retryMs: number,
   ) {}
 
@@ -117,13 +121,14 @@ class Watcher {
     }
   }
 
-  /** Alarm na przejściu w „osoba jest” (stan w każdym temacie osobno). */
+  /** Wykrycie na przejściu w „jest” (stan w każdym temacie osobno). */
   handle(events: OnvifEvent[], baseline: boolean): void {
     for (const e of events) {
-      if (!PERSON_TOPIC.test(e.topic) || e.state === null) continue;
+      const kind = PERSON_TOPIC.test(e.topic) ? 'person' : MOTION_TOPIC.test(e.topic) ? 'motion' : null;
+      if (!kind || e.state === null) continue;
       const was = this.prev.get(e.topic);
       this.prev.set(e.topic, e.state);
-      if (e.state && was !== true && !baseline) this.onPerson(this.cam);
+      if (e.state && was !== true && !baseline) this.onDetect(this.cam, kind);
     }
   }
 }
@@ -136,6 +141,7 @@ export class PersonAlarms {
   private readonly makeClient: (cam: CameraConfig) => EventSource | null;
   private readonly retryMs: number;
   private readonly now: () => Date;
+  private readonly onDetect: (cameraId: string, kind: 'person' | 'motion') => void;
 
   constructor(
     private readonly cctv: Pick<CctvService, 'configsWithSecrets' | 'snapshot'>,
@@ -150,6 +156,7 @@ export class PersonAlarms {
       });
     this.retryMs = options.retryMs ?? RETRY_MS;
     this.now = options.now ?? (() => new Date());
+    this.onDetect = options.onDetect ?? (() => undefined);
   }
 
   start(): void {
@@ -165,10 +172,10 @@ export class PersonAlarms {
     this.watchers.clear();
   }
 
-  /** Uruchamia nasłuch dla kamer z włączonym alarmem, zatrzymuje dla pozostałych (zmiana ustawień). */
+  /** Uruchamia nasłuch dla kamer z alarmem albo nagrywaniem, zatrzymuje dla pozostałych (zmiana ustawień). */
   sync(): void {
     const wanted = new Map<string, CameraConfig>();
-    for (const c of this.cctv.configsWithSecrets()) if (c.enabled && c.person_alarm) wanted.set(c.id, c);
+    for (const c of this.cctv.configsWithSecrets()) if (c.enabled && (c.person_alarm || (c.record && c.record !== 'off'))) wanted.set(c.id, c);
     for (const [id, w] of this.watchers) {
       const c = wanted.get(id);
       if (!c || w.key !== watchKey(c)) {
@@ -180,7 +187,16 @@ export class PersonAlarms {
       if (this.watchers.has(id)) continue;
       const client = this.makeClient(c);
       if (!client) continue;
-      const w = new Watcher(watchKey(c), c, client, (cam) => this.onPerson(cam.id), this.retryMs);
+      const w = new Watcher(
+        watchKey(c),
+        c,
+        client,
+        (cam, kind) => {
+          this.onDetect(cam.id, kind);
+          if (kind === 'person') this.onPerson(cam.id);
+        },
+        this.retryMs,
+      );
       this.watchers.set(id, w);
       void w.run();
     }
@@ -197,7 +213,6 @@ export class PersonAlarms {
     const cam = this.cctv.configsWithSecrets().find((c) => c.id === cameraId);
     if (!cam?.person_alarm) return;
     const now = this.now();
-    console.log(`[CCTV] ${cam.name}: kamera wykryła osobę`);
     if (!inAlarmHours(cam.person_alarm_from, cam.person_alarm_to, now)) return;
     const dev = { ieee_address: cameraAlarmId(cam.id), friendly_name: cam.name } as Device;
     this.notifier.alarm(dev, PERSON_ALARM_TYPE, 'Kamera wykryła osobę.');
