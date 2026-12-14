@@ -71,8 +71,14 @@ export const PTZ_MANUAL_PAUSE_SEC = 120;
 
 /** Śledzenie ruchu: panel obraca kamerę za ruchem w obrazie (człowiek, pies…). */
 export type TrackSensitivity = 'low' | 'medium' | 'high';
+/** Kto śledzi: kamera (wbudowane śledzenie człowieka, API Sonoff) albo panel (każdy ruch, też pies). */
+export type TrackMode = 'camera' | 'panel';
+
 export interface PtzTracking {
   enabled: boolean;
+  mode: TrackMode;
+  /** Kamera ma wbudowane śledzenie dostępne przez API (np. Sonoff CAM-PT2 z hasłem panelu). */
+  cameraAvailable: boolean;
   sensitivity: TrackSensitivity;
   /** Powrót po tylu sekundach bez ruchu (0 = zostaje). */
   returnSec: number;

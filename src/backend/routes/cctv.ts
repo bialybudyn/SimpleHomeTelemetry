@@ -127,10 +127,15 @@ export function cctvRouter(b: Backend): Router {
     const state = await cctv.ptzState(id);
     if (state.mode !== 'absolute') return state;
     const cam = cctv.configsWithSecrets().find((c) => c.id === id);
+    const cameraTrace = await cctv.sonoffSmartTrace(id);
+    const cameraAvailable = cameraTrace !== null;
+    const mode = cameraAvailable && cam?.track_mode !== 'panel' ? 'camera' : 'panel';
     return {
       ...state,
       tracking: {
-        enabled: cam?.track_motion === true,
+        enabled: mode === 'camera' ? cameraTrace === true : cam?.track_motion === true,
+        mode,
+        cameraAvailable,
         sensitivity: cam?.track_sensitivity ?? 'medium',
         returnSec: cam?.track_return_sec ?? DEFAULT_RETURN_SEC,
         returnTo: cam?.track_return_to || 'home',
@@ -145,6 +150,21 @@ export function cctvRouter(b: Backend): Router {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const state = await cctv.ptzState(id);
       if (state.mode !== 'absolute') throw new CctvValidationError('Śledzenie wymaga kamery z obrotem na współrzędne.');
+      const cam = cctv.configsWithSecrets().find((c) => c.id === id);
+      const cameraTrace = await cctv.sonoffSmartTrace(id);
+      const cameraAvailable = cameraTrace !== null;
+      const reqMode = body['mode'] === 'camera' || body['mode'] === 'panel' ? (body['mode'] as 'camera' | 'panel') : undefined;
+      if (reqMode === 'camera' && !cameraAvailable) throw new CctvValidationError('Kamera nie ma śledzenia dostępnego przez API (podaj hasło panelu kamery Sonoff).');
+      if (cameraAvailable) {
+        // Jeden przełącznik, dwa mechanizmy: działa tylko wybrany tryb
+        const prevMode = cam?.track_mode === 'panel' ? 'panel' : 'camera';
+        const mode = reqMode ?? prevMode;
+        const wasOn = prevMode === 'camera' ? cameraTrace === true : cam?.track_motion === true;
+        const on = typeof body['enabled'] === 'boolean' ? body['enabled'] : wasOn;
+        await cctv.sonoffSetSmartTrace(id, on && mode === 'camera');
+        cctv.update(id, { track_mode: mode, track_motion: on && mode === 'panel' });
+        delete body['enabled'];
+      }
       cctv.update(id, {
         ...(typeof body['enabled'] === 'boolean' ? { track_motion: body['enabled'] } : {}),
         ...(body['sensitivity'] !== undefined ? { track_sensitivity: body['sensitivity'] as never } : {}),
@@ -152,11 +172,15 @@ export function cctvRouter(b: Backend): Router {
         ...(body['returnTo'] !== undefined ? { track_return_to: String(body['returnTo']) } : {}),
       });
       b.motionTracker.sync();
-      // Wbudowane śledzenie kamery przepychałoby się z naszym
-      if (body['enabled'] === true) await cctv.sonoffDisableSmartTrace(id).catch(() => undefined);
       const name = cctv.cameras().find((c) => c.id === id)?.name ?? id;
-      b.registry.audit('control', AUDIT_DEVICE, `CCTV: śledzenie ruchu „${name}” — ${body['enabled'] === false ? 'wyłączone' : body['enabled'] === true ? 'włączone' : 'ustawienia zmienione'}`);
-      return withTracking(id);
+      const after = (await withTracking(id)) as { tracking?: { enabled: boolean; mode: string } };
+      const t = after.tracking;
+      b.registry.audit(
+        'control',
+        AUDIT_DEVICE,
+        `CCTV: śledzenie „${name}” — ${t?.enabled ? `włączone (${t.mode === 'camera' ? 'kamera: człowiek' : 'panel: każdy ruch'})` : 'wyłączone'}`,
+      );
+      return after;
     }),
   );
   r.post('/api/cctv/cameras/:id/ptz/presets', ptzRoute((id, req) => (cctv.ptzClient(id), cctv.ptz.savePreset(id, String(req.body?.name ?? '')))));

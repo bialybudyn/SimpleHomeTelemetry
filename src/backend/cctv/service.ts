@@ -54,6 +54,8 @@ export interface CameraConfig {
   track_return_sec?: number;
   /** Dokąd wraca: 'home' albo id zapisanej pozycji. */
   track_return_to?: string;
+  /** Tryb śledzenia przy kamerze z wbudowanym śledzeniem: 'camera' (domyślnie) albo 'panel'. */
+  track_mode?: 'camera' | 'panel';
 }
 
 /** Kamera bez haseł w adresach — tak wychodzi do przeglądarki. */
@@ -414,7 +416,8 @@ export class CctvService {
     const cam = this.sonoffCam(id);
     const patch = sanitizeSonoffPatch(section, body);
     await this.wrapSonoff(() => this.sonoffClient(cam).apply(patch));
-    if (patch.section === 'tracking' && patch.smartTrace && cam.track_motion) this.update(id, { track_motion: false });
+    // Śledzenie w kamerze włączone z okna ustawień: to samo co tryb „kamera” w karcie śledzenia
+    if (patch.section === 'tracking' && patch.smartTrace) this.update(id, { track_motion: false, track_mode: 'camera' });
     return this.sonoffState(id);
   }
 
@@ -422,6 +425,23 @@ export class CctvService {
     const cam = this.sonoffCam(id);
     await this.wrapSonoff(() => this.sonoffClient(cam).action(action));
     if (action === 'calibrate' || action === 'reboot') this.ptz.reset(id); // pozycja do odczytania od nowa
+  }
+
+  /** Stan wbudowanego śledzenia kamery (null = kamera bez API albo nie odpowiada). */
+  async sonoffSmartTrace(id: string): Promise<boolean | null> {
+    const cam = this.find(id);
+    if (!cam?.sonoff_password) return null;
+    try {
+      const r = await this.sonoffClient(cam).call<{ smartTraceEnable?: number }>('Ptz.GetConfig');
+      return r.smartTraceEnable === 1;
+    } catch {
+      return null;
+    }
+  }
+
+  async sonoffSetSmartTrace(id: string, on: boolean): Promise<void> {
+    const cam = this.sonoffCam(id);
+    await this.wrapSonoff(() => this.sonoffClient(cam).setSmartTrace(on));
   }
 
   /** Śledzenie panelu włączone: wbudowane śledzenie kamery musi być wyłączone, inaczej się przepychają. */
@@ -499,6 +519,8 @@ export class CctvService {
     const ret = retRaw === undefined ? undefined : Math.round(Number(retRaw));
     if (ret !== undefined && (!Number.isFinite(ret) || ret < 0 || ret > 3600)) throw new CctvValidationError('Powrót po: od 0 do 3600 s.');
     const retTo = String(input.track_return_to ?? stored?.track_return_to ?? '').slice(0, 80);
+    const trackMode = input.track_mode ?? stored?.track_mode;
+    if (trackMode !== undefined && trackMode !== 'camera' && trackMode !== 'panel') throw new CctvValidationError('Nieznany tryb śledzenia.');
     return {
       id: stored?.id ?? randomUUID(),
       name,
@@ -516,6 +538,7 @@ export class CctvService {
       ...(sens ? { track_sensitivity: sens } : {}),
       ...(ret !== undefined ? { track_return_sec: ret } : {}),
       ...(retTo ? { track_return_to: retTo } : {}),
+      ...(trackMode ? { track_mode: trackMode } : {}),
     };
   }
 

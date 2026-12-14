@@ -94,22 +94,36 @@ const POLL_MS = 3000;
             <div class="flex items-center gap-2">
               <mat-icon class="text-base !w-4 !h-4 shrink-0" [class.text-emerald-300]="tr.enabled" [class.text-slate-400]="!tr.enabled">{{ tr.enabled ? 'track_changes' : 'gps_not_fixed' }}</mat-icon>
               <div class="flex-1 min-w-0">
-                <div class="font-bold text-white">Śledzenie ruchu</div>
+                <div class="font-bold text-white">{{ tr.mode === 'camera' ? 'Śledzenie człowieka' : 'Śledzenie ruchu' }}</div>
                 <div class="text-[10px]" [class.text-emerald-200/80]="tr.enabled" [class.text-slate-500]="!tr.enabled">{{ trackingNote(tr) }}</div>
               </div>
-              @if (tr.enabled) {
+              @if (tr.enabled || tr.cameraAvailable) {
                 <button type="button" (click)="trackSettings.set(!trackSettings())" class="p-1 rounded-md hover:bg-white/15 text-slate-300 cursor-pointer" title="Ustawienia śledzenia" aria-label="Ustawienia śledzenia">
                   <mat-icon class="text-base !w-4 !h-4">tune</mat-icon>
                 </button>
               }
               <button type="button" role="switch" [attr.aria-checked]="tr.enabled" (click)="setTracking({ enabled: !tr.enabled })" [disabled]="busy()"
                 class="w-9 h-5 rounded-full relative cursor-pointer disabled:opacity-40 shrink-0" [class.bg-emerald-500]="tr.enabled" [class.bg-slate-600]="!tr.enabled"
-                [title]="tr.enabled ? 'Wyłącz śledzenie ruchu' : 'Włącz: kamera obraca się za ruchem (człowiek, pies…)'" aria-label="Śledzenie ruchu">
+                [title]="tr.enabled ? 'Wyłącz śledzenie' : tr.mode === 'camera' ? 'Włącz: kamera sama obraca się za człowiekiem' : 'Włącz: kamera obraca się za ruchem (człowiek, pies…)'" aria-label="Śledzenie">
                 <span class="absolute top-0.5 w-4 h-4 rounded-full bg-white transition-all" [class.left-0.5]="!tr.enabled" [class.left-4.5]="tr.enabled"></span>
               </button>
             </div>
-            @if (tr.enabled && trackSettings()) {
+            @if (trackSettings() && (tr.enabled || tr.cameraAvailable)) {
               <div class="space-y-1.5 pt-1 border-t border-white/10">
+                @if (tr.cameraAvailable) {
+                  <div class="flex items-center gap-1">
+                    <span class="text-slate-400 w-16 shrink-0">Śledzi</span>
+                    <button type="button" (click)="setTracking({ mode: 'camera' })" [disabled]="busy()" class="px-1.5 py-0.5 rounded-md cursor-pointer"
+                      [class.bg-white/25]="tr.mode === 'camera'" [class.text-white]="tr.mode === 'camera'" [class.text-slate-400]="tr.mode !== 'camera'"
+                      title="Wbudowane w kamerę (jak „Inteligentne śledzenie” w eWeLink) — szybkie, tylko ludzie">człowieka</button>
+                    <button type="button" (click)="setTracking({ mode: 'panel' })" [disabled]="busy()" class="px-1.5 py-0.5 rounded-md cursor-pointer"
+                      [class.bg-white/25]="tr.mode === 'panel'" [class.text-white]="tr.mode === 'panel'" [class.text-slate-400]="tr.mode !== 'panel'"
+                      title="Panel analizuje obraz — każdy ruch, także pies, wolniej">każdy ruch</button>
+                  </div>
+                }
+                @if (tr.mode === 'camera') {
+                  <div class="text-[10px] text-slate-500">Śledzi sama kamera (to samo co „Inteligentne śledzenie” w eWeLink) — szybko, tylko ludzi.</div>
+                } @else {
                 <div class="flex items-center gap-1">
                   <span class="text-slate-400 w-16 shrink-0">Czułość</span>
                   @for (s of sensitivities; track s.v) {
@@ -133,6 +147,7 @@ const POLL_MS = 3000;
                   </label>
                 }
                 <div class="text-[10px] text-slate-500">Kamera obraca się za każdym ruchem — także za psem. Trasa i ręczne sterowanie wstrzymują śledzenie.</div>
+                }
               </div>
             }
           </div>
@@ -243,6 +258,7 @@ export class PtzPad implements OnDestroy {
   ];
 
   trackingNote(t: PtzTracking): string {
+    if (t.mode === 'camera') return t.enabled ? 'kamera sama śledzi ludzi' : 'kamera sama obraca się za człowiekiem';
     if (!t.enabled) return 'kamera obraca się za ruchem';
     if (!t.active) return 'uruchamianie…';
     if (t.paused) return `wstrzymane: ${t.paused}`;
@@ -259,7 +275,7 @@ export class PtzPad implements OnDestroy {
     return (e.target as HTMLSelectElement).value;
   }
 
-  async setTracking(patch: Partial<Pick<PtzTracking, 'enabled' | 'sensitivity' | 'returnSec' | 'returnTo'>>): Promise<void> {
+  async setTracking(patch: Partial<Pick<PtzTracking, 'enabled' | 'mode' | 'sensitivity' | 'returnSec' | 'returnTo'>>): Promise<void> {
     await this.stateRequest(this.http.put<{ state: PtzState }>(this.url('/ptz/tracking'), patch));
   }
 
