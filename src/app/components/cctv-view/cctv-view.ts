@@ -19,6 +19,8 @@ import { CctvClient, type CctvQuality as Quality, type CctvStreamStatus as Strea
 import { CctvCameras, type CctvCamera as Camera } from '../../services/cctv-cameras';
 import { PtzPad } from './ptz-pad';
 import { SonoffPanel } from './sonoff-panel';
+import { VendorPanel } from './vendor-panel';
+import type { VendorApi } from '../../models/cctv-vendor.models';
 import { RecordingsPanel } from './recordings-panel';
 
 interface Draft {
@@ -34,9 +36,18 @@ interface Draft {
   /** Hasło API Sonoff: undefined = bez zmian, null = usuń, tekst = nowe. */
   sonoff_password?: string | null;
   sonoff_api?: boolean;
+  /** API producenta: '' = brak. */
+  vendor_api?: VendorApi | '';
   person_alarm?: boolean;
   person_alarm_from?: string;
   person_alarm_to?: string;
+}
+
+/** Podpowiedź API po adresie RTSP (Hikvision /Streaming/Channels, Hanwha /profileN/media.smp). */
+function guessVendor(url: string): VendorApi | null {
+  if (/\/Streaming\/Channels\//i.test(url) || /\/ISAPI\//i.test(url)) return 'hikvision';
+  if (/\/profile\d+\/media\.smp/i.test(url)) return 'hanwha';
+  return null;
 }
 
 const SLOTS = 9;
@@ -49,7 +60,7 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-cctv-view',
-  imports: [Icon, CctvStreamCanvas, PtzPad, SonoffPanel, RecordingsPanel],
+  imports: [Icon, CctvStreamCanvas, PtzPad, SonoffPanel, VendorPanel, RecordingsPanel],
   providers: [CctvPlayers],
   template: `
     <div class="space-y-4">
@@ -168,13 +179,36 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
                   Kamery Sonoff z panelem WWW (np. CAM-PT2): panel odczyta prawdziwą pozycję obrotu i doda ustawienia kamery — noktowizję, syrenę, śledzenie wbudowane, aktualizacje.
                 </span>
               </label>
+              <label class="block text-slate-300">
+                <span>API kamery (ustawienia i wykrywanie)</span>
+                <select [value]="draft().vendor_api ?? ''" (change)="patch({ vendor_api: $any($event.target).value })"
+                  class="mt-1 w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white">
+                  <option value="">brak</option>
+                  <option value="hikvision">Hikvision (ISAPI)</option>
+                  <option value="hanwha">Hanwha Wisenet (SUNAPI)</option>
+                </select>
+                @if (!draft().vendor_api && suggestedVendor(); as g) {
+                  <button type="button" (click)="patch({ vendor_api: g })" class="mt-1 text-[11px] text-cyan-300 hover:underline cursor-pointer">
+                    Adres wygląda na kamerę {{ g === 'hikvision' ? 'Hikvision' : 'Hanwha Wisenet' }} — włącz jej API
+                  </button>
+                }
+                <span class="block text-[11px] text-slate-500 mt-1">
+                  Logowanie tymi samymi danymi co RTSP (konto administratora kamery). Dodaje okno ustawień — wykrywanie ruchu, wtargnięcie w strefę, przekroczenie linii, twarze, dzień/noc, obraz —
+                  a wykrycia kamery trafiają na oś czasu nagrań i mogą podnosić alarm.
+                </span>
+              </label>
               <div class="rounded-lg border border-slate-800 p-2.5 space-y-2">
                 <label class="flex items-start gap-2 text-slate-300">
                   <input type="checkbox" class="accent-rose-500 mt-0.5" [checked]="draft().person_alarm === true" (change)="patch({ person_alarm: $any($event.target).checked })" />
                   <span>
                     Alarm, gdy kamera wykryje osobę
                     <span class="block text-[11px] text-slate-500">
-                      Wykrywa sama kamera (ONVIF, np. Sonoff „wykrywanie ludzi” — włącz je w aplikacji eWeLink). Panel podnosi alarm: baner, dźwięk, powiadomienia i zdjęcie z tej chwili.
+                      @if (draft().vendor_api) {
+                        Wykrywa sama kamera: wtargnięcie w strefę, przekroczenie linii albo twarz (włącz je w oknie Ustawienia kamery). Sam ruch trafia tylko na oś czasu.
+                      } @else {
+                        Wykrywa sama kamera (ONVIF, np. Sonoff „wykrywanie ludzi” — włącz je w aplikacji eWeLink).
+                      }
+                      Panel podnosi alarm: baner, dźwięk, powiadomienia i zdjęcie z tej chwili.
                     </span>
                   </span>
                 </label>
@@ -276,6 +310,12 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
               <mat-icon class="text-lg !w-5 !h-5" [class.text-rose-400]="!!c.record">video_library</mat-icon>
               <span class="hidden sm:inline">Nagrania</span>
             </button>
+            @if (c.vendor_api) {
+              <button (click)="vendorOpen.set(true)" class="px-2 py-1.5 rounded-lg hover:bg-white/10 text-xs flex items-center gap-1 cursor-pointer text-slate-300" title="Ustawienia kamery (wykrywanie, strefa, linia, dzień/noc…)">
+                <mat-icon class="text-lg !w-5 !h-5">tune</mat-icon>
+                <span class="hidden sm:inline">Ustawienia</span>
+              </button>
+            }
             @if (c.sonoff_api) {
               <button (click)="sonoffOpen.set(true)" class="px-2 py-1.5 rounded-lg hover:bg-white/10 text-xs flex items-center gap-1 cursor-pointer text-slate-300" title="Ustawienia kamery (noktowizja, syrena, śledzenie…)">
                 <mat-icon class="text-lg !w-5 !h-5">tune</mat-icon>
@@ -302,6 +342,9 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
             <app-recordings-panel [cameraId]="c.id" [cameraName]="c.name" [record]="c.record ?? 'off'" [recordQuality]="c.record_quality ?? 'main'" [hasSub]="!!c.sub_url"
               (changed)="load()" (closed)="recordingsOpen.set(false)" (click)="$event.stopPropagation()" />
           }
+          @if (vendorOpen() && c.vendor_api) {
+            <app-vendor-panel [cameraId]="c.id" [cameraName]="c.name" (closed)="vendorOpen.set(false)" (click)="$event.stopPropagation()" />
+          }
           @if (sonoffOpen() && c.sonoff_api) {
             <app-sonoff-panel [cameraId]="c.id" [cameraName]="c.name" (closed)="sonoffOpen.set(false)" (click)="$event.stopPropagation()" />
           }
@@ -327,6 +370,8 @@ export class CctvView implements OnDestroy {
   readonly ptzVisible = signal(true);
   /** Okno ustawień kamery Sonoff (lokalne API). */
   readonly sonoffOpen = signal(false);
+  /** Okno ustawień kamery Hikvision/Hanwha (API producenta). */
+  readonly vendorOpen = signal(false);
   readonly recordingsOpen = signal(false);
   private readonly hidden = signal(false);
 
@@ -414,6 +459,7 @@ export class CctvView implements OnDestroy {
 
   closeZoom(): void {
     this.sonoffOpen.set(false);
+    this.vendorOpen.set(false);
     this.recordingsOpen.set(false);
     this.zoomedId.set(null);
   }
@@ -448,7 +494,7 @@ export class CctvView implements OnDestroy {
 
   edit(c: Camera): void {
     this.draft.set({
-      id: c.id, name: c.name, url: c.url, sub_url: c.sub_url, enabled: c.enabled, ptz: c.ptz, ptz_invert_pan: c.ptz_invert_pan, ptz_tilt_min: c.ptz_tilt_min ?? null, sonoff_api: c.sonoff_api,
+      id: c.id, name: c.name, url: c.url, sub_url: c.sub_url, enabled: c.enabled, ptz: c.ptz, ptz_invert_pan: c.ptz_invert_pan, ptz_tilt_min: c.ptz_tilt_min ?? null, sonoff_api: c.sonoff_api, vendor_api: c.vendor_api ?? '',
       person_alarm: c.person_alarm, person_alarm_from: c.person_alarm_from, person_alarm_to: c.person_alarm_to,
     });
     this.testImage.set(null);
@@ -457,6 +503,10 @@ export class CctvView implements OnDestroy {
   resetDraft(): void {
     this.draft.set({ ...EMPTY_DRAFT });
     this.testImage.set(null);
+  }
+
+  suggestedVendor(): VendorApi | null {
+    return guessVendor(this.draft().url);
   }
 
   patch(p: Partial<Draft>): void {
@@ -470,6 +520,7 @@ export class CctvView implements OnDestroy {
       ptz_invert_pan: d.ptz_invert_pan === true,
       ptz_tilt_min: d.ptz_tilt_min ?? '',
       ...(d.sonoff_password !== undefined ? { sonoff_password: d.sonoff_password } : {}),
+      vendor_api: d.vendor_api ?? '',
       person_alarm: d.person_alarm === true, person_alarm_from: d.person_alarm_from ?? '', person_alarm_to: d.person_alarm_to ?? '',
     };
     this.busy.set(true);

@@ -9,6 +9,8 @@ import { OnvifError, OnvifPtz, detectPtz, targetFromRtsp } from './onvif';
 import { PtzControl, type PtzTimings } from './ptz-control';
 import { SonoffCamera, sanitizeSonoffPatch, type SonoffAction, type SonoffState } from './sonoff-camera';
 import type { PtzState } from '../../app/models/cctv-ptz.models';
+import { VENDOR_APIS, type VendorAction, type VendorApi, type VendorCamState } from '../../app/models/cctv-vendor.models';
+import { createVendorCamera, sanitizeVendorPatch, type VendorCamera } from './vendor-camera';
 
 /**
  * Podgląd kamer RTSP na żywo. Nic nie jest nagrywane: ffmpeg czyta strumień z kamery, przerabia go
@@ -43,6 +45,8 @@ export interface CameraConfig {
   sonoff_password?: string;
   /** Tylko w odpowiedzi do przeglądarki: czy hasło API Sonoff jest zapisane. */
   sonoff_api?: boolean;
+  /** Ustawienia i zdarzenia przez API producenta (Hikvision ISAPI, Hanwha SUNAPI); logowanie jak w RTSP. */
+  vendor_api?: VendorApi;
   /** Alarm, gdy kamera sama wykryje osobę (zdarzenia ONVIF, np. PeopleDetect w Sonoff). */
   person_alarm?: boolean;
   /** Czuwanie tylko w tych godzinach (HH:MM); oba puste = całą dobę. Przez północ też działa. */
@@ -210,6 +214,8 @@ export interface CctvOptions {
   spawn?: SpawnFfmpeg;
   /** Klient lokalnego API Sonoff (testy). */
   sonoff?: (host: string, password: string) => SonoffCamera;
+  /** Klient API Hikvision/Hanwha (testy). */
+  vendor?: (vendor: VendorApi, host: string, user: string, pass: string) => VendorCamera;
 }
 
 /** Jeden działający strumień (kamera + jakość) dzielony między wszystkich oglądających. */
@@ -380,6 +386,7 @@ export class CctvService {
     this.detectFn = options.detectPtz ?? detectPtz;
     this.ptz = new PtzControl(db, (id, fn) => this.ptzCall(id, fn), (id) => this.find(id)?.name ?? null, options.ptzTimings);
     this.sonoffFactory = options.sonoff ?? ((host, pass) => new SonoffCamera(host, pass));
+    this.vendorFactory = options.vendor ?? ((vendor, host, user, pass) => createVendorCamera(vendor, host, user, pass));
     // Kamera z API Sonoff podaje prawdziwą pozycję — panel nie musi jej zgadywać
     this.ptz.positionSource = async (id) => {
       const cam = this.find(id);
@@ -465,6 +472,48 @@ export class CctvService {
     }
   }
 
+  // --- API Hikvision / Hanwha ---
+
+  private readonly vendorFactory: (vendor: VendorApi, host: string, user: string, pass: string) => VendorCamera;
+  private readonly vendorClients = new Map<string, { key: string; client: VendorCamera }>();
+
+  /** Klient API producenta (dane logowania z adresu RTSP); null = kamera bez API. */
+  vendorClient(cam: CameraConfig): VendorCamera | null {
+    if (!cam.vendor_api) return null;
+    const t = targetFromRtsp(cam.url);
+    if (!t) return null;
+    const key = `${cam.vendor_api}|${t.host}|${t.user}|${t.pass}`;
+    const cached = this.vendorClients.get(cam.id);
+    if (cached?.key === key) return cached.client;
+    const client = this.vendorFactory(cam.vendor_api, t.host, t.user, t.pass);
+    this.vendorClients.set(cam.id, { key, client });
+    return client;
+  }
+
+  private vendorCam(id: string): VendorCamera {
+    const cam = this.find(id);
+    if (!cam) throw new CctvValidationError('Nie ma takiej kamery.');
+    const client = this.vendorClient(cam);
+    if (!client) throw new CctvValidationError('Wybierz w ustawieniach kamery jej API (Hikvision albo Hanwha Wisenet).');
+    return client;
+  }
+
+  async vendorState(id: string): Promise<VendorCamState> {
+    return this.wrapSonoff(() => this.vendorCam(id).state());
+  }
+
+  async vendorSet(id: string, section: string, body: Record<string, unknown>): Promise<VendorCamState> {
+    const client = this.vendorCam(id);
+    const patch = sanitizeVendorPatch(section, body);
+    await this.wrapSonoff(() => client.apply(patch));
+    return this.vendorState(id);
+  }
+
+  async vendorAction(id: string, action: VendorAction): Promise<void> {
+    const client = this.vendorCam(id);
+    await this.wrapSonoff(() => client.action(action));
+  }
+
   // --- konfiguracja kamer ---
 
   private load(): CameraConfig[] {
@@ -530,6 +579,10 @@ export class CctvService {
     const recordQuality = input.record_quality ?? stored?.record_quality;
     if (recordQuality !== undefined && recordQuality !== 'main' && recordQuality !== 'sub') throw new CctvValidationError('Nieznana jakość nagrywania.');
     if (trackMode !== undefined && trackMode !== 'camera' && trackMode !== 'panel') throw new CctvValidationError('Nieznany tryb śledzenia.');
+    // API producenta: brak pola = bez zmian, null/'' = bez API
+    const vendorRaw = (input as { vendor_api?: unknown }).vendor_api;
+    const vendor = vendorRaw === undefined ? stored?.vendor_api : vendorRaw === null || vendorRaw === '' ? undefined : (String(vendorRaw) as VendorApi);
+    if (vendor !== undefined && !VENDOR_APIS.includes(vendor)) throw new CctvValidationError('Nieznane API kamery.');
     return {
       id: stored?.id ?? randomUUID(),
       name,
@@ -542,6 +595,7 @@ export class CctvService {
       ...(invert ? { ptz_invert_pan: true } : {}),
       ...(tiltMin !== undefined ? { ptz_tilt_min: tiltMin } : {}),
       ...(sonoffPass ? { sonoff_password: sonoffPass } : {}),
+      ...(vendor ? { vendor_api: vendor } : {}),
       ...(from ? { person_alarm_from: from, person_alarm_to: to } : {}),
       ...(track !== undefined ? { track_motion: track } : {}),
       ...(sens ? { track_sensitivity: sens } : {}),

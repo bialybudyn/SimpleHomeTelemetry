@@ -2,6 +2,7 @@ import { Injectable, PLATFORM_ID, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
+import type { VendorApi } from '../models/cctv-vendor.models';
 
 /** Kamera CCTV tak, jak widzi ją przeglądarka (adresy z ukrytym hasłem). */
 export interface CctvCamera {
@@ -19,6 +20,8 @@ export interface CctvCamera {
   ptz_tilt_min?: number;
   /** Zapisane hasło lokalnego API Sonoff (samo hasło nigdy nie przychodzi z serwera). */
   sonoff_api?: boolean;
+  /** API producenta (Hikvision/Hanwha): okno ustawień i wykrycia kamery. */
+  vendor_api?: VendorApi;
   /** Alarm, gdy kamera wykryje osobę; czuwanie w godzinach od–do (puste = cała doba). */
   person_alarm?: boolean;
   person_alarm_from?: string;

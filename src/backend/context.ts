@@ -11,7 +11,7 @@ import { TvDriver } from './drivers/tv/tv';
 import { Watchdog } from './watchdog';
 import { InverterService } from './inverter/service';
 import { CctvService } from './cctv/service';
-import { PersonAlarms } from './cctv/person-alarm';
+import { DETECT_LABELS, PersonAlarms } from './cctv/person-alarm';
 import { MotionTracker } from './cctv/motion-tracker';
 import { MotionSnapshots } from './cctv/motion-snapshots';
 import { Recorder } from './cctv/recorder';
@@ -101,7 +101,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     ffmpegPath: config.ffmpegPath,
   });
   const personAlarms = new PersonAlarms(cctv, notifier, {
-    onDetect: (id, kind) => recorder.addEvent(id, kind, kind === 'person' ? 'Kamera wykryła osobę' : 'Kamera wykryła ruch'),
+    onDetect: (id, kind) => recorder.addEvent(id, kind, DETECT_LABELS[kind]),
   });
   const motionTracker = new MotionTracker(cctv);
   const rules = new RulesService(db, registry, notifier, events, () => inverter.live, (act) =>

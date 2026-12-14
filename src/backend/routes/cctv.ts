@@ -3,6 +3,7 @@ import type { Backend } from '../context';
 import { CctvValidationError, MAX_CAMERAS } from '../cctv/service';
 import { DEFAULT_RETURN_SEC } from '../cctv/motion-tracker';
 import { SONOFF_ACTIONS, type SonoffAction } from '../cctv/sonoff-camera';
+import { VENDOR_ACTIONS, type VendorAction } from '../../app/models/cctv-vendor.models';
 
 const AUDIT_DEVICE = { ieee_address: 'cctv', friendly_name: 'CCTV' };
 
@@ -117,6 +118,15 @@ export function cctvRouter(b: Backend): Router {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Detected-At', shot.detected_at);
     res.end(shot.jpeg);
+  });
+
+  /** Bieżąca klatka (np. tło do rysowania strefy i linii wykrywania). */
+  r.get('/api/cctv/cameras/:id/snapshot', async (req, res) => {
+    const shot = await cctv.snapshot(req.params['id']);
+    if ('error' in shot) return void res.status(404).json({ success: false, message: shot.error });
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.end(shot.frame);
   });
 
   // --- obrót kamery (ONVIF PTZ) ---
@@ -264,6 +274,38 @@ export function cctvRouter(b: Backend): Router {
       if (!SONOFF_ACTIONS.includes(action)) throw new CctvValidationError('Nieznane polecenie.');
       await cctv.sonoffAction(id, action);
       b.registry.audit('control', AUDIT_DEVICE, `CCTV: „${camName(id)}” — ${ACTION_LABELS[action]}`);
+      return null;
+    }),
+  );
+
+  // --- API Hikvision / Hanwha (wykrywanie, strefy, linie, dzień/noc, obraz…) ---
+  const VENDOR_LABELS: Record<string, string> = {
+    motion: 'wykrywanie ruchu',
+    zone: 'wtargnięcie w strefę',
+    line: 'przekroczenie linii',
+    face: 'wykrywanie twarzy',
+    tamper: 'wykrywanie zasłonięcia',
+    dayNight: 'dzień/noc',
+    image: 'obraz',
+  };
+  const VENDOR_ACTION_LABELS: Record<VendorAction, string> = { reboot: 'restart', synctime: 'ustawienie zegara' };
+  r.get('/api/cctv/cameras/:id/vendor', ptzRoute((id) => cctv.vendorState(id)));
+  r.put(
+    '/api/cctv/cameras/:id/vendor/:section',
+    ptzRoute(async (id, req) => {
+      const section = String(req.params['section']);
+      const state = await cctv.vendorSet(id, section, (req.body ?? {}) as Record<string, unknown>);
+      b.registry.audit('control', AUDIT_DEVICE, `CCTV: „${camName(id)}” — zmieniono: ${VENDOR_LABELS[section] ?? section}`);
+      return state;
+    }),
+  );
+  r.post(
+    '/api/cctv/cameras/:id/vendor/action/:action',
+    ptzRoute(async (id, req) => {
+      const action = String(req.params['action']) as VendorAction;
+      if (!VENDOR_ACTIONS.includes(action)) throw new CctvValidationError('Nieznane polecenie.');
+      await cctv.vendorAction(id, action);
+      b.registry.audit('control', AUDIT_DEVICE, `CCTV: „${camName(id)}” — ${VENDOR_ACTION_LABELS[action]}`);
       return null;
     }),
   );

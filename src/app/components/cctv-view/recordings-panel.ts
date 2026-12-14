@@ -16,9 +16,13 @@ type Mode = 'off' | 'continuous' | 'events';
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 
-const KINDS: { k: RecordingEventKind; l: string; color: string; icon: string }[] = [
+const KINDS: { k: RecordingEventKind; l: string; color: string; icon: string; vendor?: true }[] = [
   { k: 'person', l: 'osoba', color: '#f43f5e', icon: 'person' },
   { k: 'motion', l: 'ruch', color: '#f59e0b', icon: 'directions_run' },
+  { k: 'zone', l: 'strefa', color: '#e879f9', icon: 'policy', vendor: true },
+  { k: 'line', l: 'linia', color: '#facc15', icon: 'timeline', vendor: true },
+  { k: 'face', l: 'twarz', color: '#fb7185', icon: 'face', vendor: true },
+  { k: 'tamper', l: 'zasłonięcie', color: '#a3a3a3', icon: 'visibility_off', vendor: true },
   { k: 'sensor', l: 'czujnik', color: '#38bdf8', icon: 'sensors' },
   { k: 'alarm', l: 'alarm', color: '#dc2626', icon: 'warning' },
 ];
@@ -146,10 +150,13 @@ interface Ev extends Omit<RecordingEvent, 'at'> {
           <!-- legenda / filtr + zdarzenia -->
           <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
             @for (k of kinds; track k.k) {
-              <button (click)="toggleKind(k.k)" class="px-2 py-0.5 rounded-full border flex items-center gap-1 cursor-pointer"
-                [class]="hidden().includes(k.k) ? 'border-slate-800 text-slate-600' : 'border-slate-600 text-slate-200'">
-                <span class="w-2 h-2 rounded-full" [style.background]="k.color"></span>{{ k.l }} ({{ countOf(k.k) }})
-              </button>
+              <!-- Wykrycia z API Hikvision/Hanwha tylko, gdy jakieś są -->
+              @if (!k.vendor || countOf(k.k)) {
+                <button (click)="toggleKind(k.k)" class="px-2 py-0.5 rounded-full border flex items-center gap-1 cursor-pointer"
+                  [class]="hidden().includes(k.k) ? 'border-slate-800 text-slate-600' : 'border-slate-600 text-slate-200'">
+                  <span class="w-2 h-2 rounded-full" [style.background]="k.color"></span>{{ k.l }} ({{ countOf(k.k) }})
+                </button>
+              }
             }
             <span class="flex items-center gap-1 text-slate-500 ml-1"><span class="w-3 h-2 bg-emerald-600/60 border border-emerald-500/60"></span>nagranie</span>
             @if (current(); as s) {

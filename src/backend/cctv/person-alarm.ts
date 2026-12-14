@@ -2,6 +2,8 @@ import type { Notifier } from '../notifications';
 import type { Device } from '../../app/models/telemetry.models';
 import { OnvifPtz, targetFromRtsp, type OnvifEvent } from './onvif';
 import type { CameraConfig, CctvService } from './service';
+import type { VendorDetection } from '../../app/models/cctv-vendor.models';
+import type { VendorCamera } from './vendor-camera';
 
 /**
  * Alarm „kamera wykryła osobę”. Wykrywa sama kamera (Sonoff CAM-PT2: zdarzenie ONVIF
@@ -24,6 +26,21 @@ const CONFIG_CHECK_MS = 30_000;
 const SNAPSHOT_EVERY_MS = 30_000;
 
 export const PERSON_ALARM_TYPE = 'person_detected';
+
+/** Co wykryła kamera: osoba/ruch (ONVIF) albo zdarzenia z API producenta (linia, strefa, twarz, zasłonięcie). */
+export type DetectKind = 'person' | VendorDetection;
+
+/** Wykrycia, które podnoszą alarm „kamera wykryła osobę” (ruch i zasłonięcie tylko na oś czasu). */
+export const ALARM_KINDS: DetectKind[] = ['person', 'line', 'zone', 'face'];
+
+export const DETECT_LABELS: Record<DetectKind, string> = {
+  person: 'Kamera wykryła osobę',
+  motion: 'Kamera wykryła ruch',
+  line: 'Przekroczenie linii',
+  zone: 'Wtargnięcie w strefę',
+  face: 'Kamera wykryła twarz',
+  tamper: 'Kamera zasłonięta lub poruszona',
+};
 
 /** Urządzenie-pseudonim kamery w alarmach i powiadomieniach. */
 export const cameraAlarmId = (cameraId: string) => `cctv:${cameraId}`;
@@ -55,10 +72,70 @@ export interface PersonAlarmOptions {
   retryMs?: number;
   now?: () => Date;
   /** Każde wykrycie (osoba/ruch) — np. na oś czasu nagrań; działa też bez włączonego alarmu. */
-  onDetect?: (cameraId: string, kind: 'person' | 'motion') => void;
+  onDetect?: (cameraId: string, kind: DetectKind) => void;
+  /** Klient API producenta (Hikvision/Hanwha) — zdarzenia z jego strumienia zamiast ONVIF. */
+  vendorClient?: (cam: CameraConfig) => Pick<VendorCamera, 'events'> | null;
 }
 
-class Watcher {
+interface Runner {
+  readonly key: string;
+  stop(): void;
+  run(): Promise<void>;
+}
+
+/** Nasłuch strumienia zdarzeń z API producenta; po zerwaniu łączy się ponownie. */
+class VendorWatcher implements Runner {
+  private ctl: AbortController | null = null;
+  private stopped = false;
+  private wake: (() => void) | null = null;
+
+  constructor(
+    readonly key: string,
+    private readonly cam: CameraConfig,
+    private readonly client: Pick<VendorCamera, 'events'>,
+    private readonly onDetect: (cam: CameraConfig, kind: DetectKind) => void,
+    private readonly retryMs: number,
+  ) {}
+
+  stop(): void {
+    this.stopped = true;
+    this.ctl?.abort();
+    this.wake?.();
+  }
+
+  async run(): Promise<void> {
+    let failing = false;
+    while (!this.stopped) {
+      this.ctl = new AbortController();
+      const started = Date.now();
+      try {
+        if (failing) console.log(`[CCTV] ${this.cam.name}: łączę się znów ze zdarzeniami kamery`);
+        else console.log(`[CCTV] ${this.cam.name}: odbieram zdarzenia kamery (API ${this.cam.vendor_api})`);
+        await this.client.events(this.ctl.signal, (kind) => this.onDetect(this.cam, kind));
+      } catch (err) {
+        if (this.stopped) break;
+        // Krótko działające połączenie, które padło = błąd; długie zerwanie po prostu odnawiamy
+        if (!failing && Date.now() - started < 60_000)
+          console.warn(`[CCTV] ${this.cam.name}: zdarzenia kamery niedostępne (${err instanceof Error ? err.message : err}); ponawiam co ${Math.round(this.retryMs / 1000)} s`);
+        failing = Date.now() - started < 60_000;
+      }
+      if (this.stopped) break;
+      await new Promise<void>((resolve) => {
+        const t = setTimeout(done, failing ? this.retryMs : 1000);
+        t.unref?.();
+        const self = this;
+        function done() {
+          clearTimeout(t);
+          self.wake = null;
+          resolve();
+        }
+        this.wake = done;
+      });
+    }
+  }
+}
+
+class Watcher implements Runner {
   stopped = false;
   private prev = new Map<string, boolean | null>();
   private wake: (() => void) | null = null;
@@ -67,7 +144,7 @@ class Watcher {
     readonly key: string,
     private readonly cam: CameraConfig,
     private readonly client: EventSource,
-    private readonly onDetect: (cam: CameraConfig, kind: 'person' | 'motion') => void,
+    private readonly onDetect: (cam: CameraConfig, kind: DetectKind) => void,
     private readonly retryMs: number,
   ) {}
 
@@ -134,17 +211,18 @@ class Watcher {
 }
 
 export class PersonAlarms {
-  private readonly watchers = new Map<string, Watcher>();
+  private readonly watchers = new Map<string, Runner>();
   private readonly snapshots = new Map<string, PersonSnapshot>();
   private readonly lastSnapshotAt = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly makeClient: (cam: CameraConfig) => EventSource | null;
   private readonly retryMs: number;
   private readonly now: () => Date;
-  private readonly onDetect: (cameraId: string, kind: 'person' | 'motion') => void;
+  private readonly onDetect: (cameraId: string, kind: DetectKind) => void;
+  private readonly vendorClient: (cam: CameraConfig) => Pick<VendorCamera, 'events'> | null;
 
   constructor(
-    private readonly cctv: Pick<CctvService, 'configsWithSecrets' | 'snapshot'>,
+    private readonly cctv: Pick<CctvService, 'configsWithSecrets' | 'snapshot'> & Partial<Pick<CctvService, 'vendorClient'>>,
     private readonly notifier: Pick<Notifier, 'alarm'>,
     options: PersonAlarmOptions = {},
   ) {
@@ -157,6 +235,7 @@ export class PersonAlarms {
     this.retryMs = options.retryMs ?? RETRY_MS;
     this.now = options.now ?? (() => new Date());
     this.onDetect = options.onDetect ?? (() => undefined);
+    this.vendorClient = options.vendorClient ?? ((cam) => this.cctv.vendorClient?.(cam) ?? null);
   }
 
   start(): void {
@@ -185,18 +264,19 @@ export class PersonAlarms {
     }
     for (const [id, c] of wanted) {
       if (this.watchers.has(id)) continue;
-      const client = this.makeClient(c);
-      if (!client) continue;
-      const w = new Watcher(
-        watchKey(c),
-        c,
-        client,
-        (cam, kind) => {
-          this.onDetect(cam.id, kind);
-          if (kind === 'person') this.onPerson(cam.id);
-        },
-        this.retryMs,
-      );
+      const detect = (cam: CameraConfig, kind: DetectKind) => {
+        this.onDetect(cam.id, kind);
+        if (ALARM_KINDS.includes(kind)) this.onPerson(cam.id, kind);
+      };
+      // Kamera z API producenta: jego strumień zdarzeń (linia, strefa, twarz…) zamiast ONVIF
+      const vendor = c.vendor_api ? this.vendorClient(c) : null;
+      let w: Runner;
+      if (vendor) w = new VendorWatcher(watchKey(c), c, vendor, detect, this.retryMs);
+      else {
+        const client = this.makeClient(c);
+        if (!client) continue;
+        w = new Watcher(watchKey(c), c, client, detect, this.retryMs);
+      }
       this.watchers.set(id, w);
       void w.run();
     }
@@ -208,14 +288,14 @@ export class PersonAlarms {
   }
 
   /** Wywoływane przy wykryciu (publiczne dla testów). */
-  onPerson(cameraId: string): void {
+  onPerson(cameraId: string, kind: DetectKind = 'person'): void {
     // Ustawienia czytane na nowo: godziny czuwania mogły się zmienić bez restartu nasłuchu
     const cam = this.cctv.configsWithSecrets().find((c) => c.id === cameraId);
     if (!cam?.person_alarm) return;
     const now = this.now();
     if (!inAlarmHours(cam.person_alarm_from, cam.person_alarm_to, now)) return;
     const dev = { ieee_address: cameraAlarmId(cam.id), friendly_name: cam.name } as Device;
-    this.notifier.alarm(dev, PERSON_ALARM_TYPE, 'Kamera wykryła osobę.');
+    this.notifier.alarm(dev, PERSON_ALARM_TYPE, `${DETECT_LABELS[kind]}.`);
     void this.capture(cam.id, now);
   }
 
@@ -233,5 +313,5 @@ export class PersonAlarms {
 }
 
 function watchKey(c: CameraConfig): string {
-  return `${c.url}|${c.onvif_port ?? 80}`;
+  return `${c.url}|${c.onvif_port ?? 80}|${c.vendor_api ?? ''}`;
 }
