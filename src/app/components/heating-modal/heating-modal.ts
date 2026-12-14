@@ -236,13 +236,13 @@ export function tempColor(t: number): string {
 
             <!-- ================= HARMONOGRAM ================= -->
             @case ('schedule') {
-              @if (draft().trvIds.length) {
+              @if (scheduleTrvs().length) {
                 <div class="flex flex-wrap items-center gap-1 text-[11px]">
                   <span class="text-slate-500 mr-1">Harmonogram dla:</span>
                   <button (click)="scheduleFor.set('')" class="btn-mini" [class.!bg-orange-600]="scheduleFor() === ''">🏠 cały dom</button>
-                  @for (id of draft().trvIds; track id) {
-                    <button (click)="scheduleFor.set(id)" class="btn-mini" [class.!bg-orange-600]="scheduleFor() === id"
-                      [title]="ownSchedule(id) ? 'Głowica ma własny harmonogram' : 'Głowica idzie za harmonogramem domu'">
+                  @for (id of scheduleTrvs(); track id) {
+                    <button (click)="scheduleFor.set(id)" class="btn-mini" [class.!bg-orange-600]="scheduleFor() === id" [class.opacity-60]="!draft().trvIds.includes(id)"
+                      [title]="!draft().trvIds.includes(id) ? 'Głowica nie jest podłączona do tego pieca' : ownSchedule(id) ? 'Głowica ma własny harmonogram' : 'Głowica idzie za harmonogramem domu'">
                       {{ trvName(id) }}@if (ownSchedule(id)) { <span class="text-orange-300"> ★</span> }
                     </button>
                   }
@@ -250,7 +250,12 @@ export function tempColor(t: number): string {
               }
               @if (scheduleFor() && !ownSchedule(scheduleFor())) {
                 <div class="p-3 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2 text-xs text-slate-300">
-                  <p><b class="text-white">{{ trvName(scheduleFor()) }}</b> grzeje według harmonogramu całego domu.</p>
+                  @if (draft().trvIds.includes(scheduleFor())) {
+                    <p><b class="text-white">{{ trvName(scheduleFor()) }}</b> grzeje według harmonogramu całego domu.</p>
+                  } @else {
+                    <p><b class="text-white">{{ trvName(scheduleFor()) }}</b> nie jest podłączona do tego pieca — ma własną nastawę i piec o niej nie wie.</p>
+                    <p class="text-slate-400">Ustawienie własnego harmonogramu podłączy ją do pieca: dostanie temperatury z harmonogramu, a gdy zechce grzać, uruchomi piec.</p>
+                  }
                   <p class="text-slate-400">Własny harmonogram ustawia tej głowicy inne temperatury, np. cieplej w łazience rano. Wyłączenie ogrzewania, urlop, otwarte okno i tryb letni dalej działają dla całego domu.</p>
                   <button (click)="startOwnSchedule()" class="btn-mini !bg-orange-600">Ustaw własny harmonogram</button>
                 </div>
@@ -521,6 +526,15 @@ export class HeatingModal implements OnDestroy {
   readonly day = signal<number>(1);
   /** Czyj harmonogram edytujemy: '' = cały dom, inaczej id głowicy. */
   readonly scheduleFor = signal<string>('');
+  /** Głowice do wyboru: podłączone do pieca, potem pozostałe (można je podłączyć własnym harmonogramem). */
+  readonly scheduleTrvs = computed(() => {
+    const attached = this.draft().trvIds;
+    const others = this.telemetry
+      .devices()
+      .filter((d) => !d.is_deleted && d.category === 'climate' && !attached.includes(d.ieee_address))
+      .map((d) => d.ieee_address);
+    return [...attached, ...others];
+  });
   readonly activeSchedule = computed(() => {
     const d = this.draft();
     const id = this.scheduleFor();
@@ -681,6 +695,8 @@ export class HeatingModal implements OnDestroy {
     return this.status()?.trvTargets?.find((t) => t.id === id) ?? null;
   }
   startOwnSchedule(): void {
+    const id = this.scheduleFor();
+    if (id && !this.draft().trvIds.includes(id)) this.draft.update((d) => ({ ...d, trvIds: [...d.trvIds, id] }));
     this.writeSchedule((s) => s);
     this.flash('Skopiowano harmonogram domu — zmień temperatury i zapisz.', true);
   }
