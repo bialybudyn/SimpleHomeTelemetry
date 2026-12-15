@@ -11,6 +11,7 @@ import { createPanelListener } from './backend/tls';
 import { devicesRouter } from './backend/routes/devices';
 import { inverterRouter } from './backend/routes/inverter';
 import { cctvRouter } from './backend/routes/cctv';
+import { announceRouter } from './backend/routes/announce';
 import { handleCctvSocket } from './backend/cctv/socket';
 import { systemRouter } from './backend/routes/system';
 import { weatherRouter } from './backend/routes/weather';
@@ -63,6 +64,7 @@ if (backend) {
   app.use(systemRouter(backend));
   app.use(inverterRouter(backend));
   app.use(cctvRouter(backend));
+  app.use(announceRouter(backend));
   app.use(weatherRouter());
   app.use(rulesRouter(backend));
   app.use(heatingRouter(backend));

@@ -46,7 +46,9 @@ export type AutomationAction =
   | { kind: 'device_command'; deviceId: string; command: Record<string, unknown> }
   | { kind: 'notification'; level: 'info' | 'warning' | 'critical'; subject: string; message: string }
   /** Obrót kamery: pozycja, trasa (sekwencja pozycji), stop trasy, pozycja domowa. */
-  | { kind: 'cctv_ptz'; cameraId: string; op: PtzActionOp; target?: string };
+  | { kind: 'cctv_ptz'; cameraId: string; op: PtzActionOp; target?: string }
+  /** Komunikat głosowy na telewizorach (Chromecast); brak targets = telewizory z ustawień komunikatów. */
+  | { kind: 'announce'; text: string; targets?: string[] };
 
 export interface Automation {
   id: string;

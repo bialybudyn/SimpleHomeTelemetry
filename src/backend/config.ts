@@ -26,6 +26,11 @@ export const config = {
   inverterRetentionDays: Number(process.env['INVERTER_RETENTION_DAYS']) || 366,
   /** Program do odbioru strumieni RTSP kamer (podgląd na żywo, bez nagrywania). */
   ffmpegPath: process.env['FFMPEG_PATH'] || 'ffmpeg',
+  /** Synteza mowy Piper (komunikaty na telewizorze) i katalog z głosami (.onnx + .onnx.json). */
+  piperPath: process.env['PIPER_PATH'] || '/opt/piper/piper',
+  piperVoices: process.env['PIPER_VOICES'] || '/opt/piper/voices',
+  /** Port HTTP, z którego telewizor (Chromecast) pobiera komunikat — Chromecast nie przyjmie certyfikatu panelu. */
+  castMediaPort: Number(process.env['CAST_MEDIA_PORT']) || 8099,
   /** Klucz API OpenAQ (naziemne stacje jakości powietrza GIOŚ). Tylko z env, nigdy w repo. */
   openaqApiKey: process.env['OPENAQ_API_KEY'] || undefined,
   /** Wyłącza sterowniki — przydatne w buildzie i testach. */

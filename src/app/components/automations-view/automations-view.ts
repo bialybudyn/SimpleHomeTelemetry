@@ -309,8 +309,13 @@ function newDraft(): Automation {
                     <option value="device_command">Steruj urządzeniem</option>
                     <option value="notification">Powiadomienie</option>
                     @if (ptzCameras().length) { <option value="cctv_ptz">Obróć kamerę</option> }
+                    <option value="announce">Powiedz na telewizorze</option>
                   </select>
-                  @if (act.kind === 'cctv_ptz') {
+                  @if (act.kind === 'announce') {
+                    <input class="field flex-1 min-w-[12rem]" maxlength="400" [value]="anyA(act).text ?? ''" (input)="patchAct($index, { text: val($event) })"
+                      placeholder="Np. Pranie skończone" aria-label="Treść komunikatu" />
+                    <span class="text-[11px] text-slate-500 basis-full">Mówi na telewizorach wybranych w Urządzenia Wi-Fi → Telewizory → Komunikaty głosowe.</span>
+                  } @else if (act.kind === 'cctv_ptz') {
                     <select class="field !w-auto" [value]="anyA(act).cameraId" (change)="setPtzCamera($index, val($event))" aria-label="Kamera">
                       <option value="">— kamera —</option>
                       @for (c of ptzCameras(); track c.id) { <option [value]="c.id" [selected]="c.id === anyA(act).cameraId">{{ c.name }}</option> }
@@ -579,6 +584,8 @@ export class AutomationsView {
         ? { kind, level: 'info', subject: '', message: '' }
         : kind === 'cctv_ptz'
           ? { kind, cameraId: '', op: 'preset', target: '' }
+          : kind === 'announce'
+            ? { kind, text: '' }
           : { kind: 'device_command', deviceId: '', command: { state: 'ON' } };
     });
   }

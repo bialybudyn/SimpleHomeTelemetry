@@ -284,6 +284,17 @@ export function cctvRouter(b: Backend): Router {
     }),
   );
 
+  /** Dźwięk z kamerą Sonoff (odsłuch i mówienie) — sygnalizacja WebRTC. */
+  r.post(
+    '/api/cctv/cameras/:id/talk',
+    ptzRoute(async (id, req) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const out = await cctv.sonoffTalk(id, body);
+      if (body['kind'] === 'sdp') b.registry.audit('control', AUDIT_DEVICE, `CCTV: „${camName(id)}” — połączenie dźwięku`);
+      return out;
+    }),
+  );
+
   // --- API Hikvision / Hanwha (wykrywanie, strefy, linie, dzień/noc, obraz…) ---
   const VENDOR_LABELS: Record<string, string> = {
     motion: 'wykrywanie ruchu',

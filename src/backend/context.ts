@@ -12,6 +12,9 @@ import { Watchdog } from './watchdog';
 import { InverterService } from './inverter/service';
 import { CctvService } from './cctv/service';
 import { scheduleLocation } from './cctv/schedule';
+import { Announcer } from './announce/service';
+import { MediaServer } from './announce/media-server';
+import { Tts } from './announce/tts';
 import { DETECT_LABELS, PersonAlarms } from './cctv/person-alarm';
 import { MotionTracker } from './cctv/motion-tracker';
 import { MotionSnapshots } from './cctv/motion-snapshots';
@@ -49,6 +52,8 @@ export interface Backend {
   switchLinks: SwitchLinkService;
   sensorFeeds: SensorFeedService;
   update: UpdateService;
+  announcer: Announcer;
+  castMedia: MediaServer;
   accounts: AccountStore;
   start(): void;
   stop(): void;
@@ -106,8 +111,21 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     location: () => scheduleLocation(db),
   });
   const motionTracker = new MotionTracker(cctv);
-  const rules = new RulesService(db, registry, notifier, events, () => inverter.live, (act) =>
-    cctv.ptzClient(act.cameraId) && cctv.ptz.runAction(act.cameraId, act.op, act.target),
+  const castMedia = new MediaServer(config.castMediaPort);
+  const tts = new Tts({ piperPath: config.piperPath, voicesDir: config.piperVoices, ffmpegPath: config.ffmpegPath });
+  const announcer = new Announcer(db, registry, tts, castMedia);
+  notifier.onAlarm((dev, _type, message) => announcer.onAlarm(dev, message));
+  const rules = new RulesService(
+    db,
+    registry,
+    notifier,
+    events,
+    () => inverter.live,
+    (act) => cctv.ptzClient(act.cameraId) && cctv.ptz.runAction(act.cameraId, act.op, act.target),
+    async (act) => {
+      const r = await announcer.say(act.text, { targets: act.targets, title: 'Automatyzacja' });
+      return `komunikat na ${r.targets.length} TV`;
+    },
   );
   // Temperatura zewnętrzna dla trybu letniego pieca: prognoza dla lokalizacji z automatyzacji
   const fetchOutdoor: OutdoorFetcher =
@@ -149,6 +167,8 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     sensorFeeds,
     update,
     accounts,
+    announcer,
+    castMedia,
     start() {
       z2m.start();
       sonoff.start();
@@ -174,6 +194,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     },
     stop() {
       if (maintenance) clearInterval(maintenance);
+      castMedia.stop();
       rules.stop();
       heating.stop();
       switchLinks.stop();

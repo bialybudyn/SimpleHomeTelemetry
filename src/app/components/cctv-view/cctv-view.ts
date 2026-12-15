@@ -23,6 +23,7 @@ import { VendorPanel } from './vendor-panel';
 import type { VendorApi } from '../../models/cctv-vendor.models';
 import { RecordingsPanel } from './recordings-panel';
 import { ScheduleEditor } from './schedule-editor';
+import { CameraAudio } from './camera-audio';
 import type { CameraSchedule, SunInfo } from '../../models/cctv-schedule.models';
 
 interface Draft {
@@ -62,7 +63,7 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-cctv-view',
-  imports: [Icon, CctvStreamCanvas, PtzPad, SonoffPanel, VendorPanel, RecordingsPanel, ScheduleEditor],
+  imports: [Icon, CctvStreamCanvas, PtzPad, SonoffPanel, VendorPanel, RecordingsPanel, ScheduleEditor, CameraAudio],
   providers: [CctvPlayers],
   template: `
     <div class="space-y-4">
@@ -314,6 +315,7 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
               </button>
             }
             @if (c.sonoff_api) {
+              @for (k of [c.id]; track k) { <app-camera-audio [cameraId]="k" /> }
               <button (click)="sonoffOpen.set(true)" class="px-2 py-1.5 rounded-lg hover:bg-white/10 text-xs flex items-center gap-1 cursor-pointer text-slate-300" title="Ustawienia kamery (noktowizja, syrena, śledzenie…)">
                 <mat-icon class="text-lg !w-5 !h-5">tune</mat-icon>
                 <span class="hidden sm:inline">Ustawienia</span>

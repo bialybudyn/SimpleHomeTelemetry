@@ -474,6 +474,40 @@ export class CctvService {
     await this.sonoffClient(cam).setSmartTrace(false);
   }
 
+  /**
+   * Dźwięk w obie strony z kamerą Sonoff: sygnalizacja WebRTC przez lokalne API (Webrtc.SetConfig,
+   * LiveStream.SetConfig). Sam dźwięk płynie wprost między przeglądarką a kamerą (sieć domowa).
+   */
+  async sonoffTalk(id: string, body: Record<string, unknown>): Promise<unknown> {
+    const cam = this.sonoffCam(id);
+    const sessionId = String(body['sessionId'] ?? '');
+    if (!/^local_[A-Za-z0-9]{4,40}$/.test(sessionId)) throw new CctvValidationError('Zły identyfikator sesji dźwięku.');
+    const kind = String(body['kind'] ?? '');
+    const data = (body['data'] ?? {}) as Record<string, unknown>;
+    let method: string;
+    let params: Record<string, unknown>;
+    if (kind === 'sdp') {
+      const sdp = String(data['sdp'] ?? '');
+      if (data['type'] !== 'offer' || !sdp.startsWith('v=0') || sdp.length > 20_000) throw new CctvValidationError('Zła oferta WebRTC.');
+      method = 'Webrtc.SetConfig';
+      params = { sessionId, msgType: 'sdp', data: { type: 'offer', sdp } };
+    } else if (kind === 'ice') {
+      const candidate = String(data['candidate'] ?? '');
+      if (!candidate || candidate.length > 500) throw new CctvValidationError('Zły kandydat ICE.');
+      method = 'Webrtc.SetConfig';
+      params = { sessionId, msgType: 'ice', data: { candidate, sdpMid: String(data['sdpMid'] ?? '0'), sdpMLineIndex: Number(data['sdpMLineIndex'] ?? 0) } };
+    } else if (kind === 'action') {
+      const action = String(data['action'] ?? '');
+      if (!['playMedia', 'pingRTC', 'mute', 'unmute'].includes(action)) throw new CctvValidationError('Nieznane polecenie dźwięku.');
+      method = 'LiveStream.SetConfig';
+      params = { sessionId, action };
+    } else if (kind === 'status') {
+      method = 'LiveStream.GetStatus';
+      params = {};
+    } else throw new CctvValidationError('Nieznane zapytanie dźwięku.');
+    return this.wrapSonoff(() => this.sonoffClient(cam).call(method, params));
+  }
+
   private async wrapSonoff<T>(fn: () => Promise<T>): Promise<T> {
     try {
       return await fn();

@@ -104,6 +104,13 @@ export class Notifier {
   }
 
   /** Alarm urządzenia: wpis w panelu + zdarzenie na żywo + e-mail/Telegram (z ograniczeniem częstotliwości). */
+  private readonly alarmListeners: ((dev: Device, type: string, message: string) => void)[] = [];
+
+  /** Słuchacz alarmów (np. komunikat głosowy na telewizorze) — po ograniczeniu częstotliwości. */
+  onAlarm(fn: (dev: Device, type: string, message: string) => void): void {
+    this.alarmListeners.push(fn);
+  }
+
   alarm(dev: Device, type: string, message: string): void {
     const key = `${dev.ieee_address}:${type}`;
     const now = Date.now();
@@ -119,6 +126,13 @@ export class Notifier {
       timestamp: new Date(now).toISOString(),
     });
     void this.sendExternal(`${dev.friendly_name}: ${message}`, `Alarm: ${dev.friendly_name}`, 'critical');
+    for (const fn of this.alarmListeners) {
+      try {
+        fn(dev, type, message);
+      } catch (err) {
+        console.warn('[ALARM] Słuchacz alarmu:', err);
+      }
+    }
   }
 
   battery(dev: Device, level: number): void {
