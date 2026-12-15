@@ -194,8 +194,8 @@ export async function fetchWindGrid(): Promise<{ data: unknown; updated: string;
 
 // --- Europa: temperatura, wiatr i ciśnienie (izobary) jedną siatką ---
 
-/** Siatka nad Europą (35–71°N, 12,5°W–42,5°E), 2° × 2,5° = 437 punktów. Pole ciśnienia jest gładkie, więc to wystarcza na izobary. */
-export const EUROPE_GRID: GridMeta = { nx: 23, ny: 19, lonMin: -12.5, latMin: 35, lonStep: 2.5, latStep: 2 };
+/** Siatka nad Europą z Islandią i wschodnim Atlantykiem (35–71°N, 27,5°W–42,5°E), 2° × 2,5° = 551 punktów. Pole ciśnienia jest gładkie, więc to wystarcza na izobary. */
+export const EUROPE_GRID: GridMeta = { nx: 29, ny: 19, lonMin: -27.5, latMin: 35, lonStep: 2.5, latStep: 2 };
 const EUROPE_TTL_MS = 60 * 60 * 1000;
 
 export interface EuropeGrid {
@@ -238,7 +238,7 @@ let europeCache: EuropeGrid | null = null;
 let europeCacheTs = 0;
 let europeInflight: Promise<EuropeGrid> | null = null;
 
-/** Pobierana tylko, gdy ktoś ogląda mapę; trzymana godzinę (437 lokalizacji to 437 zapytań w limicie Open-Meteo). */
+/** Pobierana tylko, gdy ktoś ogląda mapę; trzymana godzinę (551 lokalizacji to 551 zapytań w limicie Open-Meteo). */
 export async function fetchEuropeGrid(): Promise<EuropeGrid> {
   const now = Date.now();
   if (europeCache && now - europeCacheTs < EUROPE_TTL_MS) return europeCache;

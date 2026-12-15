@@ -498,7 +498,7 @@ import type { StormMapData } from '../../models/storm.models';
               <button type="button" (click)="toggleFullscreen()" [title]="fullscreen() ? 'Zamknij pełny ekran (Esc)' : 'Pełny ekran'" class="p-1.5 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer flex"><mat-icon class="text-base !w-4 !h-4">{{ fullscreen() ? 'fullscreen_exit' : 'fullscreen' }}</mat-icon></button>
             </div>
           </div>
-          <div class="relative" [class.flex-1]="fullscreen()">
+          <div class="relative isolate z-0" [class.flex-1]="fullscreen()">
             <div #mapEl class="w-full rounded-xl overflow-hidden border border-slate-800 bg-slate-950 z-0" [class]="fullscreen() ? 'h-full' : 'h-[60vh] min-h-[15rem] max-h-[40rem]'"></div>
             @if (mapLocked() && !fullscreen()) {
               <button type="button" (click)="setMapLocked(false)"
