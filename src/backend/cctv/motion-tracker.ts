@@ -85,6 +85,8 @@ export const DEFAULT_TRACKER: TrackerOptions = {
 };
 
 export const DEFAULT_RETURN_SEC = 60;
+/** Domyślnie po tylu sekundach bez ruchu trasa jedzie dalej. */
+export const DEFAULT_TOUR_RESUME_SEC = 30;
 
 export interface TrackingStatus {
   active: boolean;
@@ -346,11 +348,10 @@ export class MotionTracker {
     }
   }
 
-  /** Ile ciszy po ruchu, zanim kamera wróci (albo trasa ruszy dalej). */
+  /** Ile ciszy po ruchu, zanim trasa ruszy dalej. */
   private returnMs(id: string): number {
     const cam = this.cctv.configsWithSecrets().find((c) => c.id === id);
-    const sec = cam?.track_return_sec ?? DEFAULT_RETURN_SEC;
-    return (sec || 30) * 1000;
+    return (cam?.track_tour_resume_sec ?? DEFAULT_TOUR_RESUME_SEC) * 1000;
   }
 
   private maybeReturn(id: string, w: Watch, now: number): void {

@@ -84,6 +84,8 @@ export interface PtzTracking {
   returnSec: number;
   /** 'home' albo id zapisanej pozycji. */
   returnTo: string;
+  /** Gdy jedzie trasa: po tylu sekundach bez ruchu trasa rusza dalej. */
+  tourResumeSec: number;
   /** Obserwacja obrazu działa. */
   active: boolean;
   lastMotionAt: string | null;
@@ -92,3 +94,4 @@ export interface PtzTracking {
   paused: string | null;
 }
 export const TRACK_RETURN_OPTIONS = [0, 30, 60, 120, 300, 600];
+export const TOUR_RESUME_OPTIONS = [10, 20, 30, 60, 120, 300, 600];

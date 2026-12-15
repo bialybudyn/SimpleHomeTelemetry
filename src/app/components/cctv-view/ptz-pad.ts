@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, HostListener, OnDestroy, effect, in
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom, type Observable } from 'rxjs';
 import { Icon } from '../../utils/icon';
-import { TRACK_RETURN_OPTIONS, type PtzSavedPreset, type PtzState, type PtzTour, type PtzTracking, type TrackSensitivity } from '../../models/cctv-ptz.models';
+import { TOUR_RESUME_OPTIONS, TRACK_RETURN_OPTIONS, type PtzSavedPreset, type PtzState, type PtzTour, type PtzTracking, type TrackSensitivity } from '../../models/cctv-ptz.models';
 import { PtzPlanner } from './ptz-planner';
 
 type Dir = 'up' | 'down' | 'left' | 'right';
@@ -121,6 +121,14 @@ const POLL_MS = 3000;
                       title="Panel analizuje obraz — każdy ruch, także pies, wolniej">każdy ruch</button>
                   </div>
                 }
+                @if (st.tours.length) {
+                  <label class="flex items-center gap-1" title="Ruch wstrzymuje trasę; kamera śledzi, a po tym czasie bez ruchu trasa jedzie dalej od tej samej pozycji">
+                    <span class="text-slate-400 w-16 shrink-0">Do trasy</span>
+                    <select class="flex-1 bg-black/60 border border-white/15 rounded-md px-1 py-0.5 text-white" (change)="setTracking({ tourResumeSec: +val($event) })">
+                      @for (r of tourResumeOptions(tr.tourResumeSec); track r) { <option [value]="r" [selected]="tr.tourResumeSec === r">{{ returnLabel(r) }}</option> }
+                    </select>
+                  </label>
+                }
                 @if (tr.mode === 'camera') {
                   <div class="text-[10px] text-slate-500">Śledzi sama kamera (to samo co „Inteligentne śledzenie” w eWeLink) — szybko, tylko ludzi.</div>
                 } @else {
@@ -146,7 +154,7 @@ const POLL_MS = 3000;
                     </select>
                   </label>
                 }
-                <div class="text-[10px] text-slate-500">Kamera obraca się za każdym ruchem — także za psem. Trasa i ręczne sterowanie wstrzymują śledzenie.</div>
+                <div class="text-[10px] text-slate-500">Kamera obraca się za każdym ruchem — także za psem. Ręczne sterowanie wstrzymuje śledzenie; śledzenie wstrzymuje trasę.</div>
                 }
               </div>
             }
@@ -251,6 +259,11 @@ export class PtzPad implements OnDestroy {
   readonly plannerOpen = signal(false);
   readonly trackSettings = signal(false);
   readonly returnOptions = TRACK_RETURN_OPTIONS;
+
+  /** Gotowe czasy powrotu do trasy (plus bieżący, jeśli nietypowy). */
+  tourResumeOptions(cur: number): number[] {
+    return TOUR_RESUME_OPTIONS.includes(cur) ? TOUR_RESUME_OPTIONS : [...TOUR_RESUME_OPTIONS, cur].sort((a, b) => a - b);
+  }
   readonly sensitivities: { v: TrackSensitivity; l: string; hint: string }[] = [
     { v: 'low', l: 'niska', hint: 'Tylko wyraźny, duży ruch' },
     { v: 'medium', l: 'średnia', hint: 'Człowiek i pies, bez firanek i drobiazgów' },
@@ -275,7 +288,7 @@ export class PtzPad implements OnDestroy {
     return (e.target as HTMLSelectElement).value;
   }
 
-  async setTracking(patch: Partial<Pick<PtzTracking, 'enabled' | 'mode' | 'sensitivity' | 'returnSec' | 'returnTo'>>): Promise<void> {
+  async setTracking(patch: Partial<Pick<PtzTracking, 'enabled' | 'mode' | 'sensitivity' | 'returnSec' | 'returnTo' | 'tourResumeSec'>>): Promise<void> {
     await this.stateRequest(this.http.put<{ state: PtzState }>(this.url('/ptz/tracking'), patch));
   }
 

@@ -72,6 +72,8 @@ export interface CameraConfig {
   track_return_sec?: number;
   /** Dokąd wraca: 'home' albo id zapisanej pozycji. */
   track_return_to?: string;
+  /** Gdy jedzie trasa: po tylu sekundach bez ruchu trasa rusza dalej (brak = 30 s). */
+  track_tour_resume_sec?: number;
   /** Tryb śledzenia przy kamerze z wbudowanym śledzeniem: 'camera' (domyślnie) albo 'panel'. */
   track_mode?: 'camera' | 'panel';
   /** Nagrywanie na dysk serwera: off, ciągłe albo tylko wokół zdarzeń. */
@@ -671,6 +673,9 @@ export class CctvService {
     const ret = retRaw === undefined ? undefined : Math.round(Number(retRaw));
     if (ret !== undefined && (!Number.isFinite(ret) || ret < 0 || ret > 3600)) throw new CctvValidationError('Powrót po: od 0 do 3600 s.');
     const retTo = String(input.track_return_to ?? stored?.track_return_to ?? '').slice(0, 80);
+    const tourRaw = input.track_tour_resume_sec ?? stored?.track_tour_resume_sec;
+    const tourResume = tourRaw === undefined ? undefined : Math.round(Number(tourRaw));
+    if (tourResume !== undefined && (!Number.isFinite(tourResume) || tourResume < 5 || tourResume > 3600)) throw new CctvValidationError('Powrót do trasy: od 5 do 3600 s.');
     const trackMode = input.track_mode ?? stored?.track_mode;
     const record = input.record ?? stored?.record;
     if (record !== undefined && !['off', 'continuous', 'events'].includes(record)) throw new CctvValidationError('Nieznany tryb nagrywania.');
@@ -712,6 +717,7 @@ export class CctvService {
       ...(track !== undefined ? { track_motion: track } : {}),
       ...(sens ? { track_sensitivity: sens } : {}),
       ...(ret !== undefined ? { track_return_sec: ret } : {}),
+      ...(tourResume !== undefined ? { track_tour_resume_sec: tourResume } : {}),
       ...(retTo ? { track_return_to: retTo } : {}),
       ...(trackMode ? { track_mode: trackMode } : {}),
       ...(record && record !== 'off' ? { record } : {}),

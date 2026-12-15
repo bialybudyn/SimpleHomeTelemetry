@@ -16,7 +16,7 @@ import { Announcer } from './announce/service';
 import { MediaServer } from './announce/media-server';
 import { Tts } from './announce/tts';
 import { DETECT_LABELS, PersonAlarms } from './cctv/person-alarm';
-import { MotionTracker } from './cctv/motion-tracker';
+import { DEFAULT_TOUR_RESUME_SEC, MotionTracker } from './cctv/motion-tracker';
 import { MotionSnapshots } from './cctv/motion-snapshots';
 import { Recorder } from './cctv/recorder';
 import { RulesService } from './rules/service';
@@ -113,7 +113,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       // Zdarzenia tuż po przejeździe trasy pomijamy (kamera mogła zgłosić własny obrót jako ruch).
       if ((kind === 'motion' || kind === 'person') && cctv.ptz.tourRunning(id) && !cctv.ptz.tourTravelling(id, 5000)) {
         const cam = cctv.configsWithSecrets().find((c) => c.id === id);
-        if (cam && !cam.track_motion && cam.track_mode === 'camera') cctv.ptz.holdTour(id, (cam.track_return_sec || 30) * 1000);
+        if (cam && !cam.track_motion && cam.track_mode === 'camera') cctv.ptz.holdTour(id, (cam.track_tour_resume_sec ?? DEFAULT_TOUR_RESUME_SEC) * 1000);
       }
     },
     location: () => scheduleLocation(db),

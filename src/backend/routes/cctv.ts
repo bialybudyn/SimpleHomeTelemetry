@@ -1,7 +1,7 @@
 import { Router, type Response } from 'express';
 import type { Backend } from '../context';
 import { CctvValidationError, MAX_CAMERAS } from '../cctv/service';
-import { DEFAULT_RETURN_SEC } from '../cctv/motion-tracker';
+import { DEFAULT_RETURN_SEC, DEFAULT_TOUR_RESUME_SEC } from '../cctv/motion-tracker';
 import { SONOFF_ACTIONS, type SonoffAction } from '../cctv/sonoff-camera';
 import { scheduleLocation } from '../cctv/schedule';
 import { sunTimes } from '../rules/sun';
@@ -191,6 +191,7 @@ export function cctvRouter(b: Backend): Router {
         sensitivity: cam?.track_sensitivity ?? 'medium',
         returnSec: cam?.track_return_sec ?? DEFAULT_RETURN_SEC,
         returnTo: cam?.track_return_to || 'home',
+        tourResumeSec: cam?.track_tour_resume_sec ?? DEFAULT_TOUR_RESUME_SEC,
         ...b.motionTracker.status(id),
       },
     };
@@ -222,6 +223,7 @@ export function cctvRouter(b: Backend): Router {
         ...(body['sensitivity'] !== undefined ? { track_sensitivity: body['sensitivity'] as never } : {}),
         ...(body['returnSec'] !== undefined ? { track_return_sec: Number(body['returnSec']) } : {}),
         ...(body['returnTo'] !== undefined ? { track_return_to: String(body['returnTo']) } : {}),
+        ...(body['tourResumeSec'] !== undefined ? { track_tour_resume_sec: Number(body['tourResumeSec']) } : {}),
       });
       b.motionTracker.sync();
       const name = cctv.cameras().find((c) => c.id === id)?.name ?? id;
