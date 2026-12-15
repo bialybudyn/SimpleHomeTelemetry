@@ -146,7 +146,11 @@ interface PointWeather {
   pm25: number | null;
   pm10: number | null;
 }
-type OverlayKind = 'temp' | 'wind' | 'air' | 'gios' | 'storm';
+type OverlayKind = 'temp' | 'wind' | 'air' | 'gios' | 'storm' | 'clouds' | 'hydro';
+
+/** Publiczny WMS EUMETSAT (satelity MTG/MSG): wyładowania, komórki burzowe i chmury nad całą Europą. */
+const EUMETSAT_WMS = 'https://view.eumetsat.int/geoserver/wms';
+const LAYERS_KEY = 'weather.mapLayers';
 
 // Minimalny kontrakt d3-contour (importowany dynamicznie w przeglądarce).
 interface ContourGenerator {
@@ -445,7 +449,7 @@ import type { StormMapData } from '../../models/storm.models';
 
       <!-- 11. MAPA POGODOWA -->
       <app-collapsible-section sectionId="weather.map" title="Mapa pogodowa IMGW" icon="map" iconClass="text-teal-400"
-        subtitle="Burze i wyładowania, heatmapa temperatury, wiatr, jakość powietrza i stacje wokół domu" (toggled)="onMapToggled($event)">
+        subtitle="Burze i wyładowania w Europie, chmury i fronty, heatmapa temperatury, wiatr, jakość powietrza i stacje wokół domu" (toggled)="onMapToggled($event)">
         <div class="space-y-2">
           <!-- Przełączniki warstw -->
           <div class="flex flex-wrap items-center gap-2">
@@ -462,17 +466,29 @@ import type { StormMapData } from '../../models/storm.models';
           <div #mapEl class="w-full h-[28rem] rounded-xl overflow-hidden border border-slate-800 bg-slate-950 z-0"></div>
           <div class="flex flex-wrap gap-3 text-[11px] text-slate-400">
             <span class="flex items-center gap-1"><mat-icon class="text-xs !w-3.5 !h-3.5 text-teal-400">touch_app</mat-icon>kliknij mapę, aby zobaczyć dane punktu</span>
-            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-sky-500"></span>rzeka: stan normalny</span>
-            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>stan ostrzegawczy</span>
-            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-rose-600"></span>stan alarmowy</span>
+            @if (showHydro()) {
+              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-sky-500"></span>rzeka: stan normalny</span>
+              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>stan ostrzegawczy</span>
+              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-rose-600"></span>stan alarmowy</span>
+            }
             <span class="flex items-center gap-1"><span class="px-1 rounded bg-slate-800 text-white font-mono">5°</span>stacja meteo</span>
             <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-fuchsia-500 border border-white"></span>wybrana miejscowość</span>
           </div>
           @if (stormInfo(); as si) {
             <div class="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
               <mat-icon class="text-xs !w-3.5 !h-3.5 text-yellow-300">bolt</mat-icon>{{ si }}
-              <span class="text-slate-500">— żółte kontury: komórki burzowe, przerywany okrąg: promień alarmu burzowego</span>
+              <span class="text-slate-500">— nad Polską: wyładowania PERUN i żółte kontury komórek burzowych; nad całą Europą: żółto-pomarańczowe plamy wyładowań i czerwone kontury burz z satelitów EUMETSAT; przerywany okrąg: promień alarmu burzowego</span>
             </div>
+          }
+          @if (showClouds()) {
+            <div class="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
+              <mat-icon class="text-xs !w-3.5 !h-3.5 text-slate-200">cloud</mat-icon>Chmury z satelity MTG (podczerwień, co 10 min) — długie pasma chmur to fronty atmosferyczne, białe kłęby to chmury burzowe.
+            </div>
+          }
+          @if (showStorm() || showClouds()) {
+            <button type="button" (click)="showEurope()" class="text-[11px] text-teal-300 hover:underline cursor-pointer flex items-center gap-1">
+              <mat-icon class="text-xs !w-3.5 !h-3.5">public</mat-icon>Pokaż całą Europę — co nadciąga nad Polskę
+            </button>
           }
           @if (layersUpdated(); as upd) {
             <div class="text-[11px] text-slate-500">Warstwy Open-Meteo / GIOŚ — aktualizacja: {{ upd }}</div>
@@ -514,6 +530,12 @@ export class WeatherExtras implements OnDestroy {
   readonly showAir = signal(false);
   readonly showGios = signal(false);
   readonly showStorm = signal(true);
+  readonly showClouds = signal(false);
+  readonly showHydro = signal(true);
+  /** Zmienia się co 5 min — wymusza świeże kafelki EUMETSAT (serwer podaje zawsze najnowszy obraz). */
+  private readonly satStamp = signal(Date.now());
+  private cloudLayer: Leaflet.Layer | null = null;
+  private hydroLayer: Leaflet.LayerGroup | null = null;
   private readonly stormMap = signal<StormMapData | null>(null);
   private stormLayer: Leaflet.LayerGroup | null = null;
   private stormTimer: ReturnType<typeof setInterval> | null = null;
@@ -535,6 +557,8 @@ export class WeatherExtras implements OnDestroy {
     { kind: 'air', label: 'Jakość powietrza', icon: 'masks', onClass: 'bg-fuchsia-950/60 border-fuchsia-600 text-fuchsia-300' },
     { kind: 'gios', label: 'Stacje GIOŚ', icon: 'sensors', onClass: 'bg-emerald-950/60 border-emerald-600 text-emerald-300' },
     { kind: 'storm', label: 'Burze i wyładowania', icon: 'bolt', onClass: 'bg-yellow-950/60 border-yellow-500 text-yellow-300' },
+    { kind: 'clouds', label: 'Chmury i fronty', icon: 'cloud', onClass: 'bg-slate-700/60 border-slate-300 text-slate-100' },
+    { kind: 'hydro', label: 'Stacje wodowskazowe', icon: 'water', onClass: 'bg-sky-950/60 border-sky-500 text-sky-300' },
   ];
 
   /** Opis warstwy burz pod mapą. */
@@ -631,6 +655,7 @@ export class WeatherExtras implements OnDestroy {
   constructor() {
     if (!this.browser) return;
     Chart.register(...registerables);
+    this.restoreLayers();
 
     effect(() => {
       const id = this.weather.selectedLocationId();
@@ -686,10 +711,19 @@ export class WeatherExtras implements OnDestroy {
       const ready = this.mapReady();
       const data = this.stormMap();
       const on = this.showStorm();
+      this.satStamp();
       untracked(() => { if (ready) this.syncStorm(data, on); });
     });
+    effect(() => {
+      const ready = this.mapReady();
+      const on = this.showClouds();
+      const ts = this.satStamp();
+      untracked(() => { if (ready) this.syncClouds(on, ts); });
+    });
     this.stormTimer = setInterval(() => {
-      if (this.showStorm() && this.map && !document.hidden) void this.loadStorm();
+      if (!this.map || document.hidden) return;
+      if (this.showStorm()) void this.loadStorm();
+      if (this.showStorm() || this.showClouds()) this.satStamp.set(Date.now());
     }, 5 * 60_000);
 
     this.radarTimer = setInterval(() => {
@@ -885,6 +919,10 @@ export class WeatherExtras implements OnDestroy {
       this.map.createPane('giosPane');
       const gp = this.map.getPane('giosPane');
       if (gp) gp.style.zIndex = '650';
+      // Chmury satelitarne: czarne tło obrazu „znika” dzięki mix-blend-mode screen.
+      this.map.createPane('cloudPane');
+      const cp = this.map.getPane('cloudPane');
+      if (cp) { cp.style.zIndex = '340'; cp.style.mixBlendMode = 'screen'; cp.style.pointerEvents = 'none'; }
 
       // Klik na mapie → popup z danymi punktu (temp, wilgotność, wiatr, zanieczyszczenie).
       this.map.on('click', (e: Leaflet.LeafletMouseEvent) => this.onMapClick(e.latlng.lat, e.latlng.lng));
@@ -934,7 +972,10 @@ export class WeatherExtras implements OnDestroy {
         .bindTooltip(`<b>${esc(data.home!.name)}</b><br>${esc(home.source)}`)
         .addTo(homeLayer);
     }
-    for (const g of [hydro, meteo, homeLayer]) {
+    this.hydroLayer = hydro;
+    if (this.showHydro()) hydro.addTo(this.map);
+    this.mapLayers.push(hydro);
+    for (const g of [meteo, homeLayer]) {
       g.addTo(this.map);
       this.mapLayers.push(g);
     }
@@ -945,14 +986,55 @@ export class WeatherExtras implements OnDestroy {
 
   isLayerOn(kind: OverlayKind): boolean {
     if (kind === 'storm') return this.showStorm();
+    if (kind === 'clouds') return this.showClouds();
+    if (kind === 'hydro') return this.showHydro();
     return kind === 'temp' ? this.showTemp() : kind === 'wind' ? this.showWind() : kind === 'air' ? this.showAir() : this.showGios();
   }
 
   toggleLayer(kind: OverlayKind): void {
+    this.toggleLayerState(kind);
+    this.saveLayers();
+  }
+
+  /** Widok na Europę: widać burze i fronty, zanim dotrą nad Polskę. */
+  showEurope(): void {
+    this.map?.setView([50, 15], 4);
+  }
+
+  private saveLayers(): void {
+    try {
+      localStorage.setItem(LAYERS_KEY, JSON.stringify(Object.fromEntries(this.layerButtons.map((b) => [b.kind, this.isLayerOn(b.kind)]))));
+    } catch { /* bez zapamiętywania */ }
+  }
+
+  private restoreLayers(): void {
+    try {
+      const saved = JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null') as Partial<Record<OverlayKind, boolean>> | null;
+      if (!saved) return;
+      for (const b of this.layerButtons) {
+        if (typeof saved[b.kind] === 'boolean' && saved[b.kind] !== this.isLayerOn(b.kind)) this.toggleLayerState(b.kind);
+      }
+    } catch { /* domyślne warstwy */ }
+  }
+
+  private toggleLayerState(kind: OverlayKind): void {
     if (kind === 'storm') {
       const next = !this.showStorm();
       this.showStorm.set(next);
-      if (next) void this.loadStorm();
+      if (next && this.map) void this.loadStorm();
+      return;
+    }
+    if (kind === 'clouds') {
+      this.showClouds.set(!this.showClouds());
+      return;
+    }
+    if (kind === 'hydro') {
+      const next = !this.showHydro();
+      this.showHydro.set(next);
+      if (this.map && this.hydroLayer) {
+        if (next) this.hydroLayer.addTo(this.map);
+        else this.hydroLayer.remove();
+      }
       return;
     }
     if (kind === 'temp') {
@@ -1004,6 +1086,15 @@ export class WeatherExtras implements OnDestroy {
     this.stormLayer = null;
     if (!show || !data) return;
     const g = L.layerGroup();
+    // Cała Europa (satelity EUMETSAT): obszary wyładowań z ostatnich 5 min (MTG Lightning Imager)
+    // i kontury szybko rosnących burz (RDT). Pod danymi PERUN, które nad Polską są dokładniejsze.
+    const ts = this.satStamp();
+    for (const layers of ['mtg_fd:li_afa', 'msg_fes:rdt']) {
+      L.tileLayer.wms(EUMETSAT_WMS, {
+        layers, format: 'image/png', transparent: true, version: '1.3.0', pane: 'overlayPane', opacity: 0.9,
+        attribution: 'burze w Europie: EUMETSAT', _ts: ts,
+      } as Leaflet.WMSOptions).addTo(g);
+    }
     data.tiles
       .slice()
       .reverse()
@@ -1028,6 +1119,19 @@ export class WeatherExtras implements OnDestroy {
     }
     g.addTo(map);
     this.stormLayer = g;
+  }
+
+  /** Chmury z satelity MTG (IR 10,5 µm): pane z mix-blend „screen” — czyste niebo znika, chmury bieleją. */
+  private syncClouds(show: boolean, ts: number): void {
+    const L = this.leaflet;
+    const map = this.map;
+    if (!L || !map) return;
+    if (this.cloudLayer) { map.removeLayer(this.cloudLayer); this.cloudLayer = null; }
+    if (!show) return;
+    this.cloudLayer = L.tileLayer.wms(EUMETSAT_WMS, {
+      layers: 'mtg_fd:ir105_hrfi', styles: 'mtg_fd:mtg_fd_ir105_hrfi_grayscale', format: 'image/jpeg', version: '1.3.0',
+      pane: 'cloudPane', opacity: 0.85, attribution: 'chmury: EUMETSAT', _ts: ts,
+    } as Leaflet.WMSOptions).addTo(map);
   }
 
   private async loadGios(): Promise<void> {
