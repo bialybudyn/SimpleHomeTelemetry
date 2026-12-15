@@ -7,9 +7,11 @@ import { Icon } from '../../utils/icon';
 type State = 'idle' | 'connecting' | 'connected' | 'error';
 
 /**
- * Dźwięk z kamerą Sonoff: odsłuch mikrofonu kamery i mówienie przez jej głośnik. Połączenie WebRTC
+ * Dźwięk z kamerą Sonoff: odsłuch mikrofonu kamery (i mówienie, gdy kamera je obsługuje). Połączenie WebRTC
  * idzie wprost z przeglądarki do kamery (G.711, jak w aplikacji eWeLink); panel tylko przekazuje
  * ofertę i kandydatów do lokalnego API kamery. Działa w sieci domowej (albo przez VPN do niej).
+ * Sonoff CAM-PT2 (fw 1.2.x) przyjmuje dźwięk w ofercie, ale go nie odtwarza (brak raportów RTCP,
+ * rozmowa idzie tylko przez chmurę eWeLink) — dlatego „Mów” jest domyślnie ukryte (`talk`).
  */
 @Component({
   selector: 'app-camera-audio',
@@ -23,12 +25,14 @@ type State = 'idle' | 'connecting' | 'connected' | 'error';
         <mat-icon class="text-lg !w-5 !h-5">{{ listening() ? 'volume_up' : 'volume_off' }}</mat-icon>
         <span class="hidden sm:inline">Słuchaj</span>
       </button>
+      @if (talk()) {
       <button (click)="toggleTalk()" [disabled]="state() === 'connecting'"
         class="px-2 py-1.5 rounded-lg text-xs flex items-center gap-1 cursor-pointer disabled:opacity-50"
         [class]="talking() ? 'bg-rose-600 text-white animate-pulse' : 'hover:bg-white/10 text-slate-300'" [title]="talking() ? 'Skończ mówić' : 'Mów przez głośnik kamery'">
         <mat-icon class="text-lg !w-5 !h-5">{{ talking() ? 'mic' : 'mic_none' }}</mat-icon>
         <span class="hidden sm:inline">{{ talking() ? 'Mówisz…' : 'Mów' }}</span>
       </button>
+      }
       @if (error(); as e) { <span class="text-[11px] text-amber-300 max-w-[14rem] truncate" [title]="e">{{ e }}</span> }
       @if (state() === 'connecting') { <span class="text-[11px] text-slate-400">łączę…</span> }
     </div>
@@ -38,6 +42,8 @@ export class CameraAudio implements OnDestroy {
   private readonly http = inject(HttpClient);
   private readonly browser = isPlatformBrowser(inject(PLATFORM_ID));
   readonly cameraId = input.required<string>();
+  /** Pokaż „Mów” (kamera odtwarza dźwięk z WebRTC). */
+  readonly talk = input<boolean>(false);
 
   readonly state = signal<State>('idle');
   readonly listening = signal(false);
@@ -105,7 +111,7 @@ export class CameraAudio implements OnDestroy {
     const pc = new RTCPeerConnection();
     this.pc = pc;
     pc.addTransceiver('video', { direction: 'recvonly' });
-    const tx = pc.addTransceiver('audio', { direction: 'sendrecv' });
+    const tx = pc.addTransceiver('audio', { direction: this.talk() ? 'sendrecv' : 'recvonly' });
     this.sender = tx.sender;
     this.audio = new Audio();
     this.audio.autoplay = true;
