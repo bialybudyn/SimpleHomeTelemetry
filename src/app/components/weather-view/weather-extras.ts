@@ -1121,16 +1121,12 @@ export class WeatherExtras implements OnDestroy {
     if (!L || !this.map) return;
     this.baseLayer?.remove();
     const dark = this.baseMap() === 'dark';
-    this.baseLayer = L.tileLayer(
-      dark ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png' : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-      {
-        maxZoom: 18,
-        subdomains: 'abcd',
-        attribution:
-          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' + (dark ? ' &copy; <a href="https://carto.com/attributions">CARTO</a>' : '') +
-          ' · dane: IMGW-PIB · Open-Meteo · GIOŚ',
-      },
-    ).addTo(this.map);
+    // Ciemny podkład = kafelki OpenStreetMap odwrócone filtrem CSS (CARTO wymaga już klucza API).
+    this.baseLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      className: dark ? 'osm-dark' : '',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · dane: IMGW-PIB · Open-Meteo · GIOŚ',
+    }).addTo(this.map);
     this.baseLayer.bringToBack();
     this.map.getContainer().style.background = dark ? '#0b1220' : '#aad3df';
   }

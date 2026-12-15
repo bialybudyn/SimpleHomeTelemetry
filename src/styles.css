@@ -96,3 +96,8 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #334155;
 }
+
+/* Ciemny podkład mapy pogodowej: odwrócone kafelki OpenStreetMap (granatowe morza, ciemny ląd, jasne napisy). */
+.leaflet-tile-pane .osm-dark {
+  filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.85) saturate(0.6);
+}
