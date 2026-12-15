@@ -27,10 +27,11 @@ import { Chart, ChartDataset, registerables } from 'chart.js';
 import { CollapsibleSection } from '../collapsible-section/collapsible-section';
 import { WeatherExtras } from './weather-extras';
 
+import { HomeAlerts } from './home-alerts';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-weather-view',
-  imports: [Icon, CollapsibleSection, WeatherExtras],
+  imports: [Icon, CollapsibleSection, WeatherExtras, HomeAlerts],
   template: `
     <div class="space-y-6">
 
@@ -52,6 +53,9 @@ import { WeatherExtras } from './weather-extras';
           ostrzeżenia, prognoza modelu COSMO, radar opadów i normy klimatyczne — zestawione z czujnikami Twojego domu.
         </p>
       </app-collapsible-section>
+
+      <!-- 1b. OSTRZEŻENIA IMGW DLA POWIATU DOMU -->
+      <app-home-alerts />
 
       <!-- 2. PASEK OSTRZEŻEŃ METEO & HYDRO DLA POLSKI / REGIONU -->
       @if (totalWarningsCount() > 0) {

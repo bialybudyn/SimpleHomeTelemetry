@@ -15,6 +15,7 @@ import type { Automation, AutomationAction, AutomationLocation } from '../../app
 import { BUTTON_ACTION_LABELS, DEFAULT_AUTOMATION_LOCATION } from '../../app/models/automation.models';
 import { compareOp, evalConditionGroup, scheduleMatches, type EvalContext } from './engine';
 import { sunTimes } from './sun';
+import type { WeatherAlert } from '../../app/models/weather-alerts.models';
 
 const TICK_MS = 20_000;
 const DEFAULT_COOLDOWN_SEC = 30;
@@ -179,26 +180,59 @@ export class RulesService {
     }
   }
 
+  // --- ostrzeżenia IMGW ---
+  /** Dostawca wstawki {ostrzezenia} (aktualne ostrzeżenia dla powiatu). */
+  warningsText: (() => string) | null = null;
+
+  onWeatherAlert(w: WeatherAlert, sentence: string): void {
+    const norm = (s: string) => s.toLocaleLowerCase('pl-PL');
+    for (const a of this.automations) {
+      const t = a.trigger;
+      if (!a.enabled || t.kind !== 'weather_warning' || w.level < t.minLevel) continue;
+      if (t.match && !norm(w.event).includes(norm(t.match))) continue;
+      void this.fire(a, `ostrzeżenie IMGW: ${w.event} (${w.level}°)`, {
+        ostrzezenie: sentence,
+        zjawisko: w.event,
+        stopien: String(w.level),
+        od: w.from.slice(0, 16),
+        do: w.to.slice(0, 16),
+        tresc: w.text,
+      });
+    }
+  }
+
+  /** Podstawia {wstawki} w tekście (nieznane zostają bez zmian). */
+  expand(text: string, vars: Record<string, string> = {}): string {
+    const now = new Date();
+    return text.replace(/\{([a-z]+)\}/g, (m, k: string) => {
+      if (k in vars) return vars[k];
+      if (k === 'godzina') return now.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+      if (k === 'data') return now.toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' });
+      if (k === 'ostrzezenia') return this.warningsText?.() ?? 'Ostrzeżenia IMGW są niedostępne.';
+      return m;
+    });
+  }
+
   // --- odpalenie: cooldown → warunki → akcje ---
-  async fire(a: Automation, reason: string): Promise<void> {
+  async fire(a: Automation, reason: string, vars: Record<string, string> = {}): Promise<void> {
     const now = Date.now();
-    // Przycisk: każde kliknięcie ma działać — domyślnie tylko 1 s (Zigbee czasem dubluje wiadomość)
-    const cd = (a.cooldownSec ?? (a.trigger.kind === 'button' ? 1 : DEFAULT_COOLDOWN_SEC)) * 1000;
+    // Przycisk i ostrzeżenie: każde zdarzenie ma działać — domyślnie tylko 1 s (Zigbee czasem dubluje wiadomość)
+    const cd = (a.cooldownSec ?? (a.trigger.kind === 'button' || a.trigger.kind === 'weather_warning' ? 1 : DEFAULT_COOLDOWN_SEC)) * 1000;
     if (now - (this.lastFired.get(a.id) ?? 0) < cd) return;
     if (!evalConditionGroup(a.conditions, this.ctx())) return;
     this.lastFired.set(a.id, now);
-    const result = await this.runActions(a);
+    const result = await this.runActions(a, vars);
     a.lastRun = new Date().toISOString();
     a.lastResult = `${reason} → ${result}`;
     this.persist();
     this.events.broadcast({ type: 'automation_ran', id: a.id, name: a.name, result: a.lastResult, timestamp: a.lastRun });
   }
 
-  private async runActions(a: Automation): Promise<string> {
+  private async runActions(a: Automation, vars: Record<string, string> = {}): Promise<string> {
     const parts: string[] = [];
     for (const act of a.actions) {
       try {
-        parts.push(await this.runAction(act));
+        parts.push(await this.runAction(act, vars));
       } catch (e) {
         parts.push(`błąd: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -206,10 +240,11 @@ export class RulesService {
     return parts.join('; ') || 'brak akcji';
   }
 
-  private async runAction(act: AutomationAction): Promise<string> {
+  private async runAction(act: AutomationAction, vars: Record<string, string> = {}): Promise<string> {
     if (act.kind === 'notification') {
-      this.notifier.system('automation', act.level, act.subject, act.message);
-      return `powiadomienie "${act.subject}"`;
+      const subject = this.expand(act.subject, vars);
+      this.notifier.system('automation', act.level, subject, this.expand(act.message, vars));
+      return `powiadomienie "${subject}"`;
     }
     if (act.kind === 'cctv_ptz') {
       if (!this.cctvPtz) return 'obrót kamer niedostępny';
@@ -217,7 +252,7 @@ export class RulesService {
     }
     if (act.kind === 'announce') {
       if (!this.announce) return 'komunikaty głosowe niedostępne';
-      return this.announce(act);
+      return this.announce({ ...act, text: this.expand(act.text, vars) });
     }
     const dev = this.registry.get(act.deviceId);
     if (!dev) return `urządzenie ${act.deviceId} nieznane`;

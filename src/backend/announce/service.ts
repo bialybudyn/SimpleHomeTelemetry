@@ -152,6 +152,17 @@ export class Announcer {
     return { targets: ids };
   }
 
+  /** Ostrzeżenie (np. IMGW) → komunikat na wybranych TV; w ciszy nocnej tylko pilne. */
+  sayAlert(text: string, title: string, urgent = false): void {
+    const s = this.settings();
+    if (!s.targets.length) return;
+    if (!urgent && s.quiet_from && s.quiet_to && inAlarmHours(s.quiet_from, s.quiet_to, this.now())) return;
+    void this.say(text.slice(0, MAX_TEXT), { title }).catch((err) => {
+      this.lastError = err instanceof Error ? err.message : String(err);
+      console.warn(`[ANNOUNCE] Ostrzeżenie na telewizorze nieudane: ${this.lastError}`);
+    });
+  }
+
   /** Alarm panelu → komunikat (gdy włączone, poza ciszą nocną, bez powtórek co chwilę). */
   onAlarm(dev: Pick<Device, 'ieee_address' | 'friendly_name'>, message: string): void {
     const s = this.settings();

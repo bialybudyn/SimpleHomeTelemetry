@@ -11,7 +11,7 @@ import type {
   AutomationOp,
   InverterMetric,
 } from '../../models/automation.models';
-import { BUTTON_ACTION_LABELS } from '../../models/automation.models';
+import { BUTTON_ACTION_LABELS, TEXT_VARS } from '../../models/automation.models';
 import type { Device } from '../../models/telemetry.models';
 import type { FireplaceMode, HeatingController, HeatingStatus } from '../../models/heating.models';
 import { ACTION_LABELS, MODE_LABELS, type SwitchLink } from '../../models/switch-link.models';
@@ -187,6 +187,7 @@ function newDraft(): Automation {
                 <option value="sun">Wschód / zachód słońca</option>
                 <option value="inverter">Falownik / PV</option>
                 <option value="button">Kliknięcie przycisku</option>
+                <option value="weather_warning">Ostrzeżenie IMGW (burza, upał…)</option>
               </select>
               @switch (d.trigger.kind) {
                 @case ('button') {
@@ -244,6 +245,21 @@ function newDraft(): Automation {
                     </select>
                     <input type="number" class="field !w-24" [value]="anyTrig().offsetMin ?? 0" (input)="patchTrig({ offsetMin: num($event) })" />
                     <span class="text-[11px] text-slate-500">minut przesunięcia (− wcześniej, + później)</span>
+                  </div>
+                }
+                @case ('weather_warning') {
+                  <div class="space-y-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="text-[11px] text-slate-400">od stopnia</span>
+                      <select class="field !w-auto" [value]="anyTrig().minLevel" (change)="patchTrig({ minLevel: num($event) })">
+                        <option value="1">1 (żółte)</option>
+                        <option value="2">2 (pomarańczowe)</option>
+                        <option value="3">3 (czerwone)</option>
+                      </select>
+                      <input class="field flex-1 min-w-[10rem]" maxlength="40" [value]="anyTrig().match ?? ''" (input)="patchTrig({ match: val($event) })"
+                        placeholder="tylko zjawisko, np. burz (puste = każde)" aria-label="Zjawisko" />
+                    </div>
+                    <span class="text-[11px] text-slate-500 block">Każde nowe ostrzeżenie IMGW dla powiatu wybranego w Pogoda → Ostrzeżenia dla domu. W treści komunikatu użyj {{ '{' }}ostrzezenie{{ '}' }}.</span>
                   </div>
                 }
                 @case ('inverter') {
@@ -314,7 +330,11 @@ function newDraft(): Automation {
                   @if (act.kind === 'announce') {
                     <input class="field flex-1 min-w-[12rem]" maxlength="400" [value]="anyA(act).text ?? ''" (input)="patchAct($index, { text: val($event) })"
                       placeholder="Np. Pranie skończone" aria-label="Treść komunikatu" />
-                    <span class="text-[11px] text-slate-500 basis-full">Mówi na telewizorach wybranych w Urządzenia Wi-Fi → Telewizory → Komunikaty głosowe.</span>
+                    <span class="text-[11px] text-slate-500 basis-full">Mówi na telewizorach wybranych w Urządzenia Wi-Fi → Telewizory → Komunikaty głosowe. Wstawki:
+                      @for (tv of textVars(d.trigger.kind); track tv.v) {
+                        <button type="button" class="text-fuchsia-300 hover:text-fuchsia-200 cursor-pointer mr-1" [title]="tv.label" (click)="patchAct($index, { text: ((anyA(act).text ?? '') + ' ' + tv.v).trim() })">{{ tv.v }}</button>
+                      }
+                    </span>
                   } @else if (act.kind === 'cctv_ptz') {
                     <select class="field !w-auto" [value]="anyA(act).cameraId" (change)="setPtzCamera($index, val($event))" aria-label="Kamera">
                       <option value="">— kamera —</option>
@@ -520,11 +540,17 @@ export class AutomationsView {
     });
   }
 
+  /** Wstawki do treści komunikatu (te z ostrzeżenia tylko przy wyzwalaczu IMGW). */
+  textVars(kind: string) {
+    return TEXT_VARS.filter((v) => !v.warningOnly || kind === 'weather_warning');
+  }
+
   triggerSummary(a: Automation): string {
     const t = a.trigger;
     if (t.kind === 'button') return `${this.deviceName(t.deviceId)}: ${this.actionName(t.action)}`;
     if (t.kind === 'device_state') return `${this.deviceName(t.deviceId)}: ${t.attribute} ${t.op}${t.op === 'changed' ? '' : ' ' + t.value}`;
     if (t.kind === 'schedule') return `o ${t.time}${t.days.length ? ' (' + t.days.map((d) => DAYS.find((x) => x.v === d)?.l).join(',') + ')' : ' codziennie'}`;
+    if (t.kind === 'weather_warning') return `ostrzeżenie IMGW od ${t.minLevel}°${t.match ? ` („${t.match}”)` : ''}`;
     if (t.kind === 'sun') return `${t.event === 'sunrise' ? 'wschód' : 'zachód'} słońca${t.offsetMin ? (t.offsetMin > 0 ? ' +' : ' ') + t.offsetMin + ' min' : ''}`;
     return `falownik: ${METRICS.find((m) => m.v === t.metric)?.label} ${t.op}${t.op === 'changed' ? '' : ' ' + t.value}`;
   }
@@ -546,13 +572,16 @@ export class AutomationsView {
     this.set((d) => {
       // Przycisk ma reagować na każde kliknięcie — 30 s przerwy gubiłoby kolejne
       if (kind === 'button' && (d.cooldownSec ?? 30) >= 30) d.cooldownSec = 1;
-      else if (kind !== 'button' && d.cooldownSec === 1) d.cooldownSec = 30;
+      else if (kind !== 'button' && kind !== 'weather_warning' && d.cooldownSec === 1) d.cooldownSec = 30;
       if (kind === 'device_state') d.trigger = { kind, deviceId: '', attribute: 'last_temperature', op: '<', value: 20 };
       else if (kind === 'schedule') d.trigger = { kind, time: '07:00', days: [] };
       else if (kind === 'sun') d.trigger = { kind, event: 'sunset', offsetMin: 0 };
       else if (kind === 'button') {
         const first = this.buttons()[0]?.ieee_address ?? '';
         d.trigger = { kind, deviceId: first, action: first ? this.buttonActions(first)[0] : 'single' };
+      } else if (kind === 'weather_warning') {
+        d.trigger = { kind, minLevel: 1, match: '' };
+        d.cooldownSec = 1;
       } else d.trigger = { kind: 'inverter', metric: 'pv_power', op: '>', value: 1000 };
     });
   }

@@ -17,7 +17,29 @@ export type AutomationTrigger =
   | { kind: 'sun'; event: 'sunrise' | 'sunset'; offsetMin: number }
   | { kind: 'inverter'; metric: InverterMetric; op: AutomationOp; value: number }
   /** Kliknięcie przycisku/pilota (np. SNZB-01P): każde kliknięcie danego rodzaju, także kilka takich samych z rzędu. */
-  | { kind: 'button'; deviceId: string; action: string };
+  | { kind: 'button'; deviceId: string; action: string }
+  /**
+   * Nowe ostrzeżenie IMGW dla powiatu domu (ustawienia: Pogoda → Ostrzeżenia), od danego stopnia.
+   * match: tylko zjawiska zawierające ten tekst (np. „burz”); puste = każde.
+   */
+  | { kind: 'weather_warning'; minLevel: 1 | 2 | 3; match?: string };
+
+/**
+ * Wstawki w treści komunikatu i powiadomienia z automatyzacji.
+ * Ostrzeżenie (tylko wyzwalacz „ostrzeżenie IMGW”): {zjawisko} {stopien} {od} {do} {tresc} {ostrzezenie}.
+ * Zawsze: {godzina} {data} {ostrzezenia} (wszystkie aktualne ostrzeżenia dla powiatu).
+ */
+export const TEXT_VARS: { v: string; label: string; warningOnly?: boolean }[] = [
+  { v: '{ostrzezenie}', label: 'całe ostrzeżenie (zdanie do przeczytania)', warningOnly: true },
+  { v: '{zjawisko}', label: 'nazwa zjawiska, np. Burze z gradem', warningOnly: true },
+  { v: '{stopien}', label: 'stopień ostrzeżenia', warningOnly: true },
+  { v: '{od}', label: 'od kiedy', warningOnly: true },
+  { v: '{do}', label: 'do kiedy', warningOnly: true },
+  { v: '{tresc}', label: 'opis IMGW', warningOnly: true },
+  { v: '{ostrzezenia}', label: 'wszystkie aktualne ostrzeżenia IMGW dla powiatu' },
+  { v: '{godzina}', label: 'bieżąca godzina' },
+  { v: '{data}', label: 'dzisiejsza data' },
+];
 
 /** Rodzaje kliknięć przycisków (wartości „action” z Zigbee2MQTT) z polskimi nazwami. */
 export const BUTTON_ACTION_LABELS: Record<string, string> = {
