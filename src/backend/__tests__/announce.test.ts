@@ -8,10 +8,10 @@ import { DEFAULT_ANNOUNCE } from '../../app/models/announce.models';
 import type { Device } from '../../app/models/telemetry.models';
 
 /** Udawany Chromecast: odpowiada na zapytania odbiornika i odtwarza „plik” od razu do końca. */
-function fakeCast(opts: { loadFails?: boolean } = {}) {
+function fakeCast(opts: { loadFails?: boolean; standby?: boolean } = {}) {
   const sent: { ns: string; dest: string; data: Record<string, unknown> }[] = [];
   const framer = new CastFramer();
-  let volume = 0.7;
+  let volume = opts.standby ? 0 : 0.7;
   const socket = Object.assign(new EventEmitter(), {
     localAddress: '10.0.0.5',
     destroy() {
@@ -25,7 +25,7 @@ function fakeCast(opts: { loadFails?: boolean } = {}) {
         const rid = m.data['requestId'];
         const type = m.data['type'];
         const app = { appId: 'CC1AD845', sessionId: 'sess-1', transportId: 'web-7' };
-        if (type === 'GET_STATUS') reply(m.namespace, { type: 'RECEIVER_STATUS', requestId: rid, status: { volume: { level: volume, muted: false } } });
+        if (type === 'GET_STATUS') reply(m.namespace, { type: 'RECEIVER_STATUS', requestId: rid, status: { isStandBy: opts.standby === true, volume: { level: volume, muted: false } } });
         if (type === 'SET_VOLUME') {
           volume = (m.data['volume'] as { level: number }).level;
           reply(m.namespace, { type: 'RECEIVER_STATUS', requestId: rid, status: { volume: { level: volume } } });
@@ -84,6 +84,28 @@ describe('Komunikaty głosowe na telewizorze (Chromecast)', () => {
     expect(load.data['media']).toMatchObject({ contentId: 'http://10.0.0.5:8099/m/x.mp3', metadata: { title: 'Alarm', subtitle: 'Drzwi otwarte' } });
     expect(fake.sent.filter((m) => m.data['type'] === 'SET_VOLUME').map((m) => (m.data['volume'] as { level: number }).level)).toEqual([0.4, 0.7]);
     expect(fake.volume()).toBe(0.7);
+  });
+
+  it('telewizor w czuwaniu: głośność 0 nie jest „przywracana”, a telewizor wraca do czuwania', async () => {
+    db = new Db(':memory:');
+    const fake = fakeCast({ standby: true });
+    const devices = [tv({ state: 'OFF' })];
+    const commands: Record<string, unknown>[] = [];
+    const a = new Announcer(
+      db,
+      {
+        byDriver: () => devices,
+        get: () => devices[0],
+        driverFor: () => ({ sendCommand: async (_d: Device, c: Record<string, unknown>) => (commands.push(c), { success: true, message: '' }) }) as never,
+      },
+      { synth: async () => Buffer.from('mp3'), voices: () => [], available: () => true },
+      { port: 8099, publish: async () => '/m/a.mp3' },
+      { castConnect: fake.connect, probe: async () => true },
+    );
+    a.setSettings({ targets: ['tv1'], volume: 40 });
+    await a.say('Test', { wait: true });
+    expect(fake.sent.filter((m) => m.data['type'] === 'SET_VOLUME').map((m) => (m.data['volume'] as { level: number }).level)).toEqual([0.4]);
+    expect(commands).toEqual([{ state: 'OFF' }]);
   });
 
   it('telewizor nie pobrał pliku → czytelny błąd, odbiornik i tak zamknięty', async () => {

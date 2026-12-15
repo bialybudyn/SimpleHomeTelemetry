@@ -170,9 +170,13 @@ export class CastSession extends EventEmitter {
    * Odtwarza plik audio z napisem w domyślnym odbiorniku i czeka na koniec. Po komunikacie zamyka
    * odbiornik (telewizor wraca do poprzedniej aplikacji) i przywraca głośność.
    */
-  async play(media: CastMedia): Promise<void> {
+  async play(media: CastMedia): Promise<{ wasStandby: boolean }> {
     const status = await this.request('receiver-0', NS_RECEIVER, { type: 'GET_STATUS' });
-    const prevVolume = ((status['status'] as Record<string, unknown> | undefined)?.['volume'] as { level?: number; muted?: boolean } | undefined) ?? {};
+    const st0 = (status['status'] as Record<string, unknown> | undefined) ?? {};
+    const prevVolume = (st0['volume'] as { level?: number; muted?: boolean } | undefined) ?? {};
+    // Telewizor w czuwaniu zgłasza głośność 0 — tej „głośności” nie przywracamy (wyciszyłoby telewizor)
+    const wasStandby = st0['isStandBy'] === true;
+    const restore = !wasStandby && typeof prevVolume.level === 'number' && prevVolume.level > 0;
     if (media.volume !== undefined) {
       await this.request('receiver-0', NS_RECEIVER, { type: 'SET_VOLUME', volume: { level: Math.max(0, Math.min(1, media.volume)), muted: false } }).catch(() => undefined);
     }
@@ -216,9 +220,10 @@ export class CastSession extends EventEmitter {
       });
       if (res['type'] === 'LOAD_FAILED' || res['type'] === 'INVALID_REQUEST') throw new CastError('Telewizor nie mógł pobrać komunikatu z serwera (port dla telewizora zablokowany?).');
       await done;
+      return { wasStandby };
     } finally {
       if (sessionId) await this.request('receiver-0', NS_RECEIVER, { type: 'STOP', sessionId }, 5000).catch(() => undefined);
-      if (media.volume !== undefined && typeof prevVolume.level === 'number') {
+      if (media.volume !== undefined && restore) {
         await this.request('receiver-0', NS_RECEIVER, { type: 'SET_VOLUME', volume: { level: prevVolume.level, muted: prevVolume.muted ?? false } }, 5000).catch(() => undefined);
       }
     }

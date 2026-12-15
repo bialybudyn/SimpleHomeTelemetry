@@ -83,7 +83,7 @@ export class Announcer {
 
   constructor(
     private readonly db: Db,
-    private readonly registry: Pick<DeviceRegistry, 'byDriver' | 'get'>,
+    private readonly registry: Pick<DeviceRegistry, 'byDriver' | 'get'> & Partial<Pick<DeviceRegistry, 'driverFor'>>,
     private readonly tts: Pick<Tts, 'synth' | 'voices' | 'available'>,
     private readonly media: Pick<MediaServer, 'publish' | 'port'>,
     private readonly opts: AnnouncerOptions = {},
@@ -184,7 +184,9 @@ export class Announcer {
     try {
       if (!dev?.ip_address) throw new AnnounceError('Telewizor nie ma adresu IP.');
       let ok = await this.probe(dev.ip_address);
+      let wokeByWol = false;
       if (!ok && s.wake && dev.mac_address) {
+        wokeByWol = true;
         await this.wake(dev.mac_address, dev.ip_address);
         const until = Date.now() + (this.opts.wakeWaitMs ?? 25_000);
         while (!ok && Date.now() < until) {
@@ -200,7 +202,7 @@ export class Announcer {
         const local = session.localAddress?.replace(/^::ffff:/, '');
         if (!local) throw new AnnounceError('Nie znam adresu serwera w sieci telewizora.');
         const path = await this.media.publish(audio, 'audio/mpeg', 'mp3');
-        await session.play({
+        const r = await session.play({
           url: `http://${local.includes(':') ? `[${local}]` : local}:${this.media.port}${path}`,
           contentType: 'audio/mpeg',
           title,
@@ -208,6 +210,11 @@ export class Announcer {
           volume: s.volume === null ? undefined : s.volume / 100,
           maxMs: 15_000 + text.length * 150,
         });
+        // Telewizor był wyłączony: po komunikacie wraca do czuwania
+        if (r.wasStandby || wokeByWol) {
+          const driver = this.registry.driverFor?.(dev);
+          await driver?.sendCommand(dev, { state: 'OFF' }).catch(() => undefined);
+        }
       } finally {
         session.close();
       }
