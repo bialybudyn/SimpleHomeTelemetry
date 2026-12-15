@@ -1,7 +1,9 @@
 import type { Notifier } from '../notifications';
 import type { Device } from '../../app/models/telemetry.models';
 import { OnvifPtz, targetFromRtsp, type OnvifEvent } from './onvif';
-import type { CameraConfig, CctvService } from './service';
+import { alarmSchedule, type CameraConfig, type CctvService } from './service';
+import { scheduleActive } from './schedule';
+import { DEFAULT_AUTOMATION_LOCATION, type AutomationLocation } from '../../app/models/automation.models';
 import type { VendorDetection } from '../../app/models/cctv-vendor.models';
 import type { VendorCamera } from './vendor-camera';
 
@@ -75,6 +77,8 @@ export interface PersonAlarmOptions {
   onDetect?: (cameraId: string, kind: DetectKind) => void;
   /** Klient API producenta (Hikvision/Hanwha) — zdarzenia z jego strumienia zamiast ONVIF. */
   vendorClient?: (cam: CameraConfig) => Pick<VendorCamera, 'events'> | null;
+  /** Lokalizacja do harmonogramów według słońca. */
+  location?: () => AutomationLocation;
 }
 
 interface Runner {
@@ -220,6 +224,7 @@ export class PersonAlarms {
   private readonly now: () => Date;
   private readonly onDetect: (cameraId: string, kind: DetectKind) => void;
   private readonly vendorClient: (cam: CameraConfig) => Pick<VendorCamera, 'events'> | null;
+  private readonly location: () => AutomationLocation;
 
   constructor(
     private readonly cctv: Pick<CctvService, 'configsWithSecrets' | 'snapshot'> & Partial<Pick<CctvService, 'vendorClient'>>,
@@ -236,6 +241,15 @@ export class PersonAlarms {
     this.now = options.now ?? (() => new Date());
     this.onDetect = options.onDetect ?? (() => undefined);
     this.vendorClient = options.vendorClient ?? ((cam) => this.cctv.vendorClient?.(cam) ?? null);
+    this.location = options.location ?? (() => DEFAULT_AUTOMATION_LOCATION);
+  }
+
+  /** Czuwa (alarm) albo nagrywa teraz według harmonogramów — tylko wtedy nasłuch ma sens. */
+  private needed(c: CameraConfig, now: Date): boolean {
+    if (!c.enabled) return false;
+    const loc = this.location();
+    if (c.person_alarm && scheduleActive(alarmSchedule(c), now, loc)) return true;
+    return Boolean(c.record && c.record !== 'off' && scheduleActive(c.record_schedule, now, loc));
   }
 
   start(): void {
@@ -254,7 +268,8 @@ export class PersonAlarms {
   /** Uruchamia nasłuch dla kamer z alarmem albo nagrywaniem, zatrzymuje dla pozostałych (zmiana ustawień). */
   sync(): void {
     const wanted = new Map<string, CameraConfig>();
-    for (const c of this.cctv.configsWithSecrets()) if (c.enabled && (c.person_alarm || (c.record && c.record !== 'off'))) wanted.set(c.id, c);
+    const now = this.now();
+    for (const c of this.cctv.configsWithSecrets()) if (this.needed(c, now)) wanted.set(c.id, c);
     for (const [id, w] of this.watchers) {
       const c = wanted.get(id);
       if (!c || w.key !== watchKey(c)) {
@@ -293,7 +308,7 @@ export class PersonAlarms {
     const cam = this.cctv.configsWithSecrets().find((c) => c.id === cameraId);
     if (!cam?.person_alarm) return;
     const now = this.now();
-    if (!inAlarmHours(cam.person_alarm_from, cam.person_alarm_to, now)) return;
+    if (!scheduleActive(alarmSchedule(cam), now, this.location())) return;
     const dev = { ieee_address: cameraAlarmId(cam.id), friendly_name: cam.name } as Device;
     this.notifier.alarm(dev, PERSON_ALARM_TYPE, `${DETECT_LABELS[kind]}.`);
     void this.capture(cam.id, now);

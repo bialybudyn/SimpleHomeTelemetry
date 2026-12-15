@@ -22,6 +22,8 @@ import { SonoffPanel } from './sonoff-panel';
 import { VendorPanel } from './vendor-panel';
 import type { VendorApi } from '../../models/cctv-vendor.models';
 import { RecordingsPanel } from './recordings-panel';
+import { ScheduleEditor } from './schedule-editor';
+import type { CameraSchedule, SunInfo } from '../../models/cctv-schedule.models';
 
 interface Draft {
   id: string | null;
@@ -39,8 +41,8 @@ interface Draft {
   /** API producenta: '' = brak. */
   vendor_api?: VendorApi | '';
   person_alarm?: boolean;
-  person_alarm_from?: string;
-  person_alarm_to?: string;
+  /** Harmonogram czuwania: null = całą dobę. */
+  alarm_schedule?: CameraSchedule | null;
 }
 
 /** Podpowiedź API po adresie RTSP (Hikvision /Streaming/Channels, Hanwha /profileN/media.smp). */
@@ -60,7 +62,7 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-cctv-view',
-  imports: [Icon, CctvStreamCanvas, PtzPad, SonoffPanel, VendorPanel, RecordingsPanel],
+  imports: [Icon, CctvStreamCanvas, PtzPad, SonoffPanel, VendorPanel, RecordingsPanel, ScheduleEditor],
   providers: [CctvPlayers],
   template: `
     <div class="space-y-4">
@@ -213,14 +215,9 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
                   </span>
                 </label>
                 @if (draft().person_alarm) {
-                  <div class="flex flex-wrap items-center gap-2 pl-6 text-slate-300">
-                    <span class="text-[11px] text-slate-400">Czuwanie</span>
-                    <input type="time" [value]="draft().person_alarm_from ?? ''" (input)="patch({ person_alarm_from: $any($event.target).value })" aria-label="Czuwanie od"
-                      class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white" />
-                    <span class="text-[11px] text-slate-400">do</span>
-                    <input type="time" [value]="draft().person_alarm_to ?? ''" (input)="patch({ person_alarm_to: $any($event.target).value })" aria-label="Czuwanie do"
-                      class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white" />
-                    <span class="text-[11px] text-slate-500 basis-full">Puste = całą dobę. Np. 22:00–06:00 tylko w nocy.</span>
+                  <div class="pl-6 space-y-1">
+                    <div class="text-[11px] text-slate-400">Czuwanie — kiedy kamera wykrywa i podnosi alarm</div>
+                    <app-schedule-editor [value]="draft().alarm_schedule" [sun]="sun()" verb="czuwa" (changed)="patch({ alarm_schedule: $event })" />
                   </div>
                 }
               </div>
@@ -339,7 +336,7 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
             <app-ptz-pad [cameraId]="c.id" [cameraName]="c.name" class="absolute bottom-3 right-3 sm:bottom-5 sm:right-5" />
           }
           @if (recordingsOpen()) {
-            <app-recordings-panel [cameraId]="c.id" [cameraName]="c.name" [record]="c.record ?? 'off'" [recordQuality]="c.record_quality ?? 'main'" [hasSub]="!!c.sub_url"
+            <app-recordings-panel [cameraId]="c.id" [cameraName]="c.name" [record]="c.record ?? 'off'" [schedule]="c.record_schedule" [scheduleState]="c.record_state" [sun]="sun()" [recordQuality]="c.record_quality ?? 'main'" [hasSub]="!!c.sub_url"
               (changed)="load()" (closed)="recordingsOpen.set(false)" (click)="$event.stopPropagation()" />
           }
           @if (vendorOpen() && c.vendor_api) {
@@ -373,6 +370,8 @@ export class CctvView implements OnDestroy {
   /** Okno ustawień kamery Hikvision/Hanwha (API producenta). */
   readonly vendorOpen = signal(false);
   readonly recordingsOpen = signal(false);
+  /** Dzisiejszy wschód i zachód słońca (opis harmonogramów). */
+  readonly sun = signal<SunInfo | null>(null);
   private readonly hidden = signal(false);
 
   /** Odtwarzacze strumieni: równe tempo wyświetlania mimo nierównego przychodzenia klatek. */
@@ -475,8 +474,9 @@ export class CctvView implements OnDestroy {
 
   async load(): Promise<void> {
     try {
-      const res = await firstValueFrom(this.http.get<{ cameras: Camera[] }>('/api/cctv'));
+      const res = await firstValueFrom(this.http.get<{ cameras: Camera[]; sun?: SunInfo }>('/api/cctv'));
       this.cameras.set(res.cameras);
+      this.sun.set(res.sun ?? null);
     } catch {
       this.flash('Nie udało się pobrać listy kamer.', false);
     }
@@ -495,7 +495,8 @@ export class CctvView implements OnDestroy {
   edit(c: Camera): void {
     this.draft.set({
       id: c.id, name: c.name, url: c.url, sub_url: c.sub_url, enabled: c.enabled, ptz: c.ptz, ptz_invert_pan: c.ptz_invert_pan, ptz_tilt_min: c.ptz_tilt_min ?? null, sonoff_api: c.sonoff_api, vendor_api: c.vendor_api ?? '',
-      person_alarm: c.person_alarm, person_alarm_from: c.person_alarm_from, person_alarm_to: c.person_alarm_to,
+      person_alarm: c.person_alarm,
+      alarm_schedule: c.alarm_schedule ?? (c.person_alarm_from && c.person_alarm_to ? { kind: 'hours', from: c.person_alarm_from, to: c.person_alarm_to } : null),
     });
     this.testImage.set(null);
   }
@@ -521,7 +522,8 @@ export class CctvView implements OnDestroy {
       ptz_tilt_min: d.ptz_tilt_min ?? '',
       ...(d.sonoff_password !== undefined ? { sonoff_password: d.sonoff_password } : {}),
       vendor_api: d.vendor_api ?? '',
-      person_alarm: d.person_alarm === true, person_alarm_from: d.person_alarm_from ?? '', person_alarm_to: d.person_alarm_to ?? '',
+      person_alarm: d.person_alarm === true,
+      alarm_schedule: d.alarm_schedule ?? null,
     };
     this.busy.set(true);
     try {

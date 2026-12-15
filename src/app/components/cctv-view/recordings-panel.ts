@@ -2,6 +2,8 @@ import { ChangeDetectionStrategy, Component, ElementRef, OnDestroy, OnInit, comp
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { Icon } from '../../utils/icon';
+import { ScheduleEditor } from './schedule-editor';
+import type { CameraSchedule, ScheduleState, SunInfo } from '../../models/cctv-schedule.models';
 import type {
   RecordingEvent,
   RecordingEventKind,
@@ -55,7 +57,7 @@ interface Ev extends Omit<RecordingEvent, 'at'> {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-recordings-panel',
-  imports: [Icon],
+  imports: [Icon, ScheduleEditor],
   template: `
     <div class="fixed inset-0 z-[70] bg-black/80 flex items-center justify-center p-2 sm:p-3" (click)="closed.emit()" (pointerdown)="$event.stopPropagation()">
       <div class="w-full max-w-4xl max-h-[96vh] overflow-hidden flex flex-col rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl text-slate-200" (click)="$event.stopPropagation()">
@@ -83,6 +85,18 @@ interface Ev extends Omit<RecordingEvent, 'at'> {
               </label>
             }
           </div>
+          @if (mode() !== 'off') {
+            <details class="rounded-lg border border-slate-800 p-2.5" [open]="!!sched()">
+              <summary class="cursor-pointer text-xs text-slate-300 flex items-center gap-1.5">
+                <mat-icon class="text-sm !w-4 !h-4">schedule</mat-icon> Harmonogram nagrywania
+                <span class="text-slate-500">— {{ schedSummary() }}</span>
+              </summary>
+              <div class="mt-2">
+                <app-schedule-editor [value]="sched()" [sun]="sun()" [state]="scheduleState()" verb="nagrywa" [disabled]="busy()" (changed)="setSchedule($event)" />
+                <p class="mt-1.5 text-[11px] text-slate-500">Poza harmonogramem kamera nie nagrywa i nic nie trafia na dysk. Podgląd na żywo działa zawsze.</p>
+              </div>
+            </details>
+          }
           @if (mode() !== 'off' && tl()?.error) {
             <div class="p-2 rounded-lg bg-amber-950/40 border border-amber-800/60 text-[11px] text-amber-200">Nie nagrywa: {{ tl()!.error }}</div>
           }
@@ -220,6 +234,9 @@ export class RecordingsPanel implements OnInit, OnDestroy {
   readonly record = input<Mode>('off');
   readonly recordQuality = input<'main' | 'sub'>('main');
   readonly hasSub = input<boolean>(false);
+  readonly schedule = input<CameraSchedule | undefined>(undefined);
+  readonly scheduleState = input<ScheduleState | undefined>(undefined);
+  readonly sun = input<SunInfo | null>(null);
   readonly closed = output<void>();
   readonly changed = output<void>();
 
@@ -231,7 +248,7 @@ export class RecordingsPanel implements OnInit, OnDestroy {
   readonly kinds = KINDS;
   readonly modes: { v: Mode; l: string; t: string }[] = [
     { v: 'off', l: 'wyłączone', t: 'Nie nagrywaj tej kamery' },
-    { v: 'continuous', l: 'całą dobę', t: 'Nagrywaj bez przerwy' },
+    { v: 'continuous', l: 'ciągłe', t: 'Nagrywaj bez przerwy (w godzinach harmonogramu)' },
     { v: 'events', l: 'tylko zdarzenia', t: 'Zostaw tylko minuty wokół wykrycia osoby/ruchu, czujnika i alarmów' },
   ];
   readonly zooms = [
@@ -241,6 +258,14 @@ export class RecordingsPanel implements OnInit, OnDestroy {
   ];
 
   readonly mode = signal<Mode>('off');
+  readonly sched = signal<CameraSchedule | null>(null);
+  readonly schedSummary = computed(() => {
+    const s = this.sched();
+    if (!s) return 'całą dobę';
+    const what = s.kind === 'night' ? 'od zachodu do wschodu' : s.kind === 'day' ? 'od wschodu do zachodu' : s.kind === 'hours' ? `${s.from}–${s.to}` : 'całą dobę';
+    const names = ['nd', 'pn', 'wt', 'śr', 'cz', 'pt', 'so'];
+    return s.days?.length ? `${what}, ${s.days.map((d) => names[d]).join(' ')}` : what;
+  });
   readonly quality = signal<'main' | 'sub'>('main');
   readonly day = signal(startOfDay(Date.now()));
   readonly zoom = signal(24);
@@ -302,6 +327,7 @@ export class RecordingsPanel implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.mode.set(this.record());
+    this.sched.set(this.schedule() ?? null);
     this.quality.set(this.recordQuality());
     void this.load();
     void this.loadUsage();
@@ -344,17 +370,21 @@ export class RecordingsPanel implements OnInit, OnDestroy {
     await this.saveCamera({ record: m }, () => this.mode.set(m));
   }
 
+  async setSchedule(s: CameraSchedule | null): Promise<void> {
+    await this.saveCamera({ record_schedule: s }, () => this.sched.set(s), 'Zapisano harmonogram nagrywania.');
+  }
+
   async setQuality(q: 'main' | 'sub'): Promise<void> {
     await this.saveCamera({ record_quality: q }, () => this.quality.set(q));
   }
 
-  private async saveCamera(body: Record<string, unknown>, ok: () => void): Promise<void> {
+  private async saveCamera(body: Record<string, unknown>, ok: () => void, msg?: string): Promise<void> {
     this.busy.set(true);
     try {
       await firstValueFrom(this.http.put(`/api/cctv/cameras/${encodeURIComponent(this.cameraId())}`, body));
       ok();
       this.changed.emit();
-      this.flash(this.mode() === 'off' ? 'Nagrywanie wyłączone — dotychczasowe nagrania zostają do rotacji.' : 'Zapisano. Pierwsza minuta nagrania pojawi się za chwilę.', true);
+      this.flash(msg ?? (this.mode() === 'off' ? 'Nagrywanie wyłączone — dotychczasowe nagrania zostają do rotacji.' : 'Zapisano. Pierwsza minuta nagrania pojawi się za chwilę.'), true);
       setTimeout(() => void this.load(), 3000);
     } catch (err) {
       this.flash(this.err(err), false);

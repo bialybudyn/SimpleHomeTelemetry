@@ -14,6 +14,7 @@ import type {
   RecordingUsage,
 } from '../../app/models/cctv-recording.models';
 import type { CameraConfig, CctvService } from './service';
+import { scheduleActive, scheduleLocation } from './schedule';
 
 /**
  * Nagrywanie kamer na dysk serwera. ffmpeg kopiuje obraz H.264 z RTSP bez przekodowania
@@ -171,8 +172,12 @@ export class Recorder {
 
   private wanted(): Map<string, { cam: CameraConfig; key: string; url: string }> {
     const out = new Map<string, { cam: CameraConfig; key: string; url: string }>();
+    const now = new Date(this.now());
+    const loc = scheduleLocation(this.db);
     for (const c of this.cctv.configsWithSecrets()) {
       if (!c.enabled || !c.record || c.record === 'off') continue;
+      // Poza harmonogramem nagrywania ffmpeg nie działa — nic nie trafia na dysk
+      if (!scheduleActive(c.record_schedule, now, loc)) continue;
       const url = c.record_quality === 'sub' && c.sub_url ? c.sub_url : c.url;
       out.set(c.id, { cam: c, key: url, url });
     }

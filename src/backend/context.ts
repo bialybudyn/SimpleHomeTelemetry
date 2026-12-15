@@ -11,6 +11,7 @@ import { TvDriver } from './drivers/tv/tv';
 import { Watchdog } from './watchdog';
 import { InverterService } from './inverter/service';
 import { CctvService } from './cctv/service';
+import { scheduleLocation } from './cctv/schedule';
 import { DETECT_LABELS, PersonAlarms } from './cctv/person-alarm';
 import { MotionTracker } from './cctv/motion-tracker';
 import { MotionSnapshots } from './cctv/motion-snapshots';
@@ -102,6 +103,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   });
   const personAlarms = new PersonAlarms(cctv, notifier, {
     onDetect: (id, kind) => recorder.addEvent(id, kind, DETECT_LABELS[kind]),
+    location: () => scheduleLocation(db),
   });
   const motionTracker = new MotionTracker(cctv);
   const rules = new RulesService(db, registry, notifier, events, () => inverter.live, (act) =>

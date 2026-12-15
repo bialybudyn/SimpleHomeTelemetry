@@ -3,6 +3,7 @@ import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import type { VendorApi } from '../models/cctv-vendor.models';
+import type { CameraSchedule, ScheduleState } from '../models/cctv-schedule.models';
 
 /** Kamera CCTV tak, jak widzi ją przeglądarka (adresy z ukrytym hasłem). */
 export interface CctvCamera {
@@ -22,10 +23,15 @@ export interface CctvCamera {
   sonoff_api?: boolean;
   /** API producenta (Hikvision/Hanwha): okno ustawień i wykrycia kamery. */
   vendor_api?: VendorApi;
-  /** Alarm, gdy kamera wykryje osobę; czuwanie w godzinach od–do (puste = cała doba). */
+  /** Alarm, gdy kamera wykryje osobę. Dawne godziny czuwania od–do (zastępuje je alarm_schedule). */
   person_alarm?: boolean;
   person_alarm_from?: string;
   person_alarm_to?: string;
+  /** Kiedy kamera czuwa i kiedy nagrywa (brak = całą dobę) oraz ich stan teraz (z serwera). */
+  alarm_schedule?: CameraSchedule;
+  record_schedule?: CameraSchedule;
+  alarm_state?: ScheduleState;
+  record_state?: ScheduleState;
   /** Nagrywanie na serwerze (brak = wyłączone) i strumień do nagrywania. */
   record?: 'continuous' | 'events';
   record_quality?: 'main' | 'sub';

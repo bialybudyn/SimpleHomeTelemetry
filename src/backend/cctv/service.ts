@@ -11,6 +11,8 @@ import { SonoffCamera, sanitizeSonoffPatch, type SonoffAction, type SonoffState 
 import type { PtzState } from '../../app/models/cctv-ptz.models';
 import { VENDOR_APIS, type VendorAction, type VendorApi, type VendorCamState } from '../../app/models/cctv-vendor.models';
 import { createVendorCamera, sanitizeVendorPatch, type VendorCamera } from './vendor-camera';
+import type { CameraSchedule, ScheduleState } from '../../app/models/cctv-schedule.models';
+import { sanitizeSchedule, scheduleLocation, scheduleState } from './schedule';
 
 /**
  * Podgląd kamer RTSP na żywo. Nic nie jest nagrywane: ffmpeg czyta strumień z kamery, przerabia go
@@ -49,9 +51,13 @@ export interface CameraConfig {
   vendor_api?: VendorApi;
   /** Alarm, gdy kamera sama wykryje osobę (zdarzenia ONVIF, np. PeopleDetect w Sonoff). */
   person_alarm?: boolean;
-  /** Czuwanie tylko w tych godzinach (HH:MM); oba puste = całą dobę. Przez północ też działa. */
+  /** Dawne godziny czuwania (HH:MM) — przy zapisie zamieniane na alarm_schedule. */
   person_alarm_from?: string;
   person_alarm_to?: string;
+  /** Kiedy kamera czuwa (wykrycia i alarm). Brak = całą dobę. */
+  alarm_schedule?: CameraSchedule;
+  /** Kiedy kamera nagrywa na serwer. Brak = całą dobę. */
+  record_schedule?: CameraSchedule;
   /** Śledzenie ruchu: panel wykrywa ruch w obrazie i obraca kamerę w jego stronę (człowiek, pies…). */
   track_motion?: boolean;
   track_sensitivity?: MotionSensitivity;
@@ -67,8 +73,13 @@ export interface CameraConfig {
   record_quality?: Quality;
 }
 
-/** Kamera bez haseł w adresach — tak wychodzi do przeglądarki. */
-export type PublicCamera = CameraConfig;
+/** Kamera bez haseł w adresach — tak wychodzi do przeglądarki. Plus stan harmonogramów teraz. */
+export type PublicCamera = CameraConfig & { alarm_state?: ScheduleState; record_state?: ScheduleState };
+
+/** Harmonogram czuwania: nowy albo dawne godziny od–do. */
+export function alarmSchedule(c: CameraConfig): CameraSchedule | undefined {
+  return c.alarm_schedule ?? (c.person_alarm_from && c.person_alarm_to ? { kind: 'hours', from: c.person_alarm_from, to: c.person_alarm_to } : undefined);
+}
 
 export interface StreamStatus {
   state: 'idle' | 'starting' | 'live' | 'error';
@@ -526,7 +537,16 @@ export class CctvService {
   }
 
   cameras(): PublicCamera[] {
-    return this.load().map(({ sonoff_password, ...c }) => ({ ...c, url: maskUrl(c.url), sub_url: maskUrl(c.sub_url), sonoff_api: Boolean(sonoff_password) }));
+    const now = new Date();
+    const loc = scheduleLocation(this.db);
+    return this.load().map(({ sonoff_password, ...c }) => ({
+      ...c,
+      url: maskUrl(c.url),
+      sub_url: maskUrl(c.sub_url),
+      sonoff_api: Boolean(sonoff_password),
+      alarm_state: scheduleState(alarmSchedule(c), now, loc),
+      record_state: scheduleState(c.record_schedule, now, loc),
+    }));
   }
 
   /** Konfiguracja z hasłami — tylko do użytku na serwerze (połączenia z kamerami), nigdy do przeglądarki. */
@@ -583,6 +603,16 @@ export class CctvService {
     const vendorRaw = (input as { vendor_api?: unknown }).vendor_api;
     const vendor = vendorRaw === undefined ? stored?.vendor_api : vendorRaw === null || vendorRaw === '' ? undefined : (String(vendorRaw) as VendorApi);
     if (vendor !== undefined && !VENDOR_APIS.includes(vendor)) throw new CctvValidationError('Nieznane API kamery.');
+    // Harmonogramy: brak pola = bez zmian, null = całą dobę; dawne godziny czuwania przechodzą do alarm_schedule
+    const recSched = input.record_schedule !== undefined ? sanitizeSchedule(input.record_schedule) : stored?.record_schedule;
+    const alarmSched =
+      input.alarm_schedule !== undefined
+        ? sanitizeSchedule(input.alarm_schedule)
+        : input.person_alarm_from !== undefined || input.person_alarm_to !== undefined || !stored?.alarm_schedule
+          ? from && to
+            ? { kind: 'hours' as const, from, to }
+            : undefined
+          : stored.alarm_schedule;
     return {
       id: stored?.id ?? randomUUID(),
       name,
@@ -596,7 +626,8 @@ export class CctvService {
       ...(tiltMin !== undefined ? { ptz_tilt_min: tiltMin } : {}),
       ...(sonoffPass ? { sonoff_password: sonoffPass } : {}),
       ...(vendor ? { vendor_api: vendor } : {}),
-      ...(from ? { person_alarm_from: from, person_alarm_to: to } : {}),
+      ...(alarmSched ? { alarm_schedule: alarmSched } : {}),
+      ...(recSched ? { record_schedule: recSched } : {}),
       ...(track !== undefined ? { track_motion: track } : {}),
       ...(sens ? { track_sensitivity: sens } : {}),
       ...(ret !== undefined ? { track_return_sec: ret } : {}),

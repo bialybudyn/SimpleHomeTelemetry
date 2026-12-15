@@ -3,6 +3,9 @@ import type { Backend } from '../context';
 import { CctvValidationError, MAX_CAMERAS } from '../cctv/service';
 import { DEFAULT_RETURN_SEC } from '../cctv/motion-tracker';
 import { SONOFF_ACTIONS, type SonoffAction } from '../cctv/sonoff-camera';
+import { scheduleLocation } from '../cctv/schedule';
+import { sunTimes } from '../rules/sun';
+import type { SunInfo } from '../../app/models/cctv-schedule.models';
 import { VENDOR_ACTIONS, type VendorAction } from '../../app/models/cctv-vendor.models';
 
 const AUDIT_DEVICE = { ieee_address: 'cctv', friendly_name: 'CCTV' };
@@ -18,7 +21,10 @@ export function cctvRouter(b: Backend): Router {
   };
 
   r.get('/api/cctv', (_req, res) => {
-    res.json({ cameras: cctv.cameras(), max: MAX_CAMERAS, streams: cctv.status() });
+    const loc = scheduleLocation(b.db);
+    const t = sunTimes(new Date(), loc.lat, loc.lon);
+    const sun: SunInfo = { sunrise: t.sunrise?.toISOString() ?? null, sunset: t.sunset?.toISOString() ?? null };
+    res.json({ cameras: cctv.cameras(), max: MAX_CAMERAS, streams: cctv.status(), sun });
   });
 
   r.post('/api/cctv/cameras', (req, res) => {
