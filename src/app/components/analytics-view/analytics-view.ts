@@ -7,6 +7,7 @@ import {
   effect,
   inject,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
@@ -35,6 +36,9 @@ export interface MergedBinaryEvent {
   battery: number | null;
   linkquality: number | null;
 }
+
+/** Klucz zapamiętanego wyboru czujników w Analityce. */
+const SELECTION_KEY = 'analytics.selectedSensors';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -451,12 +455,25 @@ export class AnalyticsView {
       Chart.register(...registerables);
     }
 
-    // Automatycznie zainicjuj zaznaczenie: domyślnie zaznacz wszystkie dostępne czujniki
+    // Wybór czujników zapamiętany w przeglądarce; przy pierwszej wizycie nic nie jest zaznaczone.
+    // Odtwarzany raz, po wczytaniu urządzeń (bez usuniętych). „Wyczyść” zostawia pusty wybór.
+    let restored = false;
     effect(() => {
       const devs = this.telemetry.devices();
-      if (devs.length > 0 && this.selectedIeees().length === 0) {
-        this.selectedIeees.set(devs.map((d) => d.ieee_address));
-      }
+      if (restored || devs.length === 0 || !isPlatformBrowser(this.platformId)) return;
+      restored = true;
+      try {
+        const saved = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? '[]') as unknown;
+        if (Array.isArray(saved)) {
+          const known = new Set(devs.map((d) => d.ieee_address));
+          untracked(() => this.selectedIeees.set(saved.filter((x): x is string => typeof x === 'string' && known.has(x))));
+        }
+      } catch { /* pusty wybór */ }
+    });
+    effect(() => {
+      const ieees = this.selectedIeees();
+      if (!restored || !isPlatformBrowser(this.platformId)) return;
+      try { localStorage.setItem(SELECTION_KEY, JSON.stringify(ieees)); } catch { /* bez zapamiętywania */ }
     });
 
     // Reaguj na zmiany wyboru czujników lub zakresu czasowego
