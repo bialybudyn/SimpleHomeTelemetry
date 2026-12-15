@@ -149,7 +149,7 @@ interface PointWeather {
 }
 type OverlayKind = 'temp' | 'wind' | 'isobars' | 'air' | 'gios' | 'storm' | 'clouds' | 'hydro' | 'meteo';
 
-/** Temperatura, wiatr i ciśnienie nad Europą (Open-Meteo, siatka 2° × 2,5°). */
+/** Temperatura, wiatr i ciśnienie dla całego świata (model GFS, siatka 2°; zapasowo Europa z Open-Meteo). */
 interface EuropeGridResponse {
   grid: GridMeta;
   temp: (number | null)[];
@@ -157,7 +157,7 @@ interface EuropeGridResponse {
   wind: unknown;
   updated: string;
 }
-/** Do tego przybliżenia mapa pokazuje temperaturę i wiatr całej Europy, bliżej — dokładniejszą siatkę Polski. */
+/** Do tego przybliżenia mapa pokazuje temperaturę i wiatr z siatki świata, bliżej — dokładniejszą siatkę Polski. */
 const EUROPE_MAX_ZOOM = 6;
 const BASE_KEY = 'weather.mapBase';
 const LOCK_KEY = 'weather.mapLocked';
@@ -493,6 +493,7 @@ import type { StormMapData } from '../../models/storm.models';
                 class="p-1.5 rounded-lg border cursor-pointer flex" [class]="mapLocked() ? 'border-amber-500/60 text-amber-300 bg-amber-950/40' : 'border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800'">
                 <mat-icon class="text-base !w-4 !h-4">{{ mapLocked() ? 'lock' : 'lock_open' }}</mat-icon>
               </button>
+              <button type="button" (click)="showWorld()" title="Cały świat — temperatura, ciśnienie i wiatr" class="p-1.5 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer flex"><mat-icon class="text-base !w-4 !h-4">language</mat-icon></button>
               <button type="button" (click)="showEurope()" title="Cała Europa — co nadciąga nad Polskę" class="p-1.5 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer flex"><mat-icon class="text-base !w-4 !h-4">public</mat-icon></button>
               <button type="button" (click)="showHome()" title="Okolica domu" class="p-1.5 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer flex"><mat-icon class="text-base !w-4 !h-4">home</mat-icon></button>
               <button type="button" (click)="toggleFullscreen()" [title]="fullscreen() ? 'Zamknij pełny ekran (Esc)' : 'Pełny ekran'" class="p-1.5 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer flex"><mat-icon class="text-base !w-4 !h-4">{{ fullscreen() ? 'fullscreen_exit' : 'fullscreen' }}</mat-icon></button>
@@ -508,7 +509,7 @@ import type { StormMapData } from '../../models/storm.models';
             }
             <div class="absolute top-2 right-2 z-[500] pointer-events-none px-2.5 py-1 rounded-lg bg-slate-950/80 border border-slate-700 text-[11px] text-slate-200 font-semibold flex items-center gap-1.5">
               <mat-icon class="text-sm !w-4 !h-4 text-teal-400">{{ europeView() ? 'public' : 'location_on' }}</mat-icon>
-              {{ europeView() ? 'Widok: Europa' : 'Widok: Polska' }}@if (layersUpdated(); as upd) {<span class="text-slate-400 font-normal">· dane {{ upd }}</span>}
+              {{ europeView() ? 'Widok: Europa / świat' : 'Widok: Polska' }}@if (layersUpdated(); as upd) {<span class="text-slate-400 font-normal">· dane {{ upd }}</span>}
             </div>
           </div>
           <div class="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-400">
@@ -518,7 +519,7 @@ import type { StormMapData } from '../../models/storm.models';
                 <b class="text-blue-400">W</b> wyż, <b class="text-red-400">N</b> niż — gęste izobary = silny wiatr, ostre zagięcia = fronty</span>
             }
             @if ((showTemp() || showWind()) && europeView()) {
-              <span>temperatura i wiatr: siatka Europy (przybliż, aby zobaczyć dokładną siatkę Polski)</span>
+              <span>temperatura, wiatr i ciśnienie: model GFS dla całego świata, siatka 2° (przybliż, aby zobaczyć dokładną siatkę Polski)</span>
             }
             @if (showHydro()) {
               <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-sky-500"></span>rzeka: stan normalny</span>
@@ -590,10 +591,10 @@ export class WeatherExtras implements OnDestroy {
    */
   readonly mapLocked = signal(false);
   private readonly mapZoom = signal(9);
-  /** Widok kontynentu: warstwy z siatki Europy zamiast Polski. */
+  /** Widok kontynentu/świata: warstwy z siatki globalnej zamiast Polski. */
   readonly europeView = computed(() => this.mapZoom() <= EUROPE_MAX_ZOOM);
   private readonly europe = signal<EuropeGridResponse | null>(null);
-  /** Siatka Europy w kształcie siatki temperatur Polski (do tych samych konturów). */
+  /** Siatka globalna w kształcie siatki temperatur Polski (do tych samych konturów). */
   private readonly europeTemp = computed<TempGridResponse | null>(() => {
     const eu = this.europe();
     if (!eu) return null;
@@ -1107,7 +1108,11 @@ export class WeatherExtras implements OnDestroy {
     this.map?.setView([50, 15], 4);
   }
 
-  /** Siatka Europy — tylko gdy jest potrzebna (izobary albo temperatura/wiatr przy oddalonej mapie). */
+  showWorld(): void {
+    this.map?.setView([30, 15], 2);
+  }
+
+  /** Siatka globalna — tylko gdy jest potrzebna (izobary albo temperatura/wiatr przy oddalonej mapie). */
   private ensureEurope(): void {
     if (!this.map || this.europeLoading) return;
     const need = this.showIsobars() || ((this.showTemp() || this.showWind()) && this.europeView());
@@ -1164,7 +1169,7 @@ export class WeatherExtras implements OnDestroy {
     this.baseLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 18,
       className: dark ? 'osm-dark' : '',
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · dane: IMGW-PIB · Open-Meteo · GIOŚ',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · dane: IMGW-PIB · Open-Meteo · GIOŚ · GFS: NOAA (ERDDAP PacIOOS)',
     }).addTo(this.map);
     this.baseLayer.bringToBack();
     this.map.getContainer().style.background = dark ? '#0b1220' : '#aad3df';

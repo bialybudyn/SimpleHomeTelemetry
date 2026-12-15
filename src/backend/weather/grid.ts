@@ -238,8 +238,8 @@ let europeCache: EuropeGrid | null = null;
 let europeCacheTs = 0;
 let europeInflight: Promise<EuropeGrid> | null = null;
 
-/** Pobierana tylko, gdy ktoś ogląda mapę; trzymana godzinę (551 lokalizacji to 551 zapytań w limicie Open-Meteo). */
-export async function fetchEuropeGrid(): Promise<EuropeGrid> {
+/** Zapas, gdy GFS jest niedostępny: Europa z Open-Meteo (551 lokalizacji to 551 zapytań w limicie Open-Meteo). */
+async function fetchOpenMeteoEurope(): Promise<EuropeGrid> {
   const now = Date.now();
   if (europeCache && now - europeCacheTs < EUROPE_TTL_MS) return europeCache;
   europeInflight ??= (async () => {
@@ -270,6 +270,98 @@ export async function fetchEuropeGrid(): Promise<EuropeGrid> {
     }
   })();
   return europeInflight;
+}
+
+// --- Cały świat: model GFS (NOAA) z serwera ERDDAP PacIOOS, jednym zapytaniem ---
+
+const GFS_ERDDAP = 'https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ncep_global.csv';
+/** Siatka 2° (co 4. węzeł 0,5° GFS), 80°S–84°N: poza tym odwzorowanie Mercatora i tak rozciąga bieguny w nieskończoność. */
+export const GLOBAL_GRID: GridMeta = { nx: 180, ny: 83, lonMin: -180, latMin: -80, lonStep: 2, latStep: 2 };
+
+/**
+ * CSV z ERDDAP (time, latitude, longitude, tmp2m [K], ugrd10m, vgrd10m [m/s], prmslmsl [Pa]) → siatka
+ * w układzie aplikacji: wiersze od południa, długość od −180°. Brakujące wartości to null.
+ */
+export function parseGfsCsv(csv: string, g: GridMeta = GLOBAL_GRID, updated = new Date().toISOString()): EuropeGrid {
+  const n = g.nx * g.ny;
+  const temp = new Array<number | null>(n).fill(null);
+  const pressure = new Array<number | null>(n).fill(null);
+  const speed = new Array<number | null>(n).fill(null);
+  const dir = new Array<number | null>(n).fill(null);
+  const num = (v: string): number | null => {
+    const x = Number(v);
+    return v !== '' && v !== 'NaN' && Number.isFinite(x) && Math.abs(x) < 1e8 ? x : null;
+  };
+  let filled = 0;
+  for (const line of csv.split('\n').slice(2)) {
+    const c = line.split(',');
+    if (c.length < 7) continue;
+    const lat = Number(c[1]);
+    let lon = Number(c[2]);
+    if (lon >= 180) lon -= 360;
+    const iy = Math.round((lat - g.latMin) / g.latStep);
+    const ix = Math.round((lon - g.lonMin) / g.lonStep);
+    if (iy < 0 || iy >= g.ny || ix < 0 || ix >= g.nx) continue;
+    const i = iy * g.nx + ix;
+    const t = num(c[3]);
+    const u = num(c[4]);
+    const v = num(c[5]);
+    const p = num(c[6]);
+    temp[i] = t === null ? null : Math.round((t - 273.15) * 10) / 10;
+    pressure[i] = p === null ? null : Math.round(p / 10) / 10;
+    if (u !== null && v !== null) {
+      speed[i] = Math.hypot(u, v);
+      // Kierunek meteo (skąd wieje) — velocityData odwraca go z powrotem na u/v.
+      dir[i] = ((Math.atan2(-u, -v) * 180) / Math.PI + 360) % 360;
+    }
+    filled++;
+  }
+  if (filled < n * 0.9) throw new Error(`GFS: niepełna siatka (${filled}/${n})`);
+  return { grid: g, temp, pressure, wind: velocityData(speed, dir, g, updated), updated };
+}
+
+async function fetchGfsGlobal(): Promise<EuropeGrid> {
+  const hour = new Date();
+  hour.setUTCMinutes(0, 0, 0);
+  const t = hour.toISOString().replace('.000Z', 'Z');
+  // Wiersze 84°N → 80°S co 2°, długości 0 → 358° co 2°; czas: najbliższa godzina prognozy.
+  const dims = `[(${t})][(84):4:(-80)][(0):4:(358)]`;
+  const query = ['tmp2m', 'ugrd10m', 'vgrd10m', 'prmslmsl'].map((v) => v + dims).join(',');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 60000);
+  try {
+    const res = await fetch(`${GFS_ERDDAP}?${encodeURI(query).replace(/\[/g, '%5B').replace(/\]/g, '%5D')}`, { signal: controller.signal });
+    if (!res.ok) throw new Error(`ERDDAP HTTP ${res.status}`);
+    return parseGfsCsv(await res.text());
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Siatka temperatury, ciśnienia i wiatru do widoku kontynentu/świata: GFS dla całego globu,
+ * a gdy ERDDAP nie odpowiada — Europa z Open-Meteo. Pobierana tylko, gdy ktoś ogląda mapę; trzymana godzinę.
+ */
+let globalCache: EuropeGrid | null = null;
+let globalCacheTs = 0;
+let globalInflight: Promise<EuropeGrid> | null = null;
+
+export async function fetchEuropeGrid(): Promise<EuropeGrid> {
+  if (globalCache && Date.now() - globalCacheTs < EUROPE_TTL_MS) return globalCache;
+  globalInflight ??= (async () => {
+    try {
+      globalCache = await fetchGfsGlobal();
+      globalCacheTs = Date.now();
+      return globalCache;
+    } catch (err) {
+      console.warn('[weather] GFS niedostępny, siatka Europy z Open-Meteo:', err instanceof Error ? err.message : err);
+      if (globalCache) return { ...globalCache, stale: true };
+      return fetchOpenMeteoEurope();
+    } finally {
+      globalInflight = null;
+    }
+  })();
+  return globalInflight;
 }
 
 // --- Jakość powietrza (European AQI) ---
