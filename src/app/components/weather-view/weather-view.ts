@@ -33,10 +33,10 @@ import { HomeAlerts } from './home-alerts';
   selector: 'app-weather-view',
   imports: [Icon, CollapsibleSection, WeatherExtras, HomeAlerts],
   template: `
-    <div class="space-y-6">
+    <div class="flex flex-col gap-6">
 
-      <!-- 1. NAGŁÓWEK PANELU POGODY -->
-      <app-collapsible-section sectionId="weather.header" title="Pogoda IMGW-PIB" icon="cloud" iconClass="text-cyan-400"
+      <!-- 1. NAGŁÓWEK PANELU POGODY (pierwszy), zaraz pod nim mapa sytuacyjna z app-weather-extras (order:-1) -->
+      <app-collapsible-section sectionId="weather.header" title="Pogoda IMGW-PIB" icon="cloud" iconClass="text-cyan-400" style="order:-2"
         [subtitle]="headerSubtitle()">
         <button section-actions
           type="button"
@@ -696,7 +696,7 @@ import { HomeAlerts } from './home-alerts';
       </app-collapsible-section>
 
       <!-- 8–11. PROGNOZA COSMO, RADAR, NORMY KLIMATYCZNE, MAPA STACJI -->
-      <app-weather-extras />
+      <app-weather-extras class="contents" />
 
     </div>
   `,

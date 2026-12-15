@@ -138,7 +138,7 @@ export async function fetchWindGrid(): Promise<{ data: unknown; updated: string;
     const { lats, lons, latParams, lonParams } = gridCsvParams();
     const url =
       `https://api.open-meteo.com/v1/forecast?latitude=${latParams.join(',')}` +
-      `&longitude=${lonParams.join(',')}&current=wind_speed_10m,wind_direction_10m&timezone=UTC`;
+      `&longitude=${lonParams.join(',')}&current=wind_speed_10m,wind_direction_10m&wind_speed_unit=ms&timezone=UTC`;
     const raw = await openMeteoJson(url);
     const arr = (Array.isArray(raw) ? raw : [raw]) as Array<{ current?: { wind_speed_10m?: number; wind_direction_10m?: number } }>;
 
@@ -190,6 +190,86 @@ export async function fetchWindGrid(): Promise<{ data: unknown; updated: string;
     if (windCache) return { ...windCache, stale: true };
     throw err;
   }
+}
+
+// --- Europa: temperatura, wiatr i ciśnienie (izobary) jedną siatką ---
+
+/** Siatka nad Europą (35–71°N, 12,5°W–42,5°E), 2° × 2,5° = 437 punktów. Pole ciśnienia jest gładkie, więc to wystarcza na izobary. */
+export const EUROPE_GRID: GridMeta = { nx: 23, ny: 19, lonMin: -12.5, latMin: 35, lonStep: 2.5, latStep: 2 };
+const EUROPE_TTL_MS = 60 * 60 * 1000;
+
+export interface EuropeGrid {
+  grid: GridMeta;
+  /** Wartości w kolejności: szerokość rosnąco, w wierszu długość rosnąco (jak siatka Polski). */
+  temp: (number | null)[];
+  pressure: (number | null)[];
+  /** Wiatr w formacie leaflet-velocity (m/s). */
+  wind: unknown;
+  updated: string;
+  stale?: boolean;
+}
+
+/** Składowe u/v z prędkości i kierunku meteo (skąd wieje) w formacie leaflet-velocity: wiersze od północy. */
+export function velocityData(speed: (number | null)[], dir: (number | null)[], g: GridMeta, refTime: string): unknown {
+  const { nx, ny } = g;
+  const u = new Array<number>(nx * ny).fill(0);
+  const v = new Array<number>(nx * ny).fill(0);
+  for (let iLat = 0; iLat < ny; iLat++) {
+    for (let iLon = 0; iLon < nx; iLon++) {
+      const i = iLat * nx + iLon;
+      const sp = speed[i] ?? 0;
+      const rad = ((dir[i] ?? 0) * Math.PI) / 180;
+      const idx = (ny - 1 - iLat) * nx + iLon;
+      u[idx] = Math.round(-sp * Math.sin(rad) * 100) / 100;
+      v[idx] = Math.round(-sp * Math.cos(rad) * 100) / 100;
+    }
+  }
+  const header = {
+    nx, ny, lo1: g.lonMin, lo2: g.lonMin + (nx - 1) * g.lonStep, la1: g.latMin + (ny - 1) * g.latStep, la2: g.latMin,
+    dx: g.lonStep, dy: g.latStep, refTime, forecastTime: 0,
+  };
+  return [
+    { header: { ...header, parameterCategory: 2, parameterNumber: 2, parameterNumberName: 'eastward_wind', parameterUnit: 'm.s-1' }, data: u },
+    { header: { ...header, parameterCategory: 2, parameterNumber: 3, parameterNumberName: 'northward_wind', parameterUnit: 'm.s-1' }, data: v },
+  ];
+}
+
+let europeCache: EuropeGrid | null = null;
+let europeCacheTs = 0;
+let europeInflight: Promise<EuropeGrid> | null = null;
+
+/** Pobierana tylko, gdy ktoś ogląda mapę; trzymana godzinę (437 lokalizacji to 437 zapytań w limicie Open-Meteo). */
+export async function fetchEuropeGrid(): Promise<EuropeGrid> {
+  const now = Date.now();
+  if (europeCache && now - europeCacheTs < EUROPE_TTL_MS) return europeCache;
+  europeInflight ??= (async () => {
+    try {
+      const g = EUROPE_GRID;
+      const la: number[] = [];
+      const lo: number[] = [];
+      for (let y = 0; y < g.ny; y++) for (let x = 0; x < g.nx; x++) { la.push(g.latMin + y * g.latStep); lo.push(g.lonMin + x * g.lonStep); }
+      const url =
+        `https://api.open-meteo.com/v1/forecast?latitude=${la.join(',')}&longitude=${lo.join(',')}` +
+        `&current=temperature_2m,pressure_msl,wind_speed_10m,wind_direction_10m&wind_speed_unit=ms&timezone=UTC`;
+      const raw = await openMeteoJson(url, 30000);
+      const arr = (Array.isArray(raw) ? raw : [raw]) as Array<{ current?: Record<string, unknown> }>;
+      const pick = (k: string): (number | null)[] =>
+        la.map((_, i) => { const v = arr[i]?.current?.[k]; return typeof v === 'number' ? Math.round(v * 10) / 10 : null; });
+      const updated = new Date().toISOString();
+      europeCache = {
+        grid: g, temp: pick('temperature_2m'), pressure: pick('pressure_msl'),
+        wind: velocityData(pick('wind_speed_10m'), pick('wind_direction_10m'), g, updated), updated,
+      };
+      europeCacheTs = Date.now();
+      return europeCache;
+    } catch (err) {
+      if (europeCache) return { ...europeCache, stale: true };
+      throw err;
+    } finally {
+      europeInflight = null;
+    }
+  })();
+  return europeInflight;
 }
 
 // --- Jakość powietrza (European AQI) ---

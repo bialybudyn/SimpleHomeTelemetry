@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
+  HostListener,
   OnDestroy,
   PLATFORM_ID,
   computed,
@@ -146,7 +147,20 @@ interface PointWeather {
   pm25: number | null;
   pm10: number | null;
 }
-type OverlayKind = 'temp' | 'wind' | 'air' | 'gios' | 'storm' | 'clouds' | 'hydro';
+type OverlayKind = 'temp' | 'wind' | 'isobars' | 'air' | 'gios' | 'storm' | 'clouds' | 'hydro' | 'meteo';
+
+/** Temperatura, wiatr i ciśnienie nad Europą (Open-Meteo, siatka 2° × 2,5°). */
+interface EuropeGridResponse {
+  grid: GridMeta;
+  temp: (number | null)[];
+  pressure: (number | null)[];
+  wind: unknown;
+  updated: string;
+}
+/** Do tego przybliżenia mapa pokazuje temperaturę i wiatr całej Europy, bliżej — dokładniejszą siatkę Polski. */
+const EUROPE_MAX_ZOOM = 6;
+const BASE_KEY = 'weather.mapBase';
+type BaseMap = 'dark' | 'light';
 
 /** Publiczny WMS EUMETSAT (satelity MTG/MSG): wyładowania, komórki burzowe i chmury nad całą Europą. */
 const EUMETSAT_WMS = 'https://view.eumetsat.int/geoserver/wms';
@@ -253,7 +267,8 @@ import type { StormMapData } from '../../models/storm.models';
   selector: 'app-weather-extras',
   imports: [Icon, CollapsibleSection],
   template: `
-    <div class="space-y-6">
+    <!-- display: contents — sekcje są elementami flex-kolumny zakładki, więc mapa może stanąć na górze (order) -->
+    <div class="contents">
       <!-- 8. PROGNOZA COSMO -->
       <app-collapsible-section sectionId="weather.forecast" title="Prognoza IMGW (model COSMO 2,8 km)" icon="insights" iconClass="text-violet-400"
         [subtitle]="forecastSubtitle()" (toggled)="$event && redrawForecast()">
@@ -447,51 +462,70 @@ import type { StormMapData } from '../../models/storm.models';
         }
       </app-collapsible-section>
 
-      <!-- 11. MAPA POGODOWA -->
-      <app-collapsible-section sectionId="weather.map" title="Mapa pogodowa IMGW" icon="map" iconClass="text-teal-400"
-        subtitle="Burze i wyładowania w Europie, chmury i fronty, heatmapa temperatury, wiatr, jakość powietrza i stacje wokół domu" (toggled)="onMapToggled($event)">
-        <div class="space-y-2">
-          <!-- Przełączniki warstw -->
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-0.5">Warstwy:</span>
-            @for (layer of layerButtons; track layer.kind) {
-              <button type="button" (click)="toggleLayer(layer.kind)"
-                class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer"
-                [class]="isLayerOn(layer.kind) ? layer.onClass : 'bg-slate-950 border-slate-800 text-slate-400'">
-                <mat-icon class="text-sm !w-4 !h-4">{{ layer.icon }}</mat-icon>
-                <span>{{ layer.label }}</span>
-              </button>
+      <!-- 11. MAPA POGODOWA — centrum sytuacyjne, wyświetlana na górze zakładki (order) -->
+      <app-collapsible-section sectionId="weather.map" title="Centrum pogodowe — mapa sytuacyjna" icon="satellite_alt" iconClass="text-teal-400" style="order:-1"
+        subtitle="Burze i wyładowania w Europie, fronty, izobary, temperatura, wiatr, jakość powietrza i stacje" (toggled)="onMapToggled($event)">
+        <div class="space-y-2" [class]="fullscreen() ? 'fixed inset-0 z-[2000] bg-slate-950 p-3 flex flex-col gap-2 space-y-0' : ''">
+          <!-- Pasek narzędzi: grupy warstw + podkład, widok, pełny ekran -->
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+            @for (grp of layerGroups; track grp.name) {
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">{{ grp.name }}</span>
+                @for (layer of grp.layers; track layer.kind) {
+                  <button type="button" (click)="toggleLayer(layer.kind)" [attr.aria-pressed]="isLayerOn(layer.kind)"
+                    class="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer"
+                    [class]="isLayerOn(layer.kind) ? layer.onClass : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'">
+                    <mat-icon class="text-sm !w-4 !h-4">{{ layer.icon }}</mat-icon>{{ layer.label }}
+                  </button>
+                }
+              </div>
             }
+            <div class="ml-auto flex items-center gap-1.5">
+              <div class="flex rounded-lg border border-slate-700 overflow-hidden text-[11px] font-semibold">
+                <button type="button" (click)="setBaseMap('dark')" class="px-2.5 py-1 cursor-pointer" [class]="baseMap() === 'dark' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'">Ciemna</button>
+                <button type="button" (click)="setBaseMap('light')" class="px-2.5 py-1 cursor-pointer" [class]="baseMap() === 'light' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'">Jasna</button>
+              </div>
+              <button type="button" (click)="showEurope()" title="Cała Europa — co nadciąga nad Polskę" class="p-1.5 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer flex"><mat-icon class="text-base !w-4 !h-4">public</mat-icon></button>
+              <button type="button" (click)="showHome()" title="Okolica domu" class="p-1.5 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer flex"><mat-icon class="text-base !w-4 !h-4">home</mat-icon></button>
+              <button type="button" (click)="toggleFullscreen()" [title]="fullscreen() ? 'Zamknij pełny ekran (Esc)' : 'Pełny ekran'" class="p-1.5 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer flex"><mat-icon class="text-base !w-4 !h-4">{{ fullscreen() ? 'fullscreen_exit' : 'fullscreen' }}</mat-icon></button>
+            </div>
           </div>
-          <div #mapEl class="w-full h-[28rem] rounded-xl overflow-hidden border border-slate-800 bg-slate-950 z-0"></div>
-          <div class="flex flex-wrap gap-3 text-[11px] text-slate-400">
-            <span class="flex items-center gap-1"><mat-icon class="text-xs !w-3.5 !h-3.5 text-teal-400">touch_app</mat-icon>kliknij mapę, aby zobaczyć dane punktu</span>
+          <div class="relative" [class.flex-1]="fullscreen()">
+            <div #mapEl class="w-full rounded-xl overflow-hidden border border-slate-800 bg-slate-950 z-0" [class]="fullscreen() ? 'h-full' : 'h-[34rem] md:h-[40rem]'"></div>
+            <div class="absolute top-2 right-2 z-[500] pointer-events-none px-2.5 py-1 rounded-lg bg-slate-950/80 border border-slate-700 text-[11px] text-slate-200 font-semibold flex items-center gap-1.5">
+              <mat-icon class="text-sm !w-4 !h-4 text-teal-400">{{ europeView() ? 'public' : 'location_on' }}</mat-icon>
+              {{ europeView() ? 'Widok: Europa' : 'Widok: Polska' }}@if (layersUpdated(); as upd) {<span class="text-slate-400 font-normal">· dane {{ upd }}</span>}
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-400">
+            <span class="flex items-center gap-1"><mat-icon class="text-xs !w-3.5 !h-3.5 text-teal-400">touch_app</mat-icon>kliknij mapę: dane punktu</span>
+            @if (showIsobars()) {
+              <span class="flex items-center gap-1"><span class="w-4 border-t-2 border-indigo-200"></span>izobary co 4 hPa,
+                <b class="text-blue-400">W</b> wyż, <b class="text-red-400">N</b> niż — gęste izobary = silny wiatr, ostre zagięcia = fronty</span>
+            }
+            @if ((showTemp() || showWind()) && europeView()) {
+              <span>temperatura i wiatr: siatka Europy (przybliż, aby zobaczyć dokładną siatkę Polski)</span>
+            }
             @if (showHydro()) {
               <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-sky-500"></span>rzeka: stan normalny</span>
-              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>stan ostrzegawczy</span>
-              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-rose-600"></span>stan alarmowy</span>
+              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>ostrzegawczy</span>
+              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-rose-600"></span>alarmowy</span>
             }
-            <span class="flex items-center gap-1"><span class="px-1 rounded bg-slate-800 text-white font-mono">5°</span>stacja meteo</span>
+            @if (showMeteo()) {
+              <span class="flex items-center gap-1"><span class="px-1 rounded bg-slate-800 text-white font-mono">5°</span>stacja meteo</span>
+            }
             <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-fuchsia-500 border border-white"></span>wybrana miejscowość</span>
           </div>
           @if (stormInfo(); as si) {
             <div class="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
               <mat-icon class="text-xs !w-3.5 !h-3.5 text-yellow-300">bolt</mat-icon>{{ si }}
-              <span class="text-slate-500">— nad Polską: wyładowania PERUN i żółte kontury komórek burzowych; nad całą Europą: żółto-pomarańczowe plamy wyładowań i czerwone kontury burz z satelitów EUMETSAT; przerywany okrąg: promień alarmu burzowego</span>
+              <span class="text-slate-500">— nad Polską: wyładowania PERUN i żółte kontury komórek burzowych; nad Europą: żółto-pomarańczowe plamy wyładowań i czerwone kontury burz (EUMETSAT); przerywany okrąg: promień alarmu burzowego</span>
             </div>
           }
           @if (showClouds()) {
             <div class="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
               <mat-icon class="text-xs !w-3.5 !h-3.5 text-slate-200">cloud</mat-icon>Chmury z satelity MTG (podczerwień, co 10 min) — długie pasma chmur to fronty atmosferyczne, białe kłęby to chmury burzowe.
             </div>
-          }
-          @if (showStorm() || showClouds()) {
-            <button type="button" (click)="showEurope()" class="text-[11px] text-teal-300 hover:underline cursor-pointer flex items-center gap-1">
-              <mat-icon class="text-xs !w-3.5 !h-3.5">public</mat-icon>Pokaż całą Europę — co nadciąga nad Polskę
-            </button>
-          }
-          @if (layersUpdated(); as upd) {
-            <div class="text-[11px] text-slate-500">Warstwy Open-Meteo / GIOŚ — aktualizacja: {{ upd }}</div>
           }
         </div>
       </app-collapsible-section>
@@ -532,6 +566,30 @@ export class WeatherExtras implements OnDestroy {
   readonly showStorm = signal(true);
   readonly showClouds = signal(false);
   readonly showHydro = signal(true);
+  readonly showMeteo = signal(false);
+  readonly showIsobars = signal(true);
+  readonly baseMap = signal<BaseMap>('dark');
+  readonly fullscreen = signal(false);
+  private readonly mapZoom = signal(9);
+  /** Widok kontynentu: warstwy z siatki Europy zamiast Polski. */
+  readonly europeView = computed(() => this.mapZoom() <= EUROPE_MAX_ZOOM);
+  private readonly europe = signal<EuropeGridResponse | null>(null);
+  /** Siatka Europy w kształcie siatki temperatur Polski (do tych samych konturów). */
+  private readonly europeTemp = computed<TempGridResponse | null>(() => {
+    const eu = this.europe();
+    if (!eu) return null;
+    const { grid } = eu;
+    const points = eu.temp.map((t, i) => ({
+      lat: grid.latMin + Math.floor(i / grid.nx) * grid.latStep,
+      lon: grid.lonMin + (i % grid.nx) * grid.lonStep,
+      temp: t as number,
+    }));
+    return { points, updated: eu.updated, grid };
+  });
+  private europeLoading = false;
+  private baseLayer: Leaflet.TileLayer | null = null;
+  private meteoLayer: Leaflet.LayerGroup | null = null;
+  private isobarLayer: Leaflet.LayerGroup | null = null;
   /** Zmienia się co 5 min — wymusza świeże kafelki EUMETSAT (serwer podaje zawsze najnowszy obraz). */
   private readonly satStamp = signal(Date.now());
   private cloudLayer: Leaflet.Layer | null = null;
@@ -554,12 +612,21 @@ export class WeatherExtras implements OnDestroy {
   readonly layerButtons: { kind: OverlayKind; label: string; icon: string; onClass: string }[] = [
     { kind: 'temp', label: 'Temperatura', icon: 'thermostat', onClass: 'bg-amber-950/60 border-amber-600 text-amber-300' },
     { kind: 'wind', label: 'Wiatr', icon: 'air', onClass: 'bg-sky-950/60 border-sky-600 text-sky-300' },
+    { kind: 'isobars', label: 'Izobary', icon: 'blur_circular', onClass: 'bg-indigo-950/60 border-indigo-400 text-indigo-200' },
     { kind: 'air', label: 'Jakość powietrza', icon: 'masks', onClass: 'bg-fuchsia-950/60 border-fuchsia-600 text-fuchsia-300' },
     { kind: 'gios', label: 'Stacje GIOŚ', icon: 'sensors', onClass: 'bg-emerald-950/60 border-emerald-600 text-emerald-300' },
     { kind: 'storm', label: 'Burze i wyładowania', icon: 'bolt', onClass: 'bg-yellow-950/60 border-yellow-500 text-yellow-300' },
     { kind: 'clouds', label: 'Chmury i fronty', icon: 'cloud', onClass: 'bg-slate-700/60 border-slate-300 text-slate-100' },
     { kind: 'hydro', label: 'Stacje wodowskazowe', icon: 'water', onClass: 'bg-sky-950/60 border-sky-500 text-sky-300' },
+    { kind: 'meteo', label: 'Stacje meteo', icon: 'device_thermostat', onClass: 'bg-slate-700/60 border-slate-300 text-slate-100' },
   ];
+
+  /** Przyciski warstw pogrupowane w pasku narzędzi mapy. */
+  readonly layerGroups = [
+    { name: 'Zagrożenia', kinds: ['storm', 'clouds'] },
+    { name: 'Atmosfera', kinds: ['isobars', 'temp', 'wind', 'air'] },
+    { name: 'Stacje', kinds: ['meteo', 'hydro', 'gios'] },
+  ].map((g) => ({ name: g.name, layers: g.kinds.map((k) => this.layerButtons.find((b) => b.kind === k)!) }));
 
   /** Opis warstwy burz pod mapą. */
   readonly stormInfo = computed(() => {
@@ -685,15 +752,22 @@ export class WeatherExtras implements OnDestroy {
     // Re-render warstw przy zmianie danych lub przełącznika (po gotowości mapy).
     effect(() => {
       const ready = this.mapReady();
-      const grid = this.tempGrid();
+      const grid = this.europeView() ? this.europeTemp() ?? this.tempGrid() : this.tempGrid();
       const on = this.showTemp();
       untracked(() => { if (ready) this.syncTemp(grid, on); });
     });
     effect(() => {
       const ready = this.mapReady();
-      const data = this.windData();
+      const eu = this.europe();
+      const data = this.europeView() && eu ? { data: eu.wind, updated: eu.updated } : this.windData();
       const on = this.showWind();
       untracked(() => { if (ready) this.syncWind(data, on); });
+    });
+    effect(() => {
+      const ready = this.mapReady();
+      const eu = this.europe();
+      const on = this.showIsobars();
+      untracked(() => { if (ready) this.syncIsobars(eu, on); });
     });
     effect(() => {
       const ready = this.mapReady();
@@ -902,10 +976,16 @@ export class WeatherExtras implements OnDestroy {
     const home = data.home?.coords;
     if (!this.map) {
       this.map = L.map(el, { zoomControl: true, attributionControl: true }).setView(home ? [home.lat, home.lon] : [52.1, 19.4], home ? 9 : 6);
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 18,
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · dane: IMGW-PIB · Open-Meteo · GIOŚ',
-      }).addTo(this.map);
+      this.applyBaseMap();
+      this.map.on('zoomend', () => {
+        this.mapZoom.set(this.map!.getZoom());
+        this.ensureEurope();
+      });
+      this.mapZoom.set(this.map.getZoom());
+      // Izobary nad konturami temperatury, pod danymi burzowymi.
+      this.map.createPane('isobarPane');
+      const ip = this.map.getPane('isobarPane');
+      if (ip) { ip.style.zIndex = '420'; ip.style.pointerEvents = 'none'; }
 
       // Pane dla wypełnionych konturów temperatury (pod markerami), jednolita przezroczystość.
       this.map.createPane('tempPane');
@@ -934,6 +1014,7 @@ export class WeatherExtras implements OnDestroy {
       if (this.showAir()) this.loadAirGrid();
       if (this.showGios()) this.loadGios();
       if (this.showStorm()) void this.loadStorm();
+      this.ensureEurope();
     } else if (home) {
       this.map.setView([home.lat, home.lon], Math.max(this.map.getZoom(), 8));
     }
@@ -975,7 +1056,10 @@ export class WeatherExtras implements OnDestroy {
     this.hydroLayer = hydro;
     if (this.showHydro()) hydro.addTo(this.map);
     this.mapLayers.push(hydro);
-    for (const g of [meteo, homeLayer]) {
+    this.meteoLayer = meteo;
+    if (this.showMeteo()) meteo.addTo(this.map);
+    this.mapLayers.push(meteo);
+    for (const g of [homeLayer]) {
       g.addTo(this.map);
       this.mapLayers.push(g);
     }
@@ -988,6 +1072,8 @@ export class WeatherExtras implements OnDestroy {
     if (kind === 'storm') return this.showStorm();
     if (kind === 'clouds') return this.showClouds();
     if (kind === 'hydro') return this.showHydro();
+    if (kind === 'meteo') return this.showMeteo();
+    if (kind === 'isobars') return this.showIsobars();
     return kind === 'temp' ? this.showTemp() : kind === 'wind' ? this.showWind() : kind === 'air' ? this.showAir() : this.showGios();
   }
 
@@ -1001,6 +1087,59 @@ export class WeatherExtras implements OnDestroy {
     this.map?.setView([50, 15], 4);
   }
 
+  /** Siatka Europy — tylko gdy jest potrzebna (izobary albo temperatura/wiatr przy oddalonej mapie). */
+  private ensureEurope(): void {
+    if (!this.map || this.europeLoading) return;
+    const need = this.showIsobars() || ((this.showTemp() || this.showWind()) && this.europeView());
+    const fresh = this.europe() && Date.now() - new Date(this.europe()!.updated).getTime() < 60 * 60_000;
+    if (!need || fresh) return;
+    this.europeLoading = true;
+    this.http.get<EuropeGridResponse>('/api/weather/europe-grid').subscribe({
+      next: (d) => { this.europeLoading = false; this.europe.set(d); },
+      error: () => { this.europeLoading = false; },
+    });
+  }
+
+  showHome(): void {
+    const h = this.mapData()?.home?.coords;
+    if (h) this.map?.setView([h.lat, h.lon], 9);
+  }
+
+  @HostListener('document:keydown.escape')
+  onEscape(): void {
+    if (this.fullscreen()) this.toggleFullscreen();
+  }
+
+  setBaseMap(b: BaseMap): void {
+    this.baseMap.set(b);
+    try { localStorage.setItem(BASE_KEY, b); } catch { /* bez zapamiętywania */ }
+    this.applyBaseMap();
+  }
+
+  private applyBaseMap(): void {
+    const L = this.leaflet;
+    if (!L || !this.map) return;
+    this.baseLayer?.remove();
+    const dark = this.baseMap() === 'dark';
+    this.baseLayer = L.tileLayer(
+      dark ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png' : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      {
+        maxZoom: 18,
+        subdomains: 'abcd',
+        attribution:
+          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' + (dark ? ' &copy; <a href="https://carto.com/attributions">CARTO</a>' : '') +
+          ' · dane: IMGW-PIB · Open-Meteo · GIOŚ',
+      },
+    ).addTo(this.map);
+    this.baseLayer.bringToBack();
+    this.map.getContainer().style.background = dark ? '#0b1220' : '#aad3df';
+  }
+
+  toggleFullscreen(): void {
+    this.fullscreen.set(!this.fullscreen());
+    setTimeout(() => this.map?.invalidateSize(), 60);
+  }
+
   private saveLayers(): void {
     try {
       localStorage.setItem(LAYERS_KEY, JSON.stringify(Object.fromEntries(this.layerButtons.map((b) => [b.kind, this.isLayerOn(b.kind)]))));
@@ -1009,6 +1148,8 @@ export class WeatherExtras implements OnDestroy {
 
   private restoreLayers(): void {
     try {
+      const b = localStorage.getItem(BASE_KEY);
+      if (b === 'dark' || b === 'light') this.baseMap.set(b);
       const saved = JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null') as Partial<Record<OverlayKind, boolean>> | null;
       if (!saved) return;
       for (const b of this.layerButtons) {
@@ -1028,23 +1169,32 @@ export class WeatherExtras implements OnDestroy {
       this.showClouds.set(!this.showClouds());
       return;
     }
-    if (kind === 'hydro') {
-      const next = !this.showHydro();
-      this.showHydro.set(next);
-      if (this.map && this.hydroLayer) {
-        if (next) this.hydroLayer.addTo(this.map);
-        else this.hydroLayer.remove();
+    if (kind === 'hydro' || kind === 'meteo') {
+      const sig = kind === 'hydro' ? this.showHydro : this.showMeteo;
+      const layer = kind === 'hydro' ? this.hydroLayer : this.meteoLayer;
+      const next = !sig();
+      sig.set(next);
+      if (this.map && layer) {
+        if (next) layer.addTo(this.map);
+        else layer.remove();
       }
+      return;
+    }
+    if (kind === 'isobars') {
+      this.showIsobars.set(!this.showIsobars());
+      this.ensureEurope();
       return;
     }
     if (kind === 'temp') {
       const next = !this.showTemp();
       this.showTemp.set(next);
       if (next && !this.tempGrid()) this.loadTempGrid();
+      this.ensureEurope();
     } else if (kind === 'wind') {
       const next = !this.showWind();
       this.showWind.set(next);
       if (next && !this.windData()) this.loadWindGrid();
+      this.ensureEurope();
     } else if (kind === 'air') {
       const next = !this.showAir();
       this.showAir.set(next);
@@ -1263,7 +1413,10 @@ export class WeatherExtras implements OnDestroy {
     for (let tt = lo; tt <= hi; tt += step) thresholds.push(tt);
     if (thresholds.length === 0) thresholds.push(lo);
     const latMax = latMin + (ny - 1) * latStep;
-    const toLatLng = (x: number, y: number): [number, number] => [latMax - y * latStep, lonMin + x * lonStep];
+    // d3-contour stawia wartość komórki (i, j) w punkcie (i + 0,5; j + 0,5); brzeg przycinamy do skrajnych węzłów.
+    const clampX = (x: number) => Math.min(Math.max(x - 0.5, 0), nx - 1);
+    const clampY = (y: number) => Math.min(Math.max(y - 0.5, 0), ny - 1);
+    const toLatLng = (x: number, y: number): [number, number] => [latMax - clampY(y) * latStep, lonMin + clampX(x) * lonStep];
     const polygons = this.d3contours().size([nx, ny]).thresholds(thresholds).smooth(true)(values);
     const group = L.layerGroup();
     for (const contour of polygons) {
@@ -1274,6 +1427,81 @@ export class WeatherExtras implements OnDestroy {
       }
     }
     return group;
+  }
+
+  /**
+   * Izobary co 4 hPa z siatki ciśnienia nad Europą (d3-contour) z podpisami oraz ośrodki
+   * wyżu (W) i niżu (N). Brzeg siatki nie jest linią — kontury są przy nim rozcinane.
+   */
+  private syncIsobars(eu: EuropeGridResponse | null, show: boolean): void {
+    const L = this.leaflet;
+    const map = this.map;
+    this.isobarLayer?.remove();
+    this.isobarLayer = null;
+    if (!L || !map || !show || !eu || !this.d3contours) return;
+    const { nx, ny, lonMin, latMin, lonStep, latStep } = eu.grid;
+    const raw = eu.pressure;
+    const known = raw.filter((v): v is number => typeof v === 'number');
+    if (known.length < nx * ny * 0.8) return;
+    const mean = known.reduce((a, b) => a + b, 0) / known.length;
+    // Wiersze od północy (y = 0) jak w obrazie.
+    const values = new Array<number>(nx * ny);
+    for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) values[y * nx + x] = raw[(ny - 1 - y) * nx + x] ?? mean;
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const thresholds: number[] = [];
+    for (let p = Math.ceil(min / 4) * 4; p <= max; p += 4) thresholds.push(p);
+    const latMax = latMin + (ny - 1) * latStep;
+    const toLatLng = (x: number, y: number): [number, number] => [latMax - (y - 0.5) * latStep, lonMin + (x - 0.5) * lonStep];
+    const onEdge = (x: number, y: number) => x <= 0.5 || y <= 0.5 || x >= nx - 0.5 || y >= ny - 0.5;
+    const g = L.layerGroup();
+    const label = (at: [number, number], text: string, color: string, size = 10) =>
+      L.marker(at, {
+        pane: 'isobarPane', interactive: false, keyboard: false,
+        icon: L.divIcon({
+          className: '',
+          html: `<span style="display:inline-block;transform:translate(-50%,-50%);font:700 ${size}px system-ui;color:${color};text-shadow:0 0 3px #0b1220,0 0 3px #0b1220">${text}</span>`,
+          iconSize: [0, 0],
+        }),
+      }).addTo(g);
+    for (const c of this.d3contours().size([nx, ny]).thresholds(thresholds).smooth(true)(values)) {
+      const bold = c.value % 20 === 0;
+      for (const poly of c.coordinates) {
+        for (const ring of poly) {
+          // Rozcięcie pierścienia na odcinki wewnątrz siatki.
+          const parts: [number, number][][] = [];
+          let cur: [number, number][] = [];
+          for (const [x, y] of ring) {
+            if (onEdge(x, y)) { if (cur.length > 1) parts.push(cur); cur = []; continue; }
+            cur.push(toLatLng(x, y));
+          }
+          if (cur.length > 1) parts.push(cur);
+          for (const part of parts) {
+            L.polyline(part, { pane: 'isobarPane', color: '#c7d2fe', weight: bold ? 2 : 1.2, opacity: 0.85, interactive: false, smoothFactor: 1.5 }).addTo(g);
+            if (part.length >= 5) label(part[Math.floor(part.length / 2)], String(c.value), '#e0e7ff');
+          }
+        }
+      }
+    }
+    // Ośrodki baryczne: lokalne ekstrema (sąsiedztwo 5×5) wyraźnie odstające od otoczenia.
+    for (let y = 2; y < ny - 2; y++) {
+      for (let x = 2; x < nx - 2; x++) {
+        const v = values[y * nx + x];
+        let isMax = true, isMin = true, sum = 0, n = 0;
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+          if (!dx && !dy) continue;
+          const w = values[(y + dy) * nx + x + dx];
+          if (w >= v) isMax = false;
+          if (w <= v) isMin = false;
+          sum += w; n++;
+        }
+        if (!(isMax || isMin) || Math.abs(v - sum / n) < 1.5) continue;
+        const at = toLatLng(x + 0.5, y + 0.5);
+        label(at, `${isMax ? 'W' : 'N'}<span style="display:block;font-size:10px;text-align:center">${Math.round(v)}</span>`, isMax ? '#60a5fa' : '#f87171', 20);
+      }
+    }
+    g.addTo(map);
+    this.isobarLayer = g;
   }
 
   private onMapClick(lat: number, lon: number): void {

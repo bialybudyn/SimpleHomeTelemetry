@@ -16,7 +16,7 @@ import {
 } from '../imgw';
 import { locationCoords, stationCoords } from '../weather/coords';
 import { weatherServices } from '../weather/services';
-import { fetchTemperatureGrid, fetchWindGrid, fetchAirQualityGrid, fetchPointWeather, gridMeta } from '../weather/grid';
+import { fetchTemperatureGrid, fetchWindGrid, fetchAirQualityGrid, fetchPointWeather, gridMeta, fetchEuropeGrid } from '../weather/grid';
 import { fetchGiosStations } from '../weather/gios';
 
 async function findLocation(id: string): Promise<WeatherLocation | null> {
@@ -256,6 +256,15 @@ export function weatherRouter(): Router {
       res.json({ data: data.data, updated: data.updated, stale: data.stale ?? false });
     } catch (err) {
       fail(res, 'siatka wiatru Open-Meteo', err);
+    }
+  });
+
+  // Europa: temperatura, wiatr i ciśnienie (izobary) — widok kontynentu na mapie.
+  r.get('/api/weather/europe-grid', async (_req, res) => {
+    try {
+      res.json(await fetchEuropeGrid());
+    } catch (err) {
+      fail(res, 'siatka Europy Open-Meteo', err);
     }
   });
 
