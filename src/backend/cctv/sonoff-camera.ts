@@ -172,7 +172,9 @@ export class SonoffCamera {
       }
       case 'screen': {
         const { section: _s, ...p } = patch;
-        await this.call('Screen.SetConfig', p);
+        // Kamera zapisuje oba pola naraz (jak jej panel WWW) — brakujące bierzemy z bieżących ustawień
+        const cur = await this.call<{ watermarkDisplay?: boolean; screenFlip?: boolean }>('Screen.GetConfig').catch(() => ({}) as { watermarkDisplay?: boolean; screenFlip?: boolean });
+        await this.call('Screen.SetConfig', { watermarkDisplay: cur.watermarkDisplay ?? true, screenFlip: cur.screenFlip ?? false, ...p });
         return;
       }
       case 'audio':
@@ -244,7 +246,7 @@ export type SonoffPatch =
   | { section: 'motion'; motion_enable?: boolean; humanoid?: boolean; sensitivity?: number }
   | { section: 'alarm'; enableAlarm?: boolean; duration?: number; soundId?: string; moveAlarmType?: number; humanoidAlarmType?: number }
   | { section: 'night'; infraredSetting?: number; nightVision?: number; lightStrength?: number }
-  | { section: 'screen'; watermarkDisplay?: boolean }
+  | { section: 'screen'; watermarkDisplay?: boolean; screenFlip?: boolean }
   | { section: 'audio'; speakerVolume?: number; microphoneVolume?: number }
   | { section: 'update'; auto: boolean };
 
@@ -291,7 +293,7 @@ export function sanitizeSonoffPatch(section: string, body: Record<string, unknow
       patch = clean({ section, infraredSetting: int('infraredSetting', 0, 2), nightVision: int('nightVision', 0, 3), lightStrength: int('lightStrength', 0, 2) });
       break;
     case 'screen':
-      patch = clean({ section, watermarkDisplay: bool('watermarkDisplay') });
+      patch = clean({ section, watermarkDisplay: bool('watermarkDisplay'), screenFlip: bool('screenFlip') });
       break;
     case 'audio':
       patch = clean({ section, speakerVolume: int('speakerVolume', 0, 100), microphoneVolume: int('microphoneVolume', 0, 100) });

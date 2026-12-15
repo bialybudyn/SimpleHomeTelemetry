@@ -135,6 +135,13 @@ export class PtzControl {
     this.write(id, { position: pos });
   }
 
+  /** Obraz obrócony o 180°: zapisane pozycje w osi poziomej mają przeciwny znak (to samo miejsce dla silnika). */
+  mirrorPan(id: string): void {
+    const s = this.stored(id);
+    if (!s.presets.some((p) => typeof p.pan === 'number')) return;
+    this.write(id, { presets: s.presets.map((p) => (typeof p.pan === 'number' ? { ...p, pan: -p.pan } : p)) });
+  }
+
   /** Kamera zmieniona albo usunięta: zapominamy, co o niej wiadomo (zakres, pozycja, ruch). */
   reset(id: string, removed = false): void {
     this.endStepping(id);

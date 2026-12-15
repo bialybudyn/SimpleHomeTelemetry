@@ -438,7 +438,16 @@ export class CctvService {
   async sonoffSet(id: string, section: string, body: Record<string, unknown>): Promise<SonoffState> {
     const cam = this.sonoffCam(id);
     const patch = sanitizeSonoffPatch(section, body);
+    // Obrót obrazu o 180° odwraca kierunek lewo/prawo względem silnika — panel odwraca sterowanie razem z nim
+    const flipBefore =
+      patch.section === 'screen' && patch.screenFlip !== undefined
+        ? await this.wrapSonoff(() => this.sonoffClient(cam).call<{ screenFlip?: boolean }>('Screen.GetConfig')).then((c) => c.screenFlip === true)
+        : null;
     await this.wrapSonoff(() => this.sonoffClient(cam).apply(patch));
+    if (patch.section === 'screen' && flipBefore !== null && patch.screenFlip !== flipBefore) {
+      this.update(id, { ptz_invert_pan: !cam.ptz_invert_pan });
+      this.ptz.mirrorPan(id);
+    }
     // Śledzenie w kamerze włączone z okna ustawień: to samo co tryb „kamera” w karcie śledzenia
     if (patch.section === 'tracking' && patch.smartTrace) this.update(id, { track_motion: false, track_mode: 'camera' });
     return this.sonoffState(id);

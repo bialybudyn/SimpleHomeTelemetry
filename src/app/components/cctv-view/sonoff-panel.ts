@@ -241,6 +241,12 @@ const SOUNDS = [
                   <input type="checkbox" class="accent-cyan-500" [checked]="sc.watermarkDisplay" [disabled]="busy()" (change)="set('screen', { watermarkDisplay: chk($event) })" />
                   <span>Data i godzina na obrazie</span>
                 </label>
+                <label class="flex items-start gap-2 cursor-pointer">
+                  <input type="checkbox" class="accent-cyan-500 mt-0.5" [checked]="sc.screenFlip" [disabled]="busy()" (change)="set('screen', { screenFlip: chk($event) })" />
+                  <span>Obróć obraz o 180° (kamera na suficie lub do góry nogami)
+                    <span class="block text-[11px] text-slate-500">Panel od razu odwraca sterowanie lewo/prawo, a zapisane pozycje dalej wskazują te same miejsca. Podgląd połączy się ponownie.</span>
+                  </span>
+                </label>
               }
             </section>
 
@@ -334,7 +340,7 @@ export class SonoffPanel implements OnInit {
     await this.run(async () => {
       const r = await firstValueFrom(this.http.put<{ state: SonoffState }>(`${this.base}/${section}`, values));
       this.st.set(r.state);
-      if (section === 'tracking') this.changed.emit();
+      if (section === 'tracking' || section === 'screen') this.changed.emit();
     });
   }
 

@@ -345,7 +345,7 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
             <app-vendor-panel [cameraId]="c.id" [cameraName]="c.name" (closed)="vendorOpen.set(false)" (click)="$event.stopPropagation()" />
           }
           @if (sonoffOpen() && c.sonoff_api) {
-            <app-sonoff-panel [cameraId]="c.id" [cameraName]="c.name" (closed)="sonoffOpen.set(false)" (click)="$event.stopPropagation()" />
+            <app-sonoff-panel [cameraId]="c.id" [cameraName]="c.name" (changed)="load()" (closed)="sonoffOpen.set(false)" (click)="$event.stopPropagation()" />
           }
         </div>
       </div>

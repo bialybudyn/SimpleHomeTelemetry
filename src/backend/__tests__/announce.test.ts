@@ -213,3 +213,40 @@ describe('Dźwięk z kamerą Sonoff (sygnalizacja WebRTC)', () => {
     db.close();
   });
 });
+
+describe('Sonoff: obrót obrazu o 180°', () => {
+  it('przełącza obraz w kamerze, odwraca oś poziomą i lustrzanie zapisane pozycje', async () => {
+    const { CctvService } = await import('../cctv/service');
+    const db = new Db(':memory:');
+    let screen = { watermarkDisplay: true, screenFlip: false };
+    const sets: Record<string, unknown>[] = [];
+    const call = async (m: string, p: Record<string, unknown>) => {
+      if (m === 'Screen.GetConfig') return { ...screen };
+      if (m === 'Screen.SetConfig') {
+        sets.push(p);
+        screen = { ...screen, ...(p as typeof screen) };
+        return {};
+      }
+      throw new Error('brak');
+    };
+    const cctv = new CctvService(db, { sonoff: () => ({ call, apply: undefined, state: async () => ({}) }) as never });
+    const { SonoffCamera } = await import('../cctv/sonoff-camera');
+    const real = new SonoffCamera('x', 'haslo1234');
+    (real as unknown as { call: typeof call }).call = call;
+    (cctv as unknown as { sonoffFactory: () => unknown }).sonoffFactory = () => real;
+    const cam = cctv.add({ name: 'PT2', url: 'rtsp://u:p@10.0.0.39:554/x', sonoff_password: 'haslo1234', ptz: true });
+    db.setSetting('cctv_ptz', { [cam.id]: { presets: [{ id: 'p1', name: 'Brama', pan: 30, tilt: 10 }], tours: [] } });
+    (real as unknown as { state: () => Promise<unknown> }).state = async () => ({});
+    await cctv.sonoffSet(cam.id, 'screen', { screenFlip: true });
+    expect(sets.at(-1)).toEqual({ watermarkDisplay: true, screenFlip: true });
+    expect(cctv.cameras()[0].ptz_invert_pan).toBe(true);
+    expect((db.getSetting<Record<string, { presets: { pan: number }[] }>>('cctv_ptz', {})[cam.id]).presets[0].pan).toBe(-30);
+    // Ta sama wartość jeszcze raz: bez zmian w sterowaniu
+    await cctv.sonoffSet(cam.id, 'screen', { screenFlip: true });
+    expect(cctv.cameras()[0].ptz_invert_pan).toBe(true);
+    await cctv.sonoffSet(cam.id, 'screen', { watermarkDisplay: false });
+    expect(sets.at(-1)).toEqual({ watermarkDisplay: false, screenFlip: true });
+    expect(cctv.cameras()[0].ptz_invert_pan).toBe(true);
+    db.close();
+  });
+});
