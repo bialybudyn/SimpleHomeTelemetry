@@ -160,6 +160,7 @@ interface EuropeGridResponse {
 /** Do tego przybliżenia mapa pokazuje temperaturę i wiatr całej Europy, bliżej — dokładniejszą siatkę Polski. */
 const EUROPE_MAX_ZOOM = 6;
 const BASE_KEY = 'weather.mapBase';
+const LOCK_KEY = 'weather.mapLocked';
 type BaseMap = 'dark' | 'light';
 
 /** Publiczny WMS EUMETSAT (satelity MTG/MSG): wyładowania, komórki burzowe i chmury nad całą Europą. */
@@ -468,30 +469,43 @@ import type { StormMapData } from '../../models/storm.models';
         <div class="space-y-2" [class]="fullscreen() ? 'fixed inset-0 z-[2000] bg-slate-950 p-3 flex flex-col gap-2 space-y-0' : ''">
           <!-- Pasek narzędzi: grupy warstw + podkład, widok, pełny ekran -->
           <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <!-- Na małych ekranach warstwy w jednym przewijanym w bok rzędzie -->
+            <div class="w-full md:w-auto md:flex-1 flex flex-nowrap md:flex-wrap items-center gap-x-4 gap-y-2 overflow-x-auto md:overflow-visible pb-1 md:pb-0 [scrollbar-width:thin]">
             @for (grp of layerGroups; track grp.name) {
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">{{ grp.name }}</span>
+              <div class="flex flex-nowrap md:flex-wrap items-center gap-1.5 shrink-0">
+                <span class="hidden sm:inline text-[10px] font-bold uppercase tracking-wider text-slate-500">{{ grp.name }}</span>
                 @for (layer of grp.layers; track layer.kind) {
                   <button type="button" (click)="toggleLayer(layer.kind)" [attr.aria-pressed]="isLayerOn(layer.kind)"
                     class="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer"
                     [class]="isLayerOn(layer.kind) ? layer.onClass : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'">
-                    <mat-icon class="text-sm !w-4 !h-4">{{ layer.icon }}</mat-icon>{{ layer.label }}
+                    <mat-icon class="text-sm !w-4 !h-4">{{ layer.icon }}</mat-icon><span class="whitespace-nowrap">{{ layer.label }}</span>
                   </button>
                 }
               </div>
             }
+            </div>
             <div class="ml-auto flex items-center gap-1.5">
               <div class="flex rounded-lg border border-slate-700 overflow-hidden text-[11px] font-semibold">
                 <button type="button" (click)="setBaseMap('dark')" class="px-2.5 py-1 cursor-pointer" [class]="baseMap() === 'dark' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'">Ciemna</button>
                 <button type="button" (click)="setBaseMap('light')" class="px-2.5 py-1 cursor-pointer" [class]="baseMap() === 'light' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'">Jasna</button>
               </div>
+              <button type="button" (click)="setMapLocked(!mapLocked())" [title]="mapLocked() ? 'Odblokuj przesuwanie mapy' : 'Zablokuj mapę — palcem przewijasz stronę'"
+                class="p-1.5 rounded-lg border cursor-pointer flex" [class]="mapLocked() ? 'border-amber-500/60 text-amber-300 bg-amber-950/40' : 'border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800'">
+                <mat-icon class="text-base !w-4 !h-4">{{ mapLocked() ? 'lock' : 'lock_open' }}</mat-icon>
+              </button>
               <button type="button" (click)="showEurope()" title="Cała Europa — co nadciąga nad Polskę" class="p-1.5 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer flex"><mat-icon class="text-base !w-4 !h-4">public</mat-icon></button>
               <button type="button" (click)="showHome()" title="Okolica domu" class="p-1.5 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer flex"><mat-icon class="text-base !w-4 !h-4">home</mat-icon></button>
               <button type="button" (click)="toggleFullscreen()" [title]="fullscreen() ? 'Zamknij pełny ekran (Esc)' : 'Pełny ekran'" class="p-1.5 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer flex"><mat-icon class="text-base !w-4 !h-4">{{ fullscreen() ? 'fullscreen_exit' : 'fullscreen' }}</mat-icon></button>
             </div>
           </div>
           <div class="relative" [class.flex-1]="fullscreen()">
-            <div #mapEl class="w-full rounded-xl overflow-hidden border border-slate-800 bg-slate-950 z-0" [class]="fullscreen() ? 'h-full' : 'h-[34rem] md:h-[40rem]'"></div>
+            <div #mapEl class="w-full rounded-xl overflow-hidden border border-slate-800 bg-slate-950 z-0" [class]="fullscreen() ? 'h-full' : 'h-[60vh] min-h-[15rem] max-h-[40rem]'"></div>
+            @if (mapLocked() && !fullscreen()) {
+              <button type="button" (click)="setMapLocked(false)"
+                class="absolute bottom-3 left-1/2 -translate-x-1/2 z-[500] px-3 py-1.5 rounded-full bg-slate-950/85 border border-slate-600 text-[11px] text-slate-100 font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
+                <mat-icon class="text-sm !w-4 !h-4 text-amber-300">lock</mat-icon>Mapa zablokowana — przewijasz stronę. Dotknij, aby przesuwać mapę
+              </button>
+            }
             <div class="absolute top-2 right-2 z-[500] pointer-events-none px-2.5 py-1 rounded-lg bg-slate-950/80 border border-slate-700 text-[11px] text-slate-200 font-semibold flex items-center gap-1.5">
               <mat-icon class="text-sm !w-4 !h-4 text-teal-400">{{ europeView() ? 'public' : 'location_on' }}</mat-icon>
               {{ europeView() ? 'Widok: Europa' : 'Widok: Polska' }}@if (layersUpdated(); as upd) {<span class="text-slate-400 font-normal">· dane {{ upd }}</span>}
@@ -570,6 +584,11 @@ export class WeatherExtras implements OnDestroy {
   readonly showIsobars = signal(true);
   readonly baseMap = signal<BaseMap>('dark');
   readonly fullscreen = signal(false);
+  /**
+   * Zablokowana mapa nie łapie przeciągania ani kółka myszy — palcem przewija się strona.
+   * Domyślnie na ekranach dotykowych i małych (telefon, panel HMI); przyciski +/− działają zawsze.
+   */
+  readonly mapLocked = signal(false);
   private readonly mapZoom = signal(9);
   /** Widok kontynentu: warstwy z siatki Europy zamiast Polski. */
   readonly europeView = computed(() => this.mapZoom() <= EUROPE_MAX_ZOOM);
@@ -977,6 +996,7 @@ export class WeatherExtras implements OnDestroy {
     if (!this.map) {
       this.map = L.map(el, { zoomControl: true, attributionControl: true }).setView(home ? [home.lat, home.lon] : [52.1, 19.4], home ? 9 : 6);
       this.applyBaseMap();
+      this.applyMapLock();
       this.map.on('zoomend', () => {
         this.mapZoom.set(this.map!.getZoom());
         this.ensureEurope();
@@ -1110,6 +1130,25 @@ export class WeatherExtras implements OnDestroy {
     if (this.fullscreen()) this.toggleFullscreen();
   }
 
+  setMapLocked(locked: boolean): void {
+    this.mapLocked.set(locked);
+    try { localStorage.setItem(LOCK_KEY, locked ? '1' : '0'); } catch { /* bez zapamiętywania */ }
+    this.applyMapLock();
+  }
+
+  private applyMapLock(): void {
+    const m = this.map;
+    if (!m) return;
+    // Bez dragging i touchZoom Leaflet zdejmuje touch-action: none — przeglądarka znów przewija stronę.
+    // Na pełnym ekranie nie ma czego przewijać — mapa zawsze reaguje na palec.
+    const locked = this.mapLocked() && !this.fullscreen();
+    for (const h of [m.dragging, m.touchZoom, m.scrollWheelZoom, m.boxZoom]) {
+      if (!h) continue;
+      if (locked) h.disable();
+      else h.enable();
+    }
+  }
+
   setBaseMap(b: BaseMap): void {
     this.baseMap.set(b);
     try { localStorage.setItem(BASE_KEY, b); } catch { /* bez zapamiętywania */ }
@@ -1133,6 +1172,7 @@ export class WeatherExtras implements OnDestroy {
 
   toggleFullscreen(): void {
     this.fullscreen.set(!this.fullscreen());
+    this.applyMapLock();
     setTimeout(() => this.map?.invalidateSize(), 60);
   }
 
@@ -1144,6 +1184,8 @@ export class WeatherExtras implements OnDestroy {
 
   private restoreLayers(): void {
     try {
+      const lock = localStorage.getItem(LOCK_KEY);
+      this.mapLocked.set(lock !== null ? lock === '1' : matchMedia('(pointer: coarse)').matches || window.innerWidth < 768);
       const b = localStorage.getItem(BASE_KEY);
       if (b === 'dark' || b === 'light') this.baseMap.set(b);
       const saved = JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null') as Partial<Record<OverlayKind, boolean>> | null;
