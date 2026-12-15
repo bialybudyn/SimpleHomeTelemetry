@@ -4,13 +4,12 @@ import { Telemetry } from '../../services/telemetry';
 import type { Device } from '../../models/telemetry.models';
 import { TvCard, type TvCommandEvent } from './tv-card';
 import { TvPairingModal } from './tv-pairing-modal';
-import { AnnouncePanel } from './announce-panel';
 
 /** Sekcja „Telewizory” w Pulpicie Urządzeń Wi-Fi. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-tv-section',
-  imports: [Icon, TvCard, TvPairingModal, AnnouncePanel],
+  imports: [Icon, TvCard, TvPairingModal],
   template: `
     <section class="mt-8" aria-labelledby="tv-section-title">
       <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -48,7 +47,6 @@ import { AnnouncePanel } from './announce-panel';
           <button (click)="showPairing.set(true)" class="block mx-auto mt-2 text-violet-300 font-semibold hover:underline cursor-pointer">Wyszukaj i sparuj telewizor</button>
         </div>
       }
-      @if (tvs().length) { <app-announce-panel /> }
     </section>
 
     @if (showPairing()) {

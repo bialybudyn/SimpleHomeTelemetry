@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
+import { AnnouncePanel } from '../tv-section/announce-panel';
 import { Icon } from '../../utils/icon';
 import { firstValueFrom } from 'rxjs';
 import { Telemetry } from '../../services/telemetry';
@@ -54,7 +55,7 @@ function newDraft(): Automation {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-automations-view',
-  imports: [Icon, HeatingModal, SwitchLinkModal],
+  imports: [Icon, HeatingModal, SwitchLinkModal, AnnouncePanel],
   template: `
     <div class="max-w-5xl mx-auto space-y-4">
       <div class="flex items-center justify-between gap-3">
@@ -79,6 +80,9 @@ function newDraft(): Automation {
           </button>
         </div>
       </div>
+
+      <!-- Komunikaty głosowe na telewizorach (mówienie, ustawienia, alarm burzowy) -->
+      <app-announce-panel class="block -mt-1" />
 
       <!-- Piece (szablon „Piec”) -->
       @if (heating().length > 0) {
@@ -334,7 +338,7 @@ function newDraft(): Automation {
                   @if (act.kind === 'announce') {
                     <input class="field flex-1 min-w-[12rem]" maxlength="400" [value]="anyA(act).text ?? ''" (input)="patchAct($index, { text: val($event) })"
                       placeholder="Np. Pranie skończone" aria-label="Treść komunikatu" />
-                    <span class="text-[11px] text-slate-500 basis-full">Mówi na telewizorach wybranych w Urządzenia Wi-Fi → Telewizory → Komunikaty głosowe. Wstawki:
+                    <span class="text-[11px] text-slate-500 basis-full">Mówi na telewizorach wybranych wyżej w Komunikatach głosowych. Wstawki:
                       @for (tv of textVars(d.trigger.kind); track tv.v) {
                         <button type="button" class="text-fuchsia-300 hover:text-fuchsia-200 cursor-pointer mr-1" [title]="tv.label" (click)="patchAct($index, { text: ((anyA(act).text ?? '') + ' ' + tv.v).trim() })">{{ tv.v }}</button>
                       }

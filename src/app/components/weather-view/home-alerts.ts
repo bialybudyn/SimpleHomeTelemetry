@@ -101,7 +101,7 @@ import type { PowiatInfo, WeatherAlert, WeatherAlertSettings, WeatherAlertsInfo 
                 </select>
               }
             </div>
-            <p class="text-[11px] text-slate-500">Panel sprawdza IMGW co 10 minut. Na telewizorze mówi każde nowe ostrzeżenie raz, na telewizorach i z głosem z Urządzenia Wi-Fi → Telewizory → Komunikaty głosowe; w ciszy nocnej tylko ostrzeżenia 3 stopnia. Własne reakcje (np. komunikat tylko o burzach) dodasz w Automatyzacjach: wyzwalacz „Ostrzeżenie IMGW”.</p>
+            <p class="text-[11px] text-slate-500">Panel sprawdza IMGW co 10 minut. Na telewizorze mówi każde nowe ostrzeżenie raz, na telewizorach i z głosem z Automatyzacje → Komunikaty głosowe; w ciszy nocnej tylko ostrzeżenia 3 stopnia. Własne reakcje (np. komunikat tylko o burzach) dodasz w Automatyzacjach: wyzwalacz „Ostrzeżenie IMGW”.</p>
           </div>
         }
         @if (msg()) { <p class="text-[11px]" [class]="msgErr() ? 'text-rose-300' : 'text-emerald-300'">{{ msg() }}</p> }

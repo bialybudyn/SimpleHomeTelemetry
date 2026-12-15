@@ -7,7 +7,7 @@ import { STORM_RADII, type StormSettings, type StormStatus } from '../../models/
 
 /**
  * Alarm burzowy: wyładowania PERUN w promieniu od domu → jeden alarm na burzę (TV, powiadomienie).
- * Używany w karcie ostrzeżeń (Pogoda) i w komunikatach głosowych (Telewizory).
+ * Używany w karcie ostrzeżeń (Pogoda) i w komunikatach głosowych (Automatyzacje).
  */
 @Component({
   selector: 'app-storm-settings',
