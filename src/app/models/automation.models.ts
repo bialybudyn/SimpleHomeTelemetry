@@ -22,20 +22,24 @@ export type AutomationTrigger =
    * Nowe ostrzeżenie IMGW dla powiatu domu (ustawienia: Pogoda → Ostrzeżenia), od danego stopnia.
    * match: tylko zjawiska zawierające ten tekst (np. „burz”); puste = każde.
    */
-  | { kind: 'weather_warning'; minLevel: 1 | 2 | 3; match?: string };
+  | { kind: 'weather_warning'; minLevel: 1 | 2 | 3; match?: string }
+  /** Burza w pobliżu: wyładowanie w promieniu alarmu burzowego (raz na burzę). */
+  | { kind: 'storm_near' };
 
 /**
  * Wstawki w treści komunikatu i powiadomienia z automatyzacji.
  * Ostrzeżenie (tylko wyzwalacz „ostrzeżenie IMGW”): {zjawisko} {stopien} {od} {do} {tresc} {ostrzezenie}.
  * Zawsze: {godzina} {data} {ostrzezenia} (wszystkie aktualne ostrzeżenia dla powiatu).
  */
-export const TEXT_VARS: { v: string; label: string; warningOnly?: boolean }[] = [
+export const TEXT_VARS: { v: string; label: string; warningOnly?: boolean; stormOnly?: boolean }[] = [
   { v: '{ostrzezenie}', label: 'całe ostrzeżenie (zdanie do przeczytania)', warningOnly: true },
   { v: '{zjawisko}', label: 'nazwa zjawiska, np. Burze z gradem', warningOnly: true },
   { v: '{stopien}', label: 'stopień ostrzeżenia', warningOnly: true },
   { v: '{od}', label: 'od kiedy', warningOnly: true },
   { v: '{do}', label: 'do kiedy', warningOnly: true },
   { v: '{tresc}', label: 'opis IMGW', warningOnly: true },
+  { v: '{burza}', label: 'komunikat o burzy (zdanie do przeczytania)', stormOnly: true },
+  { v: '{odleglosc}', label: 'odległość wyładowania od domu (km)', stormOnly: true },
   { v: '{ostrzezenia}', label: 'wszystkie aktualne ostrzeżenia IMGW dla powiatu' },
   { v: '{godzina}', label: 'bieżąca godzina' },
   { v: '{data}', label: 'dzisiejsza data' },

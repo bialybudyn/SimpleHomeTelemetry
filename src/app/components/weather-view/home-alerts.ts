@@ -3,6 +3,7 @@ import { isPlatformBrowser } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { Icon } from '../../utils/icon';
+import { StormSettingsPanel } from './storm-settings';
 import type { PowiatInfo, WeatherAlert, WeatherAlertSettings, WeatherAlertsInfo } from '../../models/weather-alerts.models';
 
 /**
@@ -12,7 +13,7 @@ import type { PowiatInfo, WeatherAlert, WeatherAlertSettings, WeatherAlertsInfo 
 @Component({
   selector: 'app-home-alerts',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon],
+  imports: [Icon, StormSettingsPanel],
   template: `
     <section class="rounded-2xl border p-4 space-y-3 text-sm"
       [class]="topLevel() >= 3 ? 'border-rose-600/80 bg-rose-950/40' : topLevel() === 2 ? 'border-orange-600/70 bg-orange-950/30' : topLevel() === 1 ? 'border-amber-600/60 bg-amber-950/25' : 'border-slate-800 bg-slate-900/40'">
@@ -55,6 +56,9 @@ import type { PowiatInfo, WeatherAlert, WeatherAlertSettings, WeatherAlertsInfo 
           </div>
         }
         @if (i.error) { <p class="text-[11px] text-amber-300">IMGW nie odpowiada: {{ i.error }}</p> }
+        <div class="rounded-xl border border-yellow-900/40 bg-yellow-950/10 p-3">
+          <app-storm-settings [compact]="!showSettings()" />
+        </div>
 
         @if (showSettings()) {
           <div class="rounded-xl border border-slate-800 bg-slate-950/50 p-3 space-y-3 text-xs">

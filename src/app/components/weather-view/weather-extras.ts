@@ -146,7 +146,7 @@ interface PointWeather {
   pm25: number | null;
   pm10: number | null;
 }
-type OverlayKind = 'temp' | 'wind' | 'air' | 'gios';
+type OverlayKind = 'temp' | 'wind' | 'air' | 'gios' | 'storm';
 
 // Minimalny kontrakt d3-contour (importowany dynamicznie w przeglądarce).
 interface ContourGenerator {
@@ -243,6 +243,7 @@ function radarPixel(lat: number, lon: number): { x: number; y: number } {
 }
 
 /** Prognoza, radar, normy klimatyczne i mapa stacji dla miejscowości wybranej w zakładce pogody. */
+import type { StormMapData } from '../../models/storm.models';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-weather-extras',
@@ -444,7 +445,7 @@ function radarPixel(lat: number, lon: number): { x: number; y: number } {
 
       <!-- 11. MAPA POGODOWA -->
       <app-collapsible-section sectionId="weather.map" title="Mapa pogodowa IMGW" icon="map" iconClass="text-teal-400"
-        subtitle="Heatmapa temperatury, wiatr, jakość powietrza i stacje wokół domu" (toggled)="onMapToggled($event)">
+        subtitle="Burze i wyładowania, heatmapa temperatury, wiatr, jakość powietrza i stacje wokół domu" (toggled)="onMapToggled($event)">
         <div class="space-y-2">
           <!-- Przełączniki warstw -->
           <div class="flex flex-wrap items-center gap-2">
@@ -467,6 +468,12 @@ function radarPixel(lat: number, lon: number): { x: number; y: number } {
             <span class="flex items-center gap-1"><span class="px-1 rounded bg-slate-800 text-white font-mono">5°</span>stacja meteo</span>
             <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-fuchsia-500 border border-white"></span>wybrana miejscowość</span>
           </div>
+          @if (stormInfo(); as si) {
+            <div class="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
+              <mat-icon class="text-xs !w-3.5 !h-3.5 text-yellow-300">bolt</mat-icon>{{ si }}
+              <span class="text-slate-500">— żółte kontury: komórki burzowe, przerywany okrąg: promień alarmu burzowego</span>
+            </div>
+          }
           @if (layersUpdated(); as upd) {
             <div class="text-[11px] text-slate-500">Warstwy Open-Meteo / GIOŚ — aktualizacja: {{ upd }}</div>
           }
@@ -506,6 +513,10 @@ export class WeatherExtras implements OnDestroy {
   readonly showWind = signal(false);
   readonly showAir = signal(false);
   readonly showGios = signal(false);
+  readonly showStorm = signal(true);
+  private readonly stormMap = signal<StormMapData | null>(null);
+  private stormLayer: Leaflet.LayerGroup | null = null;
+  private stormTimer: ReturnType<typeof setInterval> | null = null;
   private readonly tempGrid = signal<TempGridResponse | null>(null);
   private readonly aqGrid = signal<AqGridResponse | null>(null);
   private readonly windData = signal<WindGridResponse | null>(null);
@@ -523,7 +534,19 @@ export class WeatherExtras implements OnDestroy {
     { kind: 'wind', label: 'Wiatr', icon: 'air', onClass: 'bg-sky-950/60 border-sky-600 text-sky-300' },
     { kind: 'air', label: 'Jakość powietrza', icon: 'masks', onClass: 'bg-fuchsia-950/60 border-fuchsia-600 text-fuchsia-300' },
     { kind: 'gios', label: 'Stacje GIOŚ', icon: 'sensors', onClass: 'bg-emerald-950/60 border-emerald-600 text-emerald-300' },
+    { kind: 'storm', label: 'Burze i wyładowania', icon: 'bolt', onClass: 'bg-yellow-950/60 border-yellow-500 text-yellow-300' },
   ];
+
+  /** Opis warstwy burz pod mapą. */
+  readonly stormInfo = computed(() => {
+    const d = this.stormMap();
+    if (!d || !this.showStorm()) return null;
+    const hm = (t: string) => new Date(t).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+    const cells = (d.rdt?.geojson as { features?: unknown[] } | undefined)?.features?.length ?? 0;
+    const parts = [d.tiles.length ? `wyładowania PERUN ${hm(d.tiles.at(-1)!.time)}–${hm(d.tiles[0].time)}` : 'brak danych o wyładowaniach'];
+    parts.push(d.rdt ? `komórki burzowe (satelita, ${hm(d.rdt.time)}): ${cells}` : 'brak danych o komórkach burzowych');
+    return parts.join(' · ');
+  });
 
   readonly layersUpdated = computed(() => {
     const times = [this.tempGrid()?.updated, this.aqGrid()?.updated, this.windData()?.updated, this.gios()?.updated].filter(Boolean) as string[];
@@ -659,6 +682,15 @@ export class WeatherExtras implements OnDestroy {
       const on = this.showGios();
       untracked(() => { if (ready) this.syncGios(data, on); });
     });
+    effect(() => {
+      const ready = this.mapReady();
+      const data = this.stormMap();
+      const on = this.showStorm();
+      untracked(() => { if (ready) this.syncStorm(data, on); });
+    });
+    this.stormTimer = setInterval(() => {
+      if (this.showStorm() && this.map && !document.hidden) void this.loadStorm();
+    }, 5 * 60_000);
 
     this.radarTimer = setInterval(() => {
       const id = this.weather.selectedLocationId();
@@ -669,6 +701,7 @@ export class WeatherExtras implements OnDestroy {
   ngOnDestroy(): void {
     this.destroyed = true;
     if (this.radarTimer) clearInterval(this.radarTimer);
+    if (this.stormTimer) clearInterval(this.stormTimer);
     if (this.playTimer) clearInterval(this.playTimer);
     if (this.forecastPoll) clearTimeout(this.forecastPoll);
     this.forecastChart?.destroy();
@@ -862,6 +895,7 @@ export class WeatherExtras implements OnDestroy {
       if (this.showWind()) this.loadWindGrid();
       if (this.showAir()) this.loadAirGrid();
       if (this.showGios()) this.loadGios();
+      if (this.showStorm()) void this.loadStorm();
     } else if (home) {
       this.map.setView([home.lat, home.lon], Math.max(this.map.getZoom(), 8));
     }
@@ -910,10 +944,17 @@ export class WeatherExtras implements OnDestroy {
   // --- warstwy interaktywne (Open-Meteo / GIOŚ) ---
 
   isLayerOn(kind: OverlayKind): boolean {
+    if (kind === 'storm') return this.showStorm();
     return kind === 'temp' ? this.showTemp() : kind === 'wind' ? this.showWind() : kind === 'air' ? this.showAir() : this.showGios();
   }
 
   toggleLayer(kind: OverlayKind): void {
+    if (kind === 'storm') {
+      const next = !this.showStorm();
+      this.showStorm.set(next);
+      if (next) void this.loadStorm();
+      return;
+    }
     if (kind === 'temp') {
       const next = !this.showTemp();
       this.showTemp.set(next);
@@ -948,6 +989,47 @@ export class WeatherExtras implements OnDestroy {
       this.aqGrid.set(await firstValueFrom(this.http.get<AqGridResponse>('/api/weather/air-quality-grid')));
     } catch { /* ignore */ }
   }
+  private async loadStorm(): Promise<void> {
+    try {
+      this.stormMap.set(await firstValueFrom(this.http.get<StormMapData>('/api/storm/map')));
+    } catch { /* bez warstwy */ }
+  }
+
+  /** Wyładowania (ostatnie 30 min, starsze bledsze), komórki burzowe RDT i promień alarmu wokół domu. */
+  private syncStorm(data: StormMapData | null, show: boolean): void {
+    const L = this.leaflet;
+    const map = this.map;
+    if (!L || !map) return;
+    this.stormLayer?.remove();
+    this.stormLayer = null;
+    if (!show || !data) return;
+    const g = L.layerGroup();
+    data.tiles
+      .slice()
+      .reverse()
+      .forEach((t, i, all) => {
+        L.tileLayer(t.url, { maxNativeZoom: 9, maxZoom: 18, opacity: 0.35 + (0.65 * (i + 1)) / all.length, pane: 'shadowPane', attribution: 'wyładowania: PERUN, IMGW-PIB' }).addTo(g);
+      });
+    if (data.rdt) {
+      L.geoJSON(data.rdt.geojson as never, {
+        style: () => ({ color: '#facc15', weight: 2, fillColor: '#facc15', fillOpacity: 0.12, dashArray: '4 3' }),
+        onEachFeature: (f, layer) => {
+          const props = Object.entries((f as { properties?: Record<string, unknown> }).properties ?? {})
+            .filter(([, v]) => v !== null && typeof v !== 'object')
+            .slice(0, 6)
+            .map(([k, v]) => `${esc(k)}: ${esc(String(v))}`)
+            .join('<br>');
+          layer.bindTooltip(`<b>Komórka burzowa (RDT)</b>${props ? '<br>' + props : ''}`);
+        },
+      }).addTo(g);
+    }
+    if (data.home && data.radiusKm) {
+      L.circle([data.home.lat, data.home.lon], { radius: data.radiusKm * 1000, color: '#facc15', weight: 1.5, fill: false, dashArray: '6 4', interactive: false }).addTo(g);
+    }
+    g.addTo(map);
+    this.stormLayer = g;
+  }
+
   private async loadGios(): Promise<void> {
     try {
       this.gios.set(await firstValueFrom(this.http.get<GiosResponse>('/api/weather/gios-stations')));

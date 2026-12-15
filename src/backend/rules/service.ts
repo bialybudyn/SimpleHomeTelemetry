@@ -201,6 +201,14 @@ export class RulesService {
     }
   }
 
+  /** Alarm burzowy (raz na burzę): automatyzacje z wyzwalaczem „burza w pobliżu”. */
+  onStorm(km: number, sentence: string): void {
+    for (const a of this.automations) {
+      if (!a.enabled || a.trigger.kind !== 'storm_near') continue;
+      void this.fire(a, `burza ${km} km od domu`, { odleglosc: String(Math.round(km)), burza: sentence });
+    }
+  }
+
   /** Podstawia {wstawki} w tekście (nieznane zostają bez zmian). */
   expand(text: string, vars: Record<string, string> = {}): string {
     const now = new Date();
@@ -217,7 +225,7 @@ export class RulesService {
   async fire(a: Automation, reason: string, vars: Record<string, string> = {}): Promise<void> {
     const now = Date.now();
     // Przycisk i ostrzeżenie: każde zdarzenie ma działać — domyślnie tylko 1 s (Zigbee czasem dubluje wiadomość)
-    const cd = (a.cooldownSec ?? (a.trigger.kind === 'button' || a.trigger.kind === 'weather_warning' ? 1 : DEFAULT_COOLDOWN_SEC)) * 1000;
+    const cd = (a.cooldownSec ?? (a.trigger.kind === 'button' || a.trigger.kind === 'weather_warning' || a.trigger.kind === 'storm_near' ? 1 : DEFAULT_COOLDOWN_SEC)) * 1000;
     if (now - (this.lastFired.get(a.id) ?? 0) < cd) return;
     if (!evalConditionGroup(a.conditions, this.ctx())) return;
     this.lastFired.set(a.id, now);

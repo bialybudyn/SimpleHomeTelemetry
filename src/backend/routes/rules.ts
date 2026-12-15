@@ -19,6 +19,8 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
   } else if (kind === 'button') {
     if (typeof trigger?.['deviceId'] !== 'string' || !trigger['deviceId']) return { ok: false, error: 'Wybierz przycisk.' };
     if (typeof trigger?.['action'] !== 'string' || !/^[a-z0-9_]{1,30}$/i.test(trigger['action'])) return { ok: false, error: 'Wybierz rodzaj kliknięcia.' };
+  } else if (kind === 'storm_near') {
+    // bez parametrów: promień z ustawień alarmu burzowego
   } else if (kind === 'weather_warning') {
     if (![1, 2, 3].includes(Number(trigger?.['minLevel']))) return { ok: false, error: 'Wybierz stopień ostrzeżenia (1–3).' };
     trigger!['minLevel'] = Number(trigger!['minLevel']);

@@ -27,6 +27,7 @@ import { SwitchLinkService } from './switch-links/service';
 import { SensorFeedService } from './sensor-feeds/service';
 import { fetchPointWeather } from './weather/grid';
 import { WeatherAlerts, alertSentence, alertsSummary } from './weather/alerts';
+import { StormWatch } from './weather/storm';
 import { join } from 'node:path';
 import { AccountStore } from './accounts';
 
@@ -55,6 +56,7 @@ export interface Backend {
   update: UpdateService;
   announcer: Announcer;
   weatherAlerts: WeatherAlerts;
+  storm: StormWatch;
   castMedia: MediaServer;
   accounts: AccountStore;
   start(): void;
@@ -149,6 +151,15 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     if (s.announce && a.level >= s.announceLevel) announcer.sayAlert(`Uwaga. ${sentence}`, `IMGW: ${a.event}`, a.level >= 3);
     rules.onWeatherAlert(a, sentence);
   });
+  // Alarm burzowy: wyładowanie w promieniu od domu — jeden raz na burzę
+  const storm = new StormWatch(db, () => weatherAlerts.settings().teryt);
+  storm.onStorm(({ km, settings }) => {
+    const dist = km < 1 ? 'mniej niż kilometr' : `${Math.round(km)} ${Math.round(km) === 1 ? 'kilometr' : 'km'}`;
+    const text = `Uwaga, burza w pobliżu. Wyładowanie atmosferyczne ${dist} od domu.`;
+    if (settings.notify) notifier.system('storm', 'warning', 'Burza w pobliżu', `Wyładowanie ${km} km od domu (promień alarmu ${settings.radiusKm} km).`);
+    if (settings.announce) announcer.sayAlert(text, 'Burza w pobliżu');
+    rules.onStorm(km, text);
+  });
   // Temperatura zewnętrzna dla trybu letniego pieca: prognoza dla lokalizacji z automatyzacji
   const fetchOutdoor: OutdoorFetcher =
     opts.fetchOutdoor ??
@@ -192,6 +203,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     accounts,
     announcer,
     weatherAlerts,
+    storm,
     castMedia,
     start() {
       z2m.start();
@@ -209,6 +221,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       motionTracker.start();
       recorder.start();
       weatherAlerts.start();
+      storm.start();
       // Harmonogram działania kamer: podgląd poza nim jest zatrzymywany
       scheduleTimer = setInterval(() => cctv.enforceSchedules(), 30_000);
       scheduleTimer.unref?.();
@@ -225,6 +238,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       if (scheduleTimer) clearInterval(scheduleTimer);
       castMedia.stop();
       weatherAlerts.stop();
+      storm.stop();
       rules.stop();
       heating.stop();
       switchLinks.stop();

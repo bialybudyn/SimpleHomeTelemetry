@@ -4,6 +4,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { Icon } from '../../utils/icon';
 import type { AnnounceInfo, AnnounceSettings } from '../../models/announce.models';
+import { StormSettingsPanel } from '../weather-view/storm-settings';
 
 /**
  * Komunikaty głosowe na telewizorach z Chromecastem: wpisz tekst → odsłuchaj w przeglądarce
@@ -12,7 +13,7 @@ import type { AnnounceInfo, AnnounceSettings } from '../../models/announce.model
 @Component({
   selector: 'app-announce-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon],
+  imports: [Icon, StormSettingsPanel],
   template: `
     <details class="mt-5 rounded-2xl border border-violet-900/40 bg-slate-900/40 p-4 text-sm" (toggle)="onToggle($any($event.target).open)">
       <summary class="cursor-pointer flex items-center gap-2 font-bold text-white text-sm">
@@ -79,6 +80,9 @@ import type { AnnounceInfo, AnnounceSettings } from '../../models/announce.model
                 @if (i.settings.quiet_from) { <button (click)="save({ quiet_from: '', quiet_to: '' })" class="text-slate-400 hover:text-white cursor-pointer">wyłącz</button> }
               </div>
             </div>
+          </div>
+          <div class="rounded-xl border border-yellow-900/40 bg-yellow-950/10 p-3">
+            <app-storm-settings />
           </div>
           <p class="text-[11px] text-slate-500">Komunikat można też dodać jako akcję w Automatyzacjach.</p>
           @if (i.lastError) { <div class="text-[11px] text-amber-300">Ostatni błąd: {{ i.lastError }}</div> }
