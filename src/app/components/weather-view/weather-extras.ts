@@ -533,7 +533,7 @@ import type { StormMapData } from '../../models/storm.models';
           @if (stormInfo(); as si) {
             <div class="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
               <mat-icon class="text-xs !w-3.5 !h-3.5 text-yellow-300">bolt</mat-icon>{{ si }}
-              <span class="text-slate-500">— nad Polską: wyładowania PERUN i żółte kontury komórek burzowych; nad Europą: żółto-pomarańczowe plamy wyładowań i czerwone kontury burz (EUMETSAT); przerywany okrąg: promień alarmu burzowego</span>
+              <span class="text-slate-500">— nad Polską: wyładowania PERUN i żółte kontury komórek burzowych; nad Europą: bieżące wyładowania z satelity MTG (EUMETSAT) — kolorowe plamy to błyski z ostatnich 30 s, czerwone jądra to najwięcej błysków, obraz co 5 min; czerwone kontury: rozwijające się komórki burzowe; przerywany okrąg: promień alarmu burzowego</span>
             </div>
           }
           @if (showClouds()) {
