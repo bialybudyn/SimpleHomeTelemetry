@@ -79,6 +79,8 @@ export interface PersonAlarmOptions {
   vendorClient?: (cam: CameraConfig) => Pick<VendorCamera, 'events'> | null;
   /** Lokalizacja do harmonogramów według słońca. */
   location?: () => AutomationLocation;
+  /** Nasłuch potrzebny także z innego powodu (np. trasa ze śledzeniem w kamerze). */
+  alsoWanted?: (cam: CameraConfig) => boolean;
 }
 
 interface Runner {
@@ -225,6 +227,7 @@ export class PersonAlarms {
   private readonly onDetect: (cameraId: string, kind: DetectKind) => void;
   private readonly vendorClient: (cam: CameraConfig) => Pick<VendorCamera, 'events'> | null;
   private readonly location: () => AutomationLocation;
+  private readonly alsoWanted: (cam: CameraConfig) => boolean;
 
   constructor(
     private readonly cctv: Pick<CctvService, 'configsWithSecrets' | 'snapshot'> & Partial<Pick<CctvService, 'vendorClient'>>,
@@ -242,13 +245,17 @@ export class PersonAlarms {
     this.onDetect = options.onDetect ?? (() => undefined);
     this.vendorClient = options.vendorClient ?? ((cam) => this.cctv.vendorClient?.(cam) ?? null);
     this.location = options.location ?? (() => DEFAULT_AUTOMATION_LOCATION);
+    this.alsoWanted = options.alsoWanted ?? (() => false);
   }
 
   /** Czuwa (alarm) albo nagrywa teraz według harmonogramów — tylko wtedy nasłuch ma sens. */
   private needed(c: CameraConfig, now: Date): boolean {
     if (!c.enabled) return false;
     const loc = this.location();
+    // Poza harmonogramem działania kamera „śpi”: bez wykryć i alarmów
+    if (!scheduleActive(c.active_schedule, now, loc)) return false;
     if (c.person_alarm && scheduleActive(alarmSchedule(c), now, loc)) return true;
+    if (this.alsoWanted(c)) return true;
     return Boolean(c.record && c.record !== 'off' && scheduleActive(c.record_schedule, now, loc));
   }
 
@@ -308,7 +315,7 @@ export class PersonAlarms {
     const cam = this.cctv.configsWithSecrets().find((c) => c.id === cameraId);
     if (!cam?.person_alarm) return;
     const now = this.now();
-    if (!scheduleActive(alarmSchedule(cam), now, this.location())) return;
+    if (!scheduleActive(alarmSchedule(cam), now, this.location()) || !scheduleActive(cam.active_schedule, now, this.location())) return;
     const dev = { ieee_address: cameraAlarmId(cam.id), friendly_name: cam.name } as Device;
     this.notifier.alarm(dev, PERSON_ALARM_TYPE, `${DETECT_LABELS[kind]}.`);
     void this.capture(cam.id, now);

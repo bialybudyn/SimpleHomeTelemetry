@@ -215,7 +215,7 @@ describe('Dźwięk z kamerą Sonoff (sygnalizacja WebRTC)', () => {
 });
 
 describe('Sonoff: obrót obrazu o 180°', () => {
-  it('przełącza obraz w kamerze, odwraca oś poziomą i lustrzanie zapisane pozycje', async () => {
+  it('przełącza obraz w kamerze, odwraca obie osie i lustrzanie zapisane pozycje', async () => {
     const { CctvService } = await import('../cctv/service');
     const db = new Db(':memory:');
     let screen = { watermarkDisplay: true, screenFlip: false };
@@ -240,7 +240,8 @@ describe('Sonoff: obrót obrazu o 180°', () => {
     await cctv.sonoffSet(cam.id, 'screen', { screenFlip: true });
     expect(sets.at(-1)).toEqual({ watermarkDisplay: true, screenFlip: true });
     expect(cctv.cameras()[0].ptz_invert_pan).toBe(true);
-    expect((db.getSetting<Record<string, { presets: { pan: number }[] }>>('cctv_ptz', {})[cam.id]).presets[0].pan).toBe(-30);
+    expect(cctv.cameras()[0].ptz_invert_tilt).toBe(true);
+    expect((db.getSetting<Record<string, { presets: { pan: number; tilt: number }[] }>>('cctv_ptz', {})[cam.id]).presets[0]).toMatchObject({ pan: -30, tilt: -10 });
     // Ta sama wartość jeszcze raz: bez zmian w sterowaniu
     await cctv.sonoffSet(cam.id, 'screen', { screenFlip: true });
     expect(cctv.cameras()[0].ptz_invert_pan).toBe(true);

@@ -119,6 +119,34 @@ describe('PtzControl', () => {
     await expect(ctrl.runAction('inna', 'home')).rejects.toThrow('nie istnieje');
   });
 
+  it('śledzenie ma pierwszeństwo: ruch wstrzymuje trasę, po ciszy rusza od tej samej pozycji', async () => {
+    const { cam, ctrl } = setup(SONOFF);
+    await ctrl.home('c1');
+    const a = (await ctrl.savePreset('c1', 'A')).presets[0];
+    await ctrl.move('c1', 1, 0);
+    await ctrl.stop('c1');
+    const b = (await ctrl.savePreset('c1', 'B')).presets[1];
+    const tour = (await ctrl.saveTour('c1', { name: 'Obchód', loop: true, steps: [{ presetId: a.id, dwellSec: 1 }, { presetId: b.id, dwellSec: 1 }] })).tours[0];
+    await sleep(200); // koniec pauzy po ręcznym ruchu
+    cam.log = [];
+    await ctrl.startTour('c1', tour.id);
+    await sleep(100);
+    expect(ctrl.tourRunning('c1')).toBe(true);
+    expect(cam.log.filter((l) => l.startsWith('abs'))).toEqual([`abs ${a.pan},${a.tilt}`]);
+    // Ruch na postoju: trasa stoi, dopóki ruch trwa (podtrzymanie co chwilę)
+    ctrl.holdTour('c1', 600);
+    await sleep(500);
+    ctrl.holdTour('c1', 1200);
+    await sleep(900);
+    expect(cam.log.filter((l) => l.startsWith('abs'))).toEqual([`abs ${a.pan},${a.tilt}`]);
+    expect(ctrl.tourHeldUntil('c1')).toBeGreaterThan(0);
+    // Cisza: trasa rusza dalej od tej samej pozycji, potem następna
+    await sleep(1700);
+    const abs = cam.log.filter((l) => l.startsWith('abs'));
+    expect(abs.slice(0, 3)).toEqual([`abs ${a.pan},${a.tilt}`, `abs ${a.pan},${a.tilt}`, `abs ${b.pan},${b.tilt}`]);
+    expect(ctrl.tourRunning('c1')).toBe(true);
+  });
+
   it('trasa jednorazowa kończy się sama; usunięcie pozycji czyści kroki tras', async () => {
     const { ctrl } = setup(SONOFF);
     await ctrl.home('c1');

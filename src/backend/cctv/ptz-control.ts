@@ -81,6 +81,8 @@ interface Runner {
   tourId: string;
   step: number;
   pausedUntil: number;
+  /** Do tej chwili kamera jedzie między pozycjami trasy (obraz się rusza — to nie jest ruch do śledzenia). */
+  travelUntil: number;
   wake: (() => void) | null;
 }
 
@@ -135,11 +137,12 @@ export class PtzControl {
     this.write(id, { position: pos });
   }
 
-  /** Obraz obrócony o 180°: zapisane pozycje w osi poziomej mają przeciwny znak (to samo miejsce dla silnika). */
-  mirrorPan(id: string): void {
+  /** Obraz obrócony o 180°: zapisane pozycje mają przeciwny znak w obu osiach (to samo miejsce dla silnika). */
+  mirror(id: string, pan = true, tilt = true): void {
     const s = this.stored(id);
-    if (!s.presets.some((p) => typeof p.pan === 'number')) return;
-    this.write(id, { presets: s.presets.map((p) => (typeof p.pan === 'number' ? { ...p, pan: -p.pan } : p)) });
+    if (!s.presets.some((p) => typeof p.pan === 'number' || typeof p.tilt === 'number')) return;
+    const neg = (v: number | undefined, on: boolean) => (on && typeof v === 'number' ? -v : v);
+    this.write(id, { presets: s.presets.map((p) => ({ ...p, pan: neg(p.pan, pan), tilt: neg(p.tilt, tilt) })) });
   }
 
   /** Kamera zmieniona albo usunięta: zapominamy, co o niej wiadomo (zakres, pozycja, ruch). */
@@ -364,6 +367,39 @@ export class PtzControl {
     return this.runners.has(id) || this.steppers.has(id);
   }
 
+  /** Trzymany krzyżak (śledzenie wtedy czeka). */
+  stepping(id: string): boolean {
+    return this.steppers.has(id);
+  }
+
+  /** Działa trasa (także wstrzymana przez śledzenie). */
+  tourRunning(id: string): boolean {
+    return this.runners.has(id);
+  }
+
+  /** Trasa właśnie przejeżdża między pozycjami (nie wstrzymana). */
+  tourTravelling(id: string, marginMs = 0): boolean {
+    const r = this.runners.get(id);
+    return !!r && r.pausedUntil <= Date.now() && r.travelUntil + marginMs > Date.now();
+  }
+
+  /**
+   * Śledzenie ma pierwszeństwo przed trasą: trasa stoi, dopóki co chwilę przychodzi ruch, i rusza
+   * dalej (od tej samej pozycji) po `ms` ciszy.
+   */
+  holdTour(id: string, ms: number): void {
+    const r = this.runners.get(id);
+    if (!r) return;
+    r.pausedUntil = Math.max(r.pausedUntil, Date.now() + ms);
+    r.travelUntil = 0;
+  }
+
+  /** Trasa wstrzymana przez śledzenie — do kiedy (0 = jedzie). */
+  tourHeldUntil(id: string): number {
+    const r = this.runners.get(id);
+    return r && r.pausedUntil > Date.now() ? r.pausedUntil : 0;
+  }
+
   /** Znana pozycja i zakres (null = kamera bez ruchu absolutnego albo pozycja nieznana). */
   async where(id: string): Promise<{ range: PtzRange; position: PtzPosition | null } | null> {
     const range = await this.range(id);
@@ -499,7 +535,7 @@ export class PtzControl {
 
   private launch(id: string, tourId: string, persist: boolean): void {
     this.stopTour(id, false);
-    const r: Runner = { tourId, step: 0, pausedUntil: 0, wake: null };
+    const r: Runner = { tourId, step: 0, pausedUntil: 0, travelUntil: 0, wake: null };
     this.runners.set(id, r);
     if (persist) this.write(id, { running: tourId });
     void this.runTour(id, r);
@@ -546,12 +582,15 @@ export class PtzControl {
       const step = tour.steps[r.step];
       let travel: number;
       try {
+        r.travelUntil = Date.now() + 30_000;
         travel = await this.travelTo(id, step.presetId);
+        r.travelUntil = Date.now() + travel;
         if (failing) console.log(`[CCTV] ${this.cameraName(id) ?? id}: trasa „${tour.name}” znów jedzie`);
         failing = false;
       } catch (err) {
         if (!failing) console.warn(`[CCTV] ${this.cameraName(id) ?? id}: trasa „${tour.name}” — ${err instanceof Error ? err.message : err}; ponowię za ${this.t.retryMs / 1000} s`);
         failing = true;
+        r.travelUntil = 0;
         await this.sleep(r, this.t.retryMs);
         continue;
       }

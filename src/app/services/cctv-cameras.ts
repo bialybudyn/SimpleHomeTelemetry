@@ -17,6 +17,8 @@ export interface CctvCamera {
   onvif_port?: number;
   /** Odwrócona oś pozioma obrotu (kamera jedzie w lewo zamiast w prawo). */
   ptz_invert_pan?: boolean;
+  /** Odwrócona oś pionowa (obraz obrócony o 180°). */
+  ptz_invert_tilt?: boolean;
   /** Najniżej w dół (stopnie); brak = pełny zakres kamery. */
   ptz_tilt_min?: number;
   /** Zapisane hasło lokalnego API Sonoff (samo hasło nigdy nie przychodzi z serwera). */
@@ -31,6 +33,9 @@ export interface CctvCamera {
   alarm_schedule?: CameraSchedule;
   record_schedule?: CameraSchedule;
   alarm_state?: ScheduleState;
+  /** Kiedy kamera działa (poza tym obraz niedostępny) i stan teraz. */
+  active_schedule?: CameraSchedule;
+  active_state?: ScheduleState;
   record_state?: ScheduleState;
   /** Nagrywanie na serwerze (brak = wyłączone) i strumień do nagrywania. */
   record?: 'continuous' | 'events';

@@ -24,7 +24,7 @@ import type { VendorApi } from '../../models/cctv-vendor.models';
 import { RecordingsPanel } from './recordings-panel';
 import { ScheduleEditor } from './schedule-editor';
 import { CameraAudio } from './camera-audio';
-import type { CameraSchedule, SunInfo } from '../../models/cctv-schedule.models';
+import type { CameraSchedule, ScheduleState, SunInfo } from '../../models/cctv-schedule.models';
 
 interface Draft {
   id: string | null;
@@ -35,6 +35,7 @@ interface Draft {
   /** Obrót przez ONVIF; undefined = wykryj automatycznie po zapisaniu. */
   ptz?: boolean;
   ptz_invert_pan?: boolean;
+  ptz_invert_tilt?: boolean;
   ptz_tilt_min?: number | null;
   /** Hasło API Sonoff: undefined = bez zmian, null = usuń, tekst = nowe. */
   sonoff_password?: string | null;
@@ -44,6 +45,8 @@ interface Draft {
   person_alarm?: boolean;
   /** Harmonogram czuwania: null = całą dobę. */
   alarm_schedule?: CameraSchedule | null;
+  /** Harmonogram działania kamery: null = całą dobę. */
+  active_schedule?: CameraSchedule | null;
 }
 
 /** Podpowiedź API po adresie RTSP (Hikvision /Streaming/Channels, Hanwha /profileN/media.smp). */
@@ -158,6 +161,13 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
                     <span class="block text-[11px] text-slate-500">Zaznacz, jeśli strzałka „w prawo” obraca kamerę w lewo (tak ma np. Sonoff CAM-PT2).</span>
                   </span>
                 </label>
+                <label class="flex items-start gap-2 text-slate-300">
+                  <input type="checkbox" class="accent-cyan-500 mt-0.5" [checked]="draft().ptz_invert_tilt === true" (change)="patch({ ptz_invert_tilt: $any($event.target).checked })" />
+                  <span>
+                    Odwróć obrót w pionie
+                    <span class="block text-[11px] text-slate-500">Zaznacz, jeśli strzałka „w górę” obraca kamerę w dół (np. obraz obrócony o 180°). Obrót obrazu w ustawieniach Sonoff przełącza obie osie sam.</span>
+                  </span>
+                </label>
                 <label class="flex flex-wrap items-center gap-2 text-slate-300">
                   <span>Najniżej w dół</span>
                   <input type="number" min="-90" max="0" step="1" placeholder="bez limitu" [value]="draft().ptz_tilt_min ?? ''"
@@ -200,6 +210,12 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
                   a wykrycia kamery trafiają na oś czasu nagrań i mogą podnosić alarm.
                 </span>
               </label>
+              <div class="rounded-lg border border-slate-800 p-2.5 space-y-1.5">
+                <div class="text-slate-300">Harmonogram działania kamery
+                  <span class="block text-[11px] text-slate-500">Poza nim kamera zostaje w sieci, ale panel nie pokazuje obrazu, nie nagrywa, nie wykrywa i nie śledzi.</span>
+                </div>
+                <app-schedule-editor [value]="draft().active_schedule" [sun]="sun()" [state]="savedActiveState()" verb="działa" (changed)="patch({ active_schedule: $event })" />
+              </div>
               <div class="rounded-lg border border-slate-800 p-2.5 space-y-2">
                 <label class="flex items-start gap-2 text-slate-300">
                   <input type="checkbox" class="accent-rose-500 mt-0.5" [checked]="draft().person_alarm === true" (change)="patch({ person_alarm: $any($event.target).checked })" />
@@ -374,6 +390,14 @@ export class CctvView implements OnDestroy {
   readonly recordingsOpen = signal(false);
   /** Dzisiejszy wschód i zachód słońca (opis harmonogramów). */
   readonly sun = signal<SunInfo | null>(null);
+
+  /** Stan zapisanego harmonogramu działania (tylko gdy formularz go nie zmienił). */
+  savedActiveState(): ScheduleState | undefined {
+    const d = this.draft();
+    const c = this.cameras().find((x) => x.id === d.id);
+    if (!c || JSON.stringify(c.active_schedule ?? null) !== JSON.stringify(d.active_schedule ?? null)) return undefined;
+    return c.active_state;
+  }
   private readonly hidden = signal(false);
 
   /** Odtwarzacze strumieni: równe tempo wyświetlania mimo nierównego przychodzenia klatek. */
@@ -496,9 +520,10 @@ export class CctvView implements OnDestroy {
 
   edit(c: Camera): void {
     this.draft.set({
-      id: c.id, name: c.name, url: c.url, sub_url: c.sub_url, enabled: c.enabled, ptz: c.ptz, ptz_invert_pan: c.ptz_invert_pan, ptz_tilt_min: c.ptz_tilt_min ?? null, sonoff_api: c.sonoff_api, vendor_api: c.vendor_api ?? '',
+      id: c.id, name: c.name, url: c.url, sub_url: c.sub_url, enabled: c.enabled, ptz: c.ptz, ptz_invert_pan: c.ptz_invert_pan, ptz_invert_tilt: c.ptz_invert_tilt, ptz_tilt_min: c.ptz_tilt_min ?? null, sonoff_api: c.sonoff_api, vendor_api: c.vendor_api ?? '',
       person_alarm: c.person_alarm,
       alarm_schedule: c.alarm_schedule ?? (c.person_alarm_from && c.person_alarm_to ? { kind: 'hours', from: c.person_alarm_from, to: c.person_alarm_to } : null),
+      active_schedule: c.active_schedule ?? null,
     });
     this.testImage.set(null);
   }
@@ -521,11 +546,13 @@ export class CctvView implements OnDestroy {
     const body = {
       name: d.name, url: d.url, sub_url: d.sub_url, enabled: d.enabled, ...(d.ptz !== undefined ? { ptz: d.ptz } : {}),
       ptz_invert_pan: d.ptz_invert_pan === true,
+      ptz_invert_tilt: d.ptz_invert_tilt === true,
       ptz_tilt_min: d.ptz_tilt_min ?? '',
       ...(d.sonoff_password !== undefined ? { sonoff_password: d.sonoff_password } : {}),
       vendor_api: d.vendor_api ?? '',
       person_alarm: d.person_alarm === true,
       alarm_schedule: d.alarm_schedule ?? null,
+      active_schedule: d.active_schedule ?? null,
     };
     this.busy.set(true);
     try {

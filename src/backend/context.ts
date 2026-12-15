@@ -107,8 +107,17 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     ffmpegPath: config.ffmpegPath,
   });
   const personAlarms = new PersonAlarms(cctv, notifier, {
-    onDetect: (id, kind) => recorder.addEvent(id, kind, DETECT_LABELS[kind]),
+    onDetect: (id, kind) => {
+      recorder.addEvent(id, kind, DETECT_LABELS[kind]);
+      // Śledzenie w kamerze ma pierwszeństwo przed trasą: ruch wstrzymuje trasę, cisza ją wznawia.
+      // Zdarzenia tuż po przejeździe trasy pomijamy (kamera mogła zgłosić własny obrót jako ruch).
+      if ((kind === 'motion' || kind === 'person') && cctv.ptz.tourRunning(id) && !cctv.ptz.tourTravelling(id, 5000)) {
+        const cam = cctv.configsWithSecrets().find((c) => c.id === id);
+        if (cam && !cam.track_motion && cam.track_mode === 'camera') cctv.ptz.holdTour(id, (cam.track_return_sec || 30) * 1000);
+      }
+    },
     location: () => scheduleLocation(db),
+    alsoWanted: (c) => c.track_mode === 'camera' && !c.track_motion && cctv.ptz.tourRunning(c.id),
   });
   const motionTracker = new MotionTracker(cctv);
   const castMedia = new MediaServer(config.castMediaPort);
@@ -142,6 +151,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   const update = new UpdateService({ versionFile: join(import.meta.dirname, '../../version.json'), dataDir: config.dataDir });
 
   let maintenance: ReturnType<typeof setInterval> | null = null;
+  let scheduleTimer: ReturnType<typeof setInterval> | null = null;
 
   return {
     db,
@@ -184,6 +194,9 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       personAlarms.start();
       motionTracker.start();
       recorder.start();
+      // Harmonogram działania kamer: podgląd poza nim jest zatrzymywany
+      scheduleTimer = setInterval(() => cctv.enforceSchedules(), 30_000);
+      scheduleTimer.unref?.();
       registry.startEnergyIntegration();
       history.prune(config.rawRetentionDays, config.hourlyRetentionDays);
       inverter.prune();
@@ -194,6 +207,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     },
     stop() {
       if (maintenance) clearInterval(maintenance);
+      if (scheduleTimer) clearInterval(scheduleTimer);
       castMedia.stop();
       rules.stop();
       heating.stop();

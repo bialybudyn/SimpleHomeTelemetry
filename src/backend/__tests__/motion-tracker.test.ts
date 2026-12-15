@@ -33,6 +33,10 @@ function setup(cam: Partial<CameraConfig> = {}) {
   let manualAgo = Infinity;
   const ptz = {
     busy: () => busy,
+    stepping: () => busy,
+    tourRunning: () => false,
+    tourTravelling: () => false,
+    holdTour: () => undefined,
     sinceManual: () => manualAgo,
     where: async () => ({ range: { panMin: -168, panMax: 174, tiltMin: -78, tiltMax: 101 }, position }),
     aim: async (_id: string, t: { pan: number; tilt: number }) => {
@@ -46,7 +50,7 @@ function setup(cam: Partial<CameraConfig> = {}) {
       return 0;
     },
   };
-  const cctv = { configsWithSecrets: () => [cfg], ptz } as unknown as CctvService;
+  const cctv = { configsWithSecrets: () => [cfg], isActive: () => true, ptz } as unknown as CctvService;
   const procs: ReturnType<typeof fakeProc>[] = [];
   const spawned: string[][] = [];
   const tracker = new MotionTracker(cctv, {

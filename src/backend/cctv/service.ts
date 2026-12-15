@@ -12,7 +12,7 @@ import type { PtzState } from '../../app/models/cctv-ptz.models';
 import { VENDOR_APIS, type VendorAction, type VendorApi, type VendorCamState } from '../../app/models/cctv-vendor.models';
 import { createVendorCamera, sanitizeVendorPatch, type VendorCamera } from './vendor-camera';
 import type { CameraSchedule, ScheduleState } from '../../app/models/cctv-schedule.models';
-import { sanitizeSchedule, scheduleLocation, scheduleState } from './schedule';
+import { sanitizeSchedule, scheduleActive, scheduleLocation, scheduleState } from './schedule';
 
 /**
  * Podgląd kamer RTSP na żywo. Nic nie jest nagrywane: ffmpeg czyta strumień z kamery, przerabia go
@@ -38,6 +38,8 @@ export interface CameraConfig {
   onvif_port?: number;
   /** Kamera obraca się w lewo, gdy każemy w prawo (Sonoff CAM-PT2) — odwracamy oś poziomą. */
   ptz_invert_pan?: boolean;
+  /** Kamera jedzie w dół, gdy każemy w górę (obraz obrócony o 180°) — odwracamy oś pionową. */
+  ptz_invert_tilt?: boolean;
   /** Najniżej w dół (stopnie, np. −32): niżej kamera zagląda we własną obudowę. Brak = pełny zakres. */
   ptz_tilt_min?: number;
   /**
@@ -58,6 +60,11 @@ export interface CameraConfig {
   alarm_schedule?: CameraSchedule;
   /** Kiedy kamera nagrywa na serwer. Brak = całą dobę. */
   record_schedule?: CameraSchedule;
+  /**
+   * Kiedy kamera w ogóle działa. Poza tym czasem zostaje w sieci, ale panel nie pokazuje obrazu,
+   * nie nagrywa, nie wykrywa i nie śledzi. Brak = całą dobę.
+   */
+  active_schedule?: CameraSchedule;
   /** Śledzenie ruchu: panel wykrywa ruch w obrazie i obraca kamerę w jego stronę (człowiek, pies…). */
   track_motion?: boolean;
   track_sensitivity?: MotionSensitivity;
@@ -74,7 +81,7 @@ export interface CameraConfig {
 }
 
 /** Kamera bez haseł w adresach — tak wychodzi do przeglądarki. Plus stan harmonogramów teraz. */
-export type PublicCamera = CameraConfig & { alarm_state?: ScheduleState; record_state?: ScheduleState };
+export type PublicCamera = CameraConfig & { alarm_state?: ScheduleState; record_state?: ScheduleState; active_state?: ScheduleState };
 
 /** Harmonogram czuwania: nowy albo dawne godziny od–do. */
 export function alarmSchedule(c: CameraConfig): CameraSchedule | undefined {
@@ -403,7 +410,7 @@ export class CctvService {
       const cam = this.find(id);
       if (!cam?.sonoff_password) return null;
       const p = await this.sonoffClient(cam).position();
-      return { pan: Math.round((cam.ptz_invert_pan ? -p.x : p.x) * 100) / 100, tilt: Math.round(p.y * 100) / 100 };
+      return { pan: Math.round((cam.ptz_invert_pan ? -p.x : p.x) * 100) / 100, tilt: Math.round((cam.ptz_invert_tilt ? -p.y : p.y) * 100) / 100 };
     };
   }
 
@@ -438,15 +445,14 @@ export class CctvService {
   async sonoffSet(id: string, section: string, body: Record<string, unknown>): Promise<SonoffState> {
     const cam = this.sonoffCam(id);
     const patch = sanitizeSonoffPatch(section, body);
-    // Obrót obrazu o 180° odwraca kierunek lewo/prawo względem silnika — panel odwraca sterowanie razem z nim
+    // Obrót obrazu o 180° odwraca obie osie względem silnika — panel odwraca sterowanie razem z nim
     const flipBefore =
       patch.section === 'screen' && patch.screenFlip !== undefined
         ? await this.wrapSonoff(() => this.sonoffClient(cam).call<{ screenFlip?: boolean }>('Screen.GetConfig')).then((c) => c.screenFlip === true)
         : null;
     await this.wrapSonoff(() => this.sonoffClient(cam).apply(patch));
     if (patch.section === 'screen' && flipBefore !== null && patch.screenFlip !== flipBefore) {
-      this.update(id, { ptz_invert_pan: !cam.ptz_invert_pan });
-      this.ptz.mirrorPan(id);
+      this.update(id, { ptz_invert_pan: !cam.ptz_invert_pan, ptz_invert_tilt: !cam.ptz_invert_tilt });
     }
     // Śledzenie w kamerze włączone z okna ustawień: to samo co tryb „kamera” w karcie śledzenia
     if (patch.section === 'tracking' && patch.smartTrace) this.update(id, { track_motion: false, track_mode: 'camera' });
@@ -589,7 +595,35 @@ export class CctvService {
       sonoff_api: Boolean(sonoff_password),
       alarm_state: scheduleState(alarmSchedule(c), now, loc),
       record_state: scheduleState(c.record_schedule, now, loc),
+      active_state: scheduleState(c.active_schedule, now, loc),
     }));
+  }
+
+  /** Kamera działa teraz według harmonogramu działania. */
+  isActive(c: CameraConfig, now = new Date()): boolean {
+    return scheduleActive(c.active_schedule, now, scheduleLocation(this.db));
+  }
+
+  /** Dlaczego obraz kamery jest teraz niedostępny (wyłączona, harmonogram) — null = dostępny. */
+  offReason(id: string, now = new Date()): string | null {
+    const cam = this.find(id);
+    if (!cam) return 'Nie ma takiej kamery.';
+    if (!cam.enabled) return 'Kamera jest wyłączona.';
+    if (!cam.active_schedule) return null;
+    const st = scheduleState(cam.active_schedule, now, scheduleLocation(this.db));
+    if (st.active) return null;
+    if (!st.next) return 'Kamera wyłączona harmonogramem.';
+    const d = new Date(st.next);
+    const sameDay = d.toDateString() === now.toDateString();
+    const hm = d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+    const day = sameDay ? '' : `${d.toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'numeric' })} `;
+    return `Kamera wyłączona harmonogramem — włączy się ${day}o ${hm}.`;
+  }
+
+  /** Co 30 s: kamery poza harmonogramem działania tracą podgląd (oglądający dostają powód). */
+  enforceSchedules(now = new Date()): void {
+    const ids = new Set([...this.streams.keys()].map((k) => k.split(':')[0]));
+    for (const id of ids) if (this.offReason(id, now)) this.stopCamera(id);
   }
 
   /** Konfiguracja z hasłami — tylko do użytku na serwerze (połączenia z kamerami), nigdy do przeglądarki. */
@@ -629,6 +663,7 @@ export class CctvService {
     const sonoffPass = sonoffRaw === undefined ? stored?.sonoff_password : sonoffRaw === null || sonoffRaw === '' ? undefined : String(sonoffRaw);
     if (sonoffPass !== undefined && (sonoffPass.length < 8 || sonoffPass.length > 64)) throw new CctvValidationError('Hasło panelu Sonoff: od 8 do 64 znaków.');
     const invert = typeof input.ptz_invert_pan === 'boolean' ? input.ptz_invert_pan : stored?.ptz_invert_pan;
+    const invertTilt = typeof input.ptz_invert_tilt === 'boolean' ? input.ptz_invert_tilt : stored?.ptz_invert_tilt;
     const track = typeof input.track_motion === 'boolean' ? input.track_motion : stored?.track_motion;
     const sens = input.track_sensitivity ?? stored?.track_sensitivity;
     if (sens !== undefined && !['low', 'medium', 'high'].includes(sens)) throw new CctvValidationError('Nieznana czułość śledzenia.');
@@ -648,6 +683,7 @@ export class CctvService {
     if (vendor !== undefined && !VENDOR_APIS.includes(vendor)) throw new CctvValidationError('Nieznane API kamery.');
     // Harmonogramy: brak pola = bez zmian, null = całą dobę; dawne godziny czuwania przechodzą do alarm_schedule
     const recSched = input.record_schedule !== undefined ? sanitizeSchedule(input.record_schedule) : stored?.record_schedule;
+    const activeSched = input.active_schedule !== undefined ? sanitizeSchedule(input.active_schedule) : stored?.active_schedule;
     const alarmSched =
       input.alarm_schedule !== undefined
         ? sanitizeSchedule(input.alarm_schedule)
@@ -666,11 +702,13 @@ export class CctvService {
       ...(onvif_port ? { onvif_port } : {}),
       ...(person_alarm !== undefined ? { person_alarm } : {}),
       ...(invert ? { ptz_invert_pan: true } : {}),
+      ...(invertTilt ? { ptz_invert_tilt: true } : {}),
       ...(tiltMin !== undefined ? { ptz_tilt_min: tiltMin } : {}),
       ...(sonoffPass ? { sonoff_password: sonoffPass } : {}),
       ...(vendor ? { vendor_api: vendor } : {}),
       ...(alarmSched ? { alarm_schedule: alarmSched } : {}),
       ...(recSched ? { record_schedule: recSched } : {}),
+      ...(activeSched ? { active_schedule: activeSched } : {}),
       ...(track !== undefined ? { track_motion: track } : {}),
       ...(sens ? { track_sensitivity: sens } : {}),
       ...(ret !== undefined ? { track_return_sec: ret } : {}),
@@ -696,9 +734,16 @@ export class CctvService {
     if (i < 0) throw new CctvValidationError('Nie ma takiej kamery.');
     const cam = this.normalize(input, list[i]);
     // Inny adres albo odwrócona oś: zapisana pozycja i zakres liczone były po staremu
-    const moved = cam.url !== list[i].url || Boolean(cam.ptz_invert_pan) !== Boolean(list[i].ptz_invert_pan);
+    const moved =
+      cam.url !== list[i].url ||
+      Boolean(cam.ptz_invert_pan) !== Boolean(list[i].ptz_invert_pan) ||
+      Boolean(cam.ptz_invert_tilt) !== Boolean(list[i].ptz_invert_tilt);
     // Nowa granica w dół: zakres kamery liczony od nowa (pozycja zostaje)
     if (!moved && cam.ptz_tilt_min !== list[i].ptz_tilt_min) this.ptz.forgetRange(id);
+    // Odwrócona oś: zapisane pozycje dostają przeciwny znak, żeby dalej wskazywały te same miejsca
+    const flipPan = Boolean(cam.ptz_invert_pan) !== Boolean(list[i].ptz_invert_pan);
+    const flipTilt = Boolean(cam.ptz_invert_tilt) !== Boolean(list[i].ptz_invert_tilt);
+    if (flipPan || flipTilt) this.ptz.mirror(id, flipPan, flipTilt);
     const prev = list[i];
     list[i] = cam;
     this.save(list);
@@ -736,7 +781,8 @@ export class CctvService {
   subscribe(id: string, quality: Quality, fn: FrameListener): { unsubscribe: () => void } | { error: string } {
     const cam = this.find(id);
     if (!cam) return { error: 'Nie ma takiej kamery.' };
-    if (!cam.enabled) return { error: 'Kamera jest wyłączona.' };
+    const off = this.offReason(id);
+    if (off) return { error: off };
     const key = this.key(id, quality);
     let stream = this.streams.get(key);
     if (!stream) {
@@ -780,7 +826,8 @@ export class CctvService {
   async snapshot(id: string): Promise<{ frame: Buffer; source: 'live' | 'grab' } | { error: string }> {
     const cam = this.find(id);
     if (!cam) return { error: 'Nie ma takiej kamery.' };
-    if (!cam.enabled) return { error: 'Kamera jest wyłączona.' };
+    const off = this.offReason(id);
+    if (off) return { error: off };
     for (const q of ['main', 'sub'] as Quality[]) {
       const frame = this.streams.get(this.key(id, q))?.freshFrame(1500);
       if (frame) return { frame, source: 'live' };
@@ -888,13 +935,14 @@ export class CctvService {
     if (!cam) throw new CctvValidationError('Nie ma takiej kamery.');
     if (!cam.ptz) throw new CctvValidationError('Ta kamera nie ma włączonego sterowania obrotem.');
     const port = cam.onvif_port ?? 80;
-    const key = `${cam.url}|${port}|${cam.ptz_invert_pan ? 'inv' : ''}|${cam.ptz_tilt_min ?? ''}`;
+    const key = `${cam.url}|${port}|${cam.ptz_invert_pan ? 'inv' : ''}|${cam.ptz_invert_tilt ? 'invt' : ''}|${cam.ptz_tilt_min ?? ''}`;
     const cached = this.ptzClients.get(id);
     if (cached?.key === key) return cached.client;
     const target = targetFromRtsp(cam.url, port);
     if (!target) throw new CctvValidationError('Z adresu RTSP nie da się odczytać adresu kamery.');
     const client = new OnvifPtz(target);
     client.invertPan = cam.ptz_invert_pan === true;
+    client.invertTilt = cam.ptz_invert_tilt === true;
     client.tiltMin = cam.ptz_tilt_min ?? null;
     this.ptzClients.set(id, { key, client });
     return client;

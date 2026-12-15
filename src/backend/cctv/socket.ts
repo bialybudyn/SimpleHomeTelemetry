@@ -47,14 +47,39 @@ export function handleCctvSocket(ws: WebSocket, cctv: CctvService): void {
         .filter((s): s is { id: string; quality: Quality } =>
           !!s && typeof s.id === 'string' && s.id.length > 0 && s.id.length < 100 && (s.quality === 'sub' || s.quality === 'main'))
         .map((s) => ({ id: s.id, quality: s.quality }));
+      requested = list.slice(0, 12);
       subscribe(list);
     } catch {
       // niepoprawna wiadomość — pomijamy
     }
   });
 
+  let requested: { id: string; quality: Quality }[] = [];
+  /** Harmonogram działania: poza nim podgląd znika z powodem, po nim wraca sam. */
+  const recheck = () => {
+    for (const { id, quality } of requested) {
+      const key = `${id}:${quality}`;
+      const off = cctv.offReason(id);
+      if (off) {
+        subs.get(key)?.();
+        subs.delete(key);
+        errors[key] = off;
+      } else if (!subs.has(key) && errors[key]) {
+        delete errors[key];
+        const header = Buffer.concat([Buffer.from([Buffer.byteLength(id)]), Buffer.from(id), Buffer.from([quality === 'main' ? 1 : 0])]);
+        const res = cctv.subscribe(id, quality, (frame) => {
+          if (ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > MAX_BUFFERED) return;
+          ws.send(Buffer.concat([header, frame]), { binary: true });
+        });
+        if ('error' in res) errors[key] = res.error;
+        else subs.set(key, res.unsubscribe);
+      }
+    }
+  };
+
   const statusTimer = setInterval(() => {
     if (ws.readyState !== WebSocket.OPEN) return;
+    recheck();
     ws.send(JSON.stringify({ type: 'status', streams: cctv.status(), errors }));
   }, 2000);
 

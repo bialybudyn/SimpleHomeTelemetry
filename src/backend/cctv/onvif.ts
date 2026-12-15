@@ -144,6 +144,8 @@ export class OnvifPtz {
    * Odwracamy na styku z kamerą, więc reszta panelu zawsze liczy „+ = w prawo”.
    */
   invertPan = false;
+  /** Odwrócona oś pionowa (np. obraz obrócony o 180° w kamerze). */
+  invertTilt = false;
   /** Najniżej w dół (stopnie): poniżej kamera widzi już własną obudowę. null = zakres kamery. */
   tiltMin: number | null = null;
 
@@ -295,9 +297,11 @@ export class OnvifPtz {
       .then((x) => {
         const r = parseAbsoluteRange(x);
         if (!r) return r;
-        const out = this.invertPan ? { ...r, panMin: -r.panMax, panMax: -r.panMin } : { ...r };
-        if (this.tiltMin !== null && this.tiltMin > out.tiltMin && this.tiltMin < out.tiltMax) out.tiltMin = this.tiltMin;
-        return out;
+        // Granica „w dół” dotyczy silnika (tam kamera zagląda w obudowę) — liczona przed odwróceniem osi
+        const m = { ...r };
+        if (this.tiltMin !== null && this.tiltMin > m.tiltMin && this.tiltMin < m.tiltMax) m.tiltMin = this.tiltMin;
+        const out = this.invertPan ? { ...m, panMin: -m.panMax, panMax: -m.panMin } : { ...m };
+        return this.invertTilt ? { ...out, tiltMin: -out.tiltMax, tiltMax: -out.tiltMin } : out;
       })
       .catch((err) => {
         this.range = null;
@@ -309,7 +313,7 @@ export class OnvifPtz {
   /** Ruch do pozycji absolutnej (jednostki jak w absoluteRange). */
   async absoluteMove(pan: number, tilt: number): Promise<void> {
     await this.ptz(
-      `<AbsoluteMove xmlns="${NS_PTZ}">{P}<Position><tt:PanTilt x="${round(this.invertPan ? -pan : pan)}" y="${round(tilt)}"/></Position></AbsoluteMove>`,
+      `<AbsoluteMove xmlns="${NS_PTZ}">{P}<Position><tt:PanTilt x="${round(this.invertPan ? -pan : pan)}" y="${round(this.invertTilt ? -tilt : tilt)}"/></Position></AbsoluteMove>`,
     );
   }
 
@@ -323,7 +327,7 @@ export class OnvifPtz {
   async move(pan: number, tilt: number, zoom = 0): Promise<void> {
     const z = clampUnit(zoom) ? `<tt:Zoom x="${clampUnit(zoom)}"/>` : '';
     await this.ptz(
-      `<ContinuousMove xmlns="${NS_PTZ}">{P}<Velocity><tt:PanTilt x="${clampUnit(this.invertPan ? -pan : pan)}" y="${clampUnit(tilt)}"/>${z}</Velocity></ContinuousMove>`,
+      `<ContinuousMove xmlns="${NS_PTZ}">{P}<Velocity><tt:PanTilt x="${clampUnit(this.invertPan ? -pan : pan)}" y="${clampUnit(this.invertTilt ? -tilt : tilt)}"/>${z}</Velocity></ContinuousMove>`,
     );
   }
 

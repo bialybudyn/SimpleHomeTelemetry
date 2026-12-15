@@ -104,3 +104,31 @@ describe('CCTV: harmonogram kamery', () => {
     expect(cleared.alarm_state).toEqual({ active: true, next: null });
   });
 });
+
+describe('CCTV: harmonogram działania kamery', () => {
+  it('poza harmonogramem: brak podglądu i zdjęcia (z powodem), bez nagrywania; w harmonogramie normalnie', async () => {
+    const db = new Db(':memory:');
+    const hm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    const later = new Date(Date.now() + 2 * 3600_000);
+    const later2 = new Date(Date.now() + 3 * 3600_000);
+    const cctv = new CctvService(db, {});
+    const cam = cctv.add({ name: 'Taras', url: 'rtsp://u:p@1.2.3.4/x', record: 'continuous', active_schedule: { kind: 'hours', from: hm(later), to: hm(later2) } });
+    expect(cctv.cameras()[0].active_state).toEqual({ active: false, next: expect.any(String) });
+    const res = cctv.subscribe(cam.id, 'sub', () => undefined);
+    expect(res).toEqual({ error: expect.stringMatching(/harmonogramem — włączy się .*o \d\d:\d\d/) });
+    expect(await cctv.snapshot(cam.id)).toEqual({ error: expect.stringMatching(/harmonogramem/) });
+    const spawned: string[][] = [];
+    const rec = new Recorder(db, cctv, null, null, {
+      dir: mkdtempSync(join(tmpdir(), 'act-')),
+      spawn: (args) => (spawned.push(args), Object.assign(new EventEmitter(), { stderr: new EventEmitter(), kill() {} }) as never),
+    });
+    rec.sync();
+    expect(spawned).toHaveLength(0);
+    cctv.update(cam.id, { active_schedule: null as never });
+    expect(cctv.offReason(cam.id)).toBeNull();
+    rec.sync();
+    expect(spawned).toHaveLength(1);
+    rec.stop();
+    db.close();
+  });
+});

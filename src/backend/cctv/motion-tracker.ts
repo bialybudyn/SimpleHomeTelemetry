@@ -9,8 +9,10 @@ import { MotionDetector, frameChange, type MotionBlob } from './motion-detect';
  * tak, żeby ruch był na środku kadru. Pętla zamknięta: po obrocie i uspokojeniu obrazu sprawdza
  * jeszcze raz i poprawia — dokładny kąt widzenia kamery nie jest potrzebny.
  *
- * Nie rusza kamery, gdy jedzie trasa, ktoś trzyma krzyżak albo niedawno sterował ręcznie.
- * Po chwili bez ruchu kamera wraca do domu albo na wybraną pozycję.
+ * Nie rusza kamery, gdy ktoś trzyma krzyżak albo niedawno sterował ręcznie.
+ * Śledzenie ma pierwszeństwo przed trasą: ruch zauważony na postoju trasy wstrzymuje ją, kamera
+ * śledzi, a po chwili bez ruchu trasa jedzie dalej od tej samej pozycji. Bez trasy kamera po chwili
+ * bez ruchu wraca do domu albo na wybraną pozycję.
  */
 
 export interface TrackerOptions {
@@ -175,7 +177,7 @@ export class MotionTracker {
 
   /** Włącza/wyłącza obserwację według konfiguracji kamer (po zmianie ustawień i co 30 s). */
   sync(): void {
-    const cams = this.cctv.configsWithSecrets().filter((c) => c.enabled && c.ptz && c.track_motion);
+    const cams = this.cctv.configsWithSecrets().filter((c) => c.enabled && c.ptz && c.track_motion && this.cctv.isActive(c));
     const wanted = new Map(cams.map((c) => [c.id, c]));
     for (const id of [...this.watches.keys()]) {
       const cam = wanted.get(id);
@@ -277,7 +279,8 @@ export class MotionTracker {
     const ptz = this.cctv.ptz;
     const prev = w.prev;
     w.prev = Uint8Array.from(frame);
-    if (w.moving || now < w.blindUntil) {
+    // Przejazd trasy między pozycjami: obraz się rusza — to nie jest ruch do śledzenia
+    if (w.moving || now < w.blindUntil || ptz.tourTravelling(id)) {
       w.detector.reset();
       w.streak = 0;
       if (!w.settling) {
@@ -298,7 +301,7 @@ export class MotionTracker {
       w.detector.reset();
       return;
     }
-    const pause = ptz.busy(id) ? 'trasa albo sterowanie' : ptz.sinceManual(id) < this.o.manualPauseMs ? 'sterowanie ręczne' : null;
+    const pause = ptz.stepping(id) ? 'sterowanie' : ptz.sinceManual(id) < this.o.manualPauseMs ? 'sterowanie ręczne' : null;
     w.paused = pause;
     if (pause) {
       w.detector.reset();
@@ -309,6 +312,8 @@ export class MotionTracker {
     const r = w.detector.feed(frame);
     if (r.kind === 'motion') {
       w.lastMotionAt = now;
+      // Trasa czeka, dopóki jest ruch; rusza po czasie powrotu bez ruchu
+      if (ptz.tourRunning(id)) ptz.holdTour(id, this.returnMs(id));
       w.streak++;
       const following = w.lastAimAt > 0 && now - w.lastAimAt < this.o.followWindowMs;
       if (w.streak >= (following ? this.o.followConfirmFrames : this.o.confirmFrames)) void this.follow(id, w, r.blob);
@@ -341,8 +346,20 @@ export class MotionTracker {
     }
   }
 
+  /** Ile ciszy po ruchu, zanim kamera wróci (albo trasa ruszy dalej). */
+  private returnMs(id: string): number {
+    const cam = this.cctv.configsWithSecrets().find((c) => c.id === id);
+    const sec = cam?.track_return_sec ?? DEFAULT_RETURN_SEC;
+    return (sec || 30) * 1000;
+  }
+
   private maybeReturn(id: string, w: Watch, now: number): void {
     if (!w.away || w.moving) return;
+    // Trasa przejmuje kamerę sama, gdy minie wstrzymanie
+    if (this.cctv.ptz.tourRunning(id)) {
+      w.away = false;
+      return;
+    }
     const cam = this.cctv.configsWithSecrets().find((c) => c.id === id);
     const sec = cam?.track_return_sec ?? DEFAULT_RETURN_SEC;
     if (!sec || now - Math.max(w.lastMotionAt, w.lastAimAt) < sec * 1000) return;

@@ -177,7 +177,7 @@ export class Recorder {
     for (const c of this.cctv.configsWithSecrets()) {
       if (!c.enabled || !c.record || c.record === 'off') continue;
       // Poza harmonogramem nagrywania ffmpeg nie działa — nic nie trafia na dysk
-      if (!scheduleActive(c.record_schedule, now, loc)) continue;
+      if (!scheduleActive(c.record_schedule, now, loc) || !scheduleActive(c.active_schedule, now, loc)) continue;
       const url = c.record_quality === 'sub' && c.sub_url ? c.sub_url : c.url;
       out.set(c.id, { cam: c, key: url, url });
     }
