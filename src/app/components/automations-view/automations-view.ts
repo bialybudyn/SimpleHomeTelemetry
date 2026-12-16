@@ -30,7 +30,29 @@ const OPS: { v: AutomationOp; label: string }[] = [
   { v: '!=', label: '≠' },
   { v: 'changed', label: 'zmieni się' },
 ];
-const ATTRS = ['state', 'last_temperature', 'last_humidity', 'power', 'voltage', 'current', 'energy', 'occupancy', 'contact', 'water_leak', 'illuminance', 'battery'];
+/** Atrybuty urządzeń: liczbowe (porównania) albo dwustanowe (tylko =, ≠, zmieni się i wybór stanu). */
+interface AttrDef {
+  v: string;
+  label: string;
+  /** Dwie wartości do wyboru (pierwsza = stan „aktywny”); brak = liczba. */
+  states?: { value: boolean | string; label: string }[];
+  /** Kategoria urządzenia, przy której atrybut jest dostępny nawet bez odczytu. */
+  category?: string;
+}
+const ATTR_DEFS: AttrDef[] = [
+  { v: 'occupancy', label: 'Ruch', category: 'occupancy', states: [{ value: true, label: 'ruch wykryty' }, { value: false, label: 'brak ruchu' }] },
+  { v: 'contact', label: 'Drzwi / okno', category: 'contact', states: [{ value: false, label: 'otwarte' }, { value: true, label: 'zamknięte' }] },
+  { v: 'water_leak', label: 'Zalanie', category: 'water_leak', states: [{ value: true, label: 'zalanie' }, { value: false, label: 'sucho' }] },
+  { v: 'state', label: 'Włączenie', states: [{ value: 'ON', label: 'włączone' }, { value: 'OFF', label: 'wyłączone' }] },
+  { v: 'last_temperature', label: 'Temperatura (°C)' },
+  { v: 'last_humidity', label: 'Wilgotność (%)' },
+  { v: 'illuminance', label: 'Natężenie światła (lx)' },
+  { v: 'power', label: 'Moc (W)' },
+  { v: 'voltage', label: 'Napięcie (V)' },
+  { v: 'current', label: 'Prąd (A)' },
+  { v: 'energy', label: 'Energia (kWh)' },
+  { v: 'battery', label: 'Bateria (%)' },
+];
 const METRICS: { v: InverterMetric; label: string }[] = [
   { v: 'pv_power', label: 'Moc PV (W)' },
   { v: 'battery_soc', label: 'Naładowanie baterii (%)' },
@@ -240,18 +262,26 @@ function newDraft(): Automation {
                 }
                 @case ('device_state') {
                   <div class="grid grid-cols-2 gap-2">
-                    <select class="field col-span-2" [value]="anyTrig().deviceId" (change)="patchTrig({ deviceId: val($event) })">
+                    <select class="field col-span-2" [value]="anyTrig().deviceId" (change)="setStateDevice(null, val($event))">
                       <option value="">— wybierz urządzenie —</option>
-                      @for (dev of telemetry.devices(); track dev.ieee_address) { <option [value]="dev.ieee_address">{{ dev.friendly_name }}</option> }
+                      @for (dev of telemetry.devices(); track dev.ieee_address) { <option [value]="dev.ieee_address" [selected]="dev.ieee_address === anyTrig().deviceId">{{ dev.friendly_name }}</option> }
                     </select>
-                    <select class="field" [value]="anyTrig().attribute" (change)="patchTrig({ attribute: val($event) })">
-                      @for (at of attrs; track at) { <option [value]="at">{{ at }}</option> }
+                    <select class="field" [value]="anyTrig().attribute" (change)="setStateAttr(null, val($event))">
+                      @for (at of attrsFor(anyTrig().deviceId); track at.v) { <option [value]="at.v" [selected]="at.v === anyTrig().attribute">{{ at.label }}</option> }
                     </select>
                     <div class="flex gap-2">
                       <select class="field" [value]="anyTrig().op" (change)="patchTrig({ op: val($event) })">
-                        @for (o of ops; track o.v) { <option [value]="o.v">{{ o.label }}</option> }
+                        @for (o of opsFor(anyTrig().attribute); track o.v) { <option [value]="o.v" [selected]="o.v === anyTrig().op">{{ o.label }}</option> }
                       </select>
-                      @if (anyTrig().op !== 'changed') { <input class="field" [value]="anyTrig().value ?? ''" (input)="patchTrig({ value: val($event) })" placeholder="wartość" /> }
+                      @if (anyTrig().op !== 'changed') {
+                        @if (attrDef(anyTrig().attribute)?.states; as st) {
+                          <select class="field" (change)="patchTrig({ value: stateValue(anyTrig().attribute, val($event)) })" aria-label="Stan">
+                            @for (o of st; track $index) { <option [value]="'' + o.value" [selected]="sameValue(o.value, anyTrig().value)">{{ o.label }}</option> }
+                          </select>
+                        } @else {
+                          <input class="field" [value]="anyTrig().value ?? ''" (input)="patchTrig({ value: val($event) })" placeholder="wartość" />
+                        }
+                      }
                     </div>
                   </div>
                 }
@@ -326,10 +356,16 @@ function newDraft(): Automation {
                   </select>
                   @switch (c.kind) {
                     @case ('device_state') {
-                      <select class="field !w-auto" [value]="anyC(c).deviceId" (change)="patchCond($index, { deviceId: val($event) })"><option value="">— urządzenie —</option>@for (dev of telemetry.devices(); track dev.ieee_address) { <option [value]="dev.ieee_address">{{ dev.friendly_name }}</option> }</select>
-                      <select class="field !w-auto" [value]="anyC(c).attribute" (change)="patchCond($index, { attribute: val($event) })">@for (at of attrs; track at) { <option [value]="at">{{ at }}</option> }</select>
-                      <select class="field !w-16" [value]="anyC(c).op" (change)="patchCond($index, { op: val($event) })">@for (o of ops; track o.v) { <option [value]="o.v">{{ o.label }}</option> }</select>
-                      <input class="field !w-24" [value]="anyC(c).value ?? ''" (input)="patchCond($index, { value: val($event) })" placeholder="wartość" />
+                      <select class="field !w-auto" [value]="anyC(c).deviceId" (change)="setStateDevice($index, val($event))"><option value="">— urządzenie —</option>@for (dev of telemetry.devices(); track dev.ieee_address) { <option [value]="dev.ieee_address" [selected]="dev.ieee_address === anyC(c).deviceId">{{ dev.friendly_name }}</option> }</select>
+                      <select class="field !w-auto" [value]="anyC(c).attribute" (change)="setStateAttr($index, val($event))">@for (at of attrsFor(anyC(c).deviceId); track at.v) { <option [value]="at.v" [selected]="at.v === anyC(c).attribute">{{ at.label }}</option> }</select>
+                      <select class="field !w-16" [value]="anyC(c).op" (change)="patchCond($index, { op: val($event) })">@for (o of opsFor(anyC(c).attribute, true); track o.v) { <option [value]="o.v" [selected]="o.v === anyC(c).op">{{ o.label }}</option> }</select>
+                      @if (attrDef(anyC(c).attribute)?.states; as st) {
+                        <select class="field !w-auto" (change)="patchCond($index, { value: stateValue(anyC(c).attribute, val($event)) })" aria-label="Stan">
+                          @for (o of st; track $index) { <option [value]="'' + o.value" [selected]="sameValue(o.value, anyC(c).value)">{{ o.label }}</option> }
+                        </select>
+                      } @else {
+                        <input class="field !w-24" [value]="anyC(c).value ?? ''" (input)="patchCond($index, { value: val($event) })" placeholder="wartość" />
+                      }
                     }
                     @case ('inverter') {
                       <select class="field !w-auto" [value]="anyC(c).metric" (change)="patchCond($index, { metric: val($event) })">@for (m of metrics; track m.v) { <option [value]="m.v">{{ m.label }}</option> }</select>
@@ -484,7 +520,6 @@ export class AutomationsView {
   readonly error = signal<string | null>(null);
 
   readonly ops = OPS;
-  readonly attrs = ATTRS;
   readonly metrics = METRICS;
   readonly days = DAYS;
 
@@ -595,6 +630,56 @@ export class AutomationsView {
     });
   }
 
+  // --- atrybuty zależne od urządzenia ---
+  attrDef(attr: string): AttrDef | undefined { return ATTR_DEFS.find((a) => a.v === attr); }
+  /** Atrybuty, które urządzenie faktycznie zgłasza (albo wynikają z kategorii); bez urządzenia — wszystkie. */
+  attrsFor(deviceId: string): AttrDef[] {
+    const dev = this.telemetry.devices().find((d) => d.ieee_address === deviceId) as unknown as Record<string, unknown> | undefined;
+    if (!dev) return ATTR_DEFS;
+    const list = ATTR_DEFS.filter((a) => (dev[a.v] !== undefined && dev[a.v] !== null) || (a.category && a.category === dev['category']));
+    return list.length ? list : ATTR_DEFS;
+  }
+  /** Operatory: dla stanów dwuwartościowych tylko =, ≠ (i „zmieni się” w wyzwalaczu). */
+  opsFor(attr: string, condition = false): { v: AutomationOp; label: string }[] {
+    const ops = this.attrDef(attr)?.states ? OPS.filter((o) => o.v === '==' || o.v === '!=' || o.v === 'changed') : OPS;
+    return condition ? ops.filter((o) => o.v !== 'changed') : ops;
+  }
+  stateValue(attr: string, raw: string): boolean | string {
+    return this.attrDef(attr)?.states?.find((s) => String(s.value) === raw)?.value ?? raw;
+  }
+  sameValue(a: unknown, b: unknown): boolean { return String(a) === String(b); }
+  /** Domyślny operator i wartość dla atrybutu (stan: „= aktywny”, liczba: „< 20”). */
+  private attrDefaults(attr: string): { op: AutomationOp; value: number | string | boolean } {
+    const st = this.attrDef(attr)?.states;
+    return st ? { op: '==', value: st[0].value } : { op: '<', value: 20 };
+  }
+  private stateTarget(d: Automation, i: number | null): Record<string, unknown> | null {
+    const t = i === null ? d.trigger : d.conditions.items[i];
+    return t && t.kind === 'device_state' ? (t as unknown as Record<string, unknown>) : null;
+  }
+  setStateDevice(i: number | null, deviceId: string): void {
+    const attrs = this.attrsFor(deviceId);
+    this.set((d) => {
+      const t = this.stateTarget(d, i);
+      if (!t) return;
+      t['deviceId'] = deviceId;
+      if (!attrs.some((a) => a.v === t['attribute'])) Object.assign(t, { attribute: attrs[0].v }, this.attrDefaults(attrs[0].v));
+    });
+  }
+  setStateAttr(i: number | null, attr: string): void {
+    this.set((d) => {
+      const t = this.stateTarget(d, i);
+      if (!t) return;
+      const wasState = !!this.attrDef(String(t['attribute']))?.states;
+      const isState = !!this.attrDef(attr)?.states;
+      t['attribute'] = attr;
+      if (wasState || isState) Object.assign(t, this.attrDefaults(attr));
+    });
+  }
+  private valueLabel(attr: string, v: unknown): string {
+    return this.attrDef(attr)?.states?.find((s) => String(s.value) === String(v))?.label ?? String(v);
+  }
+
   windowLabel(a: Automation): string { return activeWindowLabel(a.active); }
   setWindowMode(mode: 'always' | 'window'): void {
     this.set((d) => {
@@ -641,7 +726,12 @@ export class AutomationsView {
   triggerSummary(a: Automation): string {
     const t = a.trigger;
     if (t.kind === 'button') return `${this.deviceName(t.deviceId)}: ${this.actionName(t.action)}`;
-    if (t.kind === 'device_state') return `${this.deviceName(t.deviceId)}: ${t.attribute} ${t.op}${t.op === 'changed' ? '' : ' ' + t.value}`;
+    if (t.kind === 'device_state') {
+      const label = this.attrDef(t.attribute)?.label ?? t.attribute;
+      if (t.op === 'changed') return `${this.deviceName(t.deviceId)}: ${label} zmieni się`;
+      if (this.attrDef(t.attribute)?.states) return `${this.deviceName(t.deviceId)}: ${t.op === '!=' ? 'nie ' : ''}${this.valueLabel(t.attribute, t.value)}`;
+      return `${this.deviceName(t.deviceId)}: ${label} ${OPS.find((o) => o.v === t.op)?.label ?? t.op} ${t.value}`;
+    }
     if (t.kind === 'schedule') return `o ${t.time}${t.days.length ? ' (' + t.days.map((d) => DAYS.find((x) => x.v === d)?.l).join(',') + ')' : ' codziennie'}`;
     if (t.kind === 'storm_near') return 'burza w pobliżu (wyładowania)';
     if (t.kind === 'motion') return `ruch: ${t.deviceIds.map((id) => this.deviceName(id)).join(', ') || '—'}`;
@@ -798,7 +888,7 @@ export class AutomationsView {
 
   private coerce(d: Automation): Automation {
     const c = structuredClone(d);
-    const fixOp = (o: any) => { if (o && o.op && o.op !== 'changed' && o.value !== undefined && o.value !== '' && !isNaN(Number(o.value))) o.value = Number(o.value); };
+    const fixOp = (o: any) => { if (o && o.op && o.op !== 'changed' && typeof o.value === 'string' && o.value.trim() !== '' && !isNaN(Number(o.value))) o.value = Number(o.value); };
     fixOp(c.trigger);
     c.conditions.items.forEach(fixOp);
     return c;
