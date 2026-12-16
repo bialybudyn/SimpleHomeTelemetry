@@ -169,6 +169,10 @@ export class VoiceControl {
     'czy w sobotę będzie padać',
     'jaka jest nastawa termostatu w sypialni',
     'które głowice grzeją',
+    'obróć kamerę na kuchnię',
+    'obróć kamerę trochę w lewo',
+    'włącz trasę kamery',
+    'gdzie patrzy kamera',
   ];
 
   // --- nagrywanie ---

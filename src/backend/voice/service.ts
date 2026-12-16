@@ -27,6 +27,33 @@ export interface VoiceDeps {
   audit: (text: string) => void;
   /** Prognoza dla domu (bez niej pytania o pogodę dostają odpowiedź „niedostępna”). */
   forecast?: () => Promise<HomeForecast>;
+  /** Kamery z obrotem (PTZ). */
+  ptz?: VoicePtz;
+}
+
+export interface VoicePtzCamera {
+  id: string;
+  name: string;
+  presets: { id: string; name: string; pan?: number; tilt?: number }[];
+  tours: { id: string; name: string }[];
+  /** Działająca trasa (id). */
+  running: string | null;
+  /** Bieżąca pozycja (tylko kamery z obrotem na współrzędne). */
+  position: { pan: number; tilt: number } | null;
+  /** Rozpiętość zakresu obrotu (do oceny, czy kamera stoi na pozycji). */
+  span: number | null;
+}
+
+export interface VoicePtz {
+  cameras: () => Promise<VoicePtzCamera[]>;
+  preset: (id: string, presetId: string) => Promise<void>;
+  home: (id: string) => Promise<void>;
+  startTour: (id: string, tourId: string) => Promise<void>;
+  stopTour: (id: string) => void;
+  /** Obrót o `steps` kroków w kierunku (pan: + w prawo, tilt: + w górę). */
+  nudge: (id: string, pan: number, tilt: number, steps: number) => Promise<void>;
+  tracking: (id: string) => Promise<boolean | null>;
+  setTracking: (id: string, on: boolean) => Promise<void>;
 }
 
 export interface VoiceReply {
@@ -83,14 +110,28 @@ export class VoiceService {
   constructor(private readonly deps: VoiceDeps) {}
 
   /** Słownik dla rozpoznawania mowy: polecenia + nazwy urządzeń, pomieszczeń, automatyzacji i pieców. */
-  grammar(): string[] {
+  async grammar(): Promise<string[]> {
     const devs = this.devices();
     return buildGrammar([
       ...devs.map((d) => d.friendly_name),
       ...devs.map((d) => d.room ?? ''),
       ...this.deps.automations().map((a) => a.name),
       ...this.deps.heating.list().map((c) => c.name),
+      ...(await this.ptzNames()),
     ]);
+  }
+
+  private ptzCache: { at: number; names: string[] } | null = null;
+
+  /** Nazwy kamer, pozycji i tras do słownika (odświeżane co minutę; kamera bez odpowiedzi nie blokuje). */
+  private async ptzNames(): Promise<string[]> {
+    if (!this.deps.ptz) return [];
+    if (this.ptzCache && Date.now() - this.ptzCache.at < 60_000) return this.ptzCache.names;
+    const cams = await Promise.race([this.deps.ptz.cameras().catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 1500))]);
+    if (!cams) return this.ptzCache?.names ?? [];
+    const names = cams.flatMap((c) => [c.name, ...c.presets.map((p) => p.name), ...c.tours.map((t) => t.name)]);
+    this.ptzCache = { at: Date.now(), names };
+    return names;
   }
 
   /** Lista pomieszczeń (do podpowiedzi w panelu). */
@@ -171,7 +212,7 @@ export class VoiceService {
 
     switch (intent.kind) {
       case 'help':
-        return done(true, 'Możesz powiedzieć na przykład: włącz światło w salonie, ustaw ogrzewanie na 21 stopni, jaka jest temperatura w sypialni, czy drzwi są zamknięte, jaka będzie pogoda jutro, czy będzie padać, co pokazuje termostat w sypialni, włącz kominek na 3 godziny, uruchom automatyzację.');
+        return done(true, 'Możesz powiedzieć na przykład: włącz światło w salonie, ustaw ogrzewanie na 21 stopni, jaka jest temperatura w sypialni, czy drzwi są zamknięte, jaka będzie pogoda jutro, czy będzie padać, co pokazuje termostat w sypialni, obróć kamerę na kuchnię, włącz trasę kamery, włącz kominek na 3 godziny, uruchom automatyzację.');
 
       case 'unknown':
         return done(false, 'Nie zrozumiałem polecenia. Powiedz na przykład: włącz światło w salonie.');
@@ -340,6 +381,9 @@ export class VoiceService {
       case 'weather':
         return this.weather(intent, done);
 
+      case 'ptz':
+        return this.ptz(intent, nums, done);
+
       case 'query_thermostat': {
         const trvs = all.filter((d) => typeof d.current_heating_setpoint === 'number' || d.category === 'climate');
         if (!trvs.length) return done(false, 'Nie ma termostatów ani głowic.');
@@ -399,6 +443,111 @@ export class VoiceService {
           : { tv_volume_step: (intent.op === 'up' ? 1 : -1) * Math.min(10, intent.value ?? 3) };
         const res = await this.deps.send(d, cmd);
         return done(res.success, res.success ? `${d.friendly_name}: ${res.message}.` : `${d.friendly_name}: ${res.message}`, [d]);
+      }
+    }
+  }
+
+  private async ptz(
+    intent: Extract<Intent, { kind: 'ptz' }>,
+    nums: string[],
+    done: (ok: boolean, reply: string) => VoiceReply,
+  ): Promise<VoiceReply> {
+    const ptz = this.deps.ptz;
+    if (!ptz) return done(false, 'Nie ma kamer z obrotem.');
+    const cams = await ptz.cameras();
+    if (!cams.length) return done(false, 'Nie ma kamer z obrotem.');
+    this.ptzCache = null;
+
+    // Kamera po nazwie; słowa, które pasują do nazwy kamery, nie szukają już pozycji
+    const nameWords = (c: VoicePtzCamera) => tokens(c.name).filter((w) => !/^\d/.test(w));
+    const named = cams.filter((c) => intent.target.some((w) => nameWords(c).some((n) => wordMatch(w, n))));
+    const rest = (c: VoicePtzCamera) => intent.target.filter((w) => !nameWords(c).some((n) => wordMatch(w, n)));
+    let pool = named.length ? named : cams;
+
+    // Pozycja: dopasowanie słów i numeru („schody dwa” = „Schody 2”, „salon” = „Salon”, nie „Salon2”)
+    const presetScore = (c: VoicePtzCamera, name: string) => {
+      const tok = tokens(name);
+      const words = rest(c);
+      const hit = tok.filter((n) => !/^\d/.test(n) && words.some((w) => wordMatch(w, n))).length;
+      if (!hit) return 0;
+      const pn = tok.filter((n) => /^\d/.test(n));
+      let s = hit;
+      if (pn.length && pn.every((n) => nums.includes(n))) s += 1;
+      if (pn.some((n) => !nums.includes(n))) s -= 0.5;
+      if (!pn.length && nums.length) s -= 0.5;
+      return s;
+    };
+    if (intent.op === 'goto' && !named.length && cams.length > 1) {
+      const withPreset = cams.filter((c) => c.presets.some((p) => presetScore(c, p.name) > 0));
+      if (withPreset.length) pool = withPreset;
+    }
+    if (pool.length > 1) return done(false, `Którą kamerę? ${list(pool.map((c) => c.name))}.`);
+    const cam = pool[0];
+    const runningTour = cam.tours.find((t) => t.id === cam.running);
+
+    switch (intent.op) {
+      case 'goto': {
+        if (!rest(cam).length) {
+          const names = cam.presets.map((p) => `„${p.name}”`);
+          return done(false, names.length ? `Na którą pozycję? ${cam.name} ma: ${list(names)}.` : `${cam.name} nie ma zapisanych pozycji.`);
+        }
+        const scored = cam.presets.map((p) => ({ p, s: presetScore(cam, p.name) })).filter((x) => x.s > 0);
+        if (!scored.length) return done(false, `${cam.name} nie ma pozycji „${rest(cam).join(' ')}”.`);
+        const top = Math.max(...scored.map((x) => x.s));
+        const best = scored.filter((x) => x.s === top);
+        if (best.length > 1) return done(false, `Pasuje kilka pozycji: ${list(best.map((x) => `„${x.p.name}”`))}.`);
+        await ptz.preset(cam.id, best[0].p.id);
+        return done(true, `${cam.name}: obracam na „${best[0].p.name}”.${runningTour ? ' Trasa stoi przez 2 minuty.' : ''}`);
+      }
+      case 'home':
+        await ptz.home(cam.id);
+        return done(true, `${cam.name}: pozycja domowa.${runningTour ? ' Trasa stoi przez 2 minuty.' : ''}`);
+      case 'nudge': {
+        const dir = intent.pan < 0 ? 'w lewo' : intent.pan > 0 ? 'w prawo' : intent.tilt > 0 ? 'w górę' : 'w dół';
+        await ptz.nudge(cam.id, intent.pan, intent.tilt, intent.amount === 1 ? 2 : intent.amount === 3 ? 10 : 5);
+        return done(true, `${cam.name}: obracam ${dir}.`);
+      }
+      case 'tour': {
+        if (!cam.tours.length) return done(false, `${cam.name} nie ma zapisanych tras.`);
+        let tour = cam.tours.length === 1 ? cam.tours[0] : undefined;
+        if (!tour) {
+          const words = rest(cam);
+          const scored = cam.tours.map((t) => ({ t, s: tokens(t.name).filter((n) => words.some((w) => wordMatch(w, n))).length })).filter((x) => x.s > 0);
+          const top = Math.max(0, ...scored.map((x) => x.s));
+          const best = scored.filter((x) => x.s === top);
+          if (best.length !== 1) return done(false, `Którą trasę? ${list(cam.tours.map((t) => `„${t.name}”`))}.`);
+          tour = best[0].t;
+        }
+        if (cam.running === tour.id) return done(true, `Trasa „${tour.name}” już działa.`);
+        await ptz.startTour(cam.id, tour.id);
+        return done(true, `${cam.name}: uruchamiam trasę „${tour.name}”.`);
+      }
+      case 'stop_tour':
+        if (!runningTour) return done(true, `${cam.name}: żadna trasa nie działa.`);
+        ptz.stopTour(cam.id);
+        return done(true, `${cam.name}: trasa „${runningTour.name}” zatrzymana.`);
+      case 'track_on':
+      case 'track_off': {
+        const on = intent.op === 'track_on';
+        await ptz.setTracking(cam.id, on);
+        return done(true, `${cam.name}: śledzenie ruchu ${on ? 'włączone' : 'wyłączone'}.`);
+      }
+      case 'where': {
+        const parts: string[] = [];
+        const pos = cam.position;
+        const placed = cam.presets.filter((p) => p.pan !== undefined && p.tilt !== undefined);
+        if (!pos) parts.push(`${cam.name}: nie znam teraz pozycji kamery.`);
+        else if (!placed.length) parts.push(`${cam.name}: brak zapisanych pozycji do porównania.`);
+        else {
+          const dist = (p: (typeof placed)[number]) => Math.hypot(p.pan! - pos.pan, p.tilt! - pos.tilt);
+          const near = placed.reduce((a, b) => (dist(b) < dist(a) ? b : a));
+          const close = dist(near) <= (cam.span ?? 360) * 0.03;
+          parts.push(close ? `${cam.name} patrzy na „${near.name}”.` : `${cam.name} patrzy między pozycjami, najbliżej „${near.name}”.`);
+        }
+        if (runningTour) parts.push(`Działa trasa „${runningTour.name}”.`);
+        const tr = await ptz.tracking(cam.id).catch(() => null);
+        if (tr !== null) parts.push(`Śledzenie ruchu ${tr ? 'włączone' : 'wyłączone'}.`);
+        return done(true, parts.join(' '));
       }
     }
   }

@@ -181,8 +181,39 @@ export type Intent =
   | { kind: 'tv_volume'; op: 'up' | 'down' | 'mute' | 'unmute' | 'set'; value: number | null; target: string[] }
   | { kind: 'weather'; day: WeatherDay; aspect: 'general' | 'rain' | 'snow' | 'wind' | 'temp' }
   | { kind: 'query_thermostat'; target: string[]; aspect: 'all' | 'heating' | 'battery' | 'window' }
+  | { kind: 'ptz'; op: PtzVoiceOp; target: string[]; pan: number; tilt: number; amount: 1 | 2 | 3 }
   | { kind: 'help' }
   | { kind: 'unknown' };
+
+/** Polecenia kamer PTZ: pozycja, pozycja domowa, trasa, obrót w kierunku, śledzenie ruchu, „gdzie patrzy”. */
+export type PtzVoiceOp = 'goto' | 'home' | 'tour' | 'stop_tour' | 'nudge' | 'track_on' | 'track_off' | 'where';
+
+/** Słowa polecenia kamery — nie są nazwą pozycji. */
+const PTZ_WORD = /^(kamer|obroc|obrot|skieruj|przekrec|pozycj|ustaw|pokaz|patrz|spojrz|tras|patrol|sledz|lewo|prawo|gore|gory|dol|dolu|troche|lekko|odrobin|bardziej|mocn|duzo|gdzie|celuje|skierowan|start|stop|wznow|przerwij|zakoncz|wlacz|wylacz|uruchom|zatrzymaj|odpal|domow|wyjsciow|poczatk|srodk|centrum)/;
+
+function parsePtz(t: string[], target: string[]): Intent | null {
+  const cam = has(t, /^kamer/);
+  const turn = has(t, /^(obroc|obrot|skieruj|przekrec)/);
+  const track = has(t, /^sledz/);
+  const patrol = has(t, /^patrol/);
+  if (!cam && !turn && !track && !patrol) return null;
+  if (has(t, /^(automatyzac|scen)/)) return null; // „uruchom automatyzację ruch kamera”
+  const off = has(t, /^(wylacz|wylaczyc|zatrzymaj|stop|zakoncz|przerwij|anuluj)$/);
+  const words = target.filter((w) => !PTZ_WORD.test(w));
+  const base = { kind: 'ptz' as const, target: words, pan: 0, tilt: 0, amount: 2 as 1 | 2 | 3 };
+  if (track) return { ...base, op: off ? 'track_off' : 'track_on' };
+  if (patrol || has(t, /^tras/)) return { ...base, op: off ? 'stop_tour' : 'tour' };
+  if (has(t, /^gdzie$/) || has(t, /^(patrzy|celuje|skierowan)/)) return { ...base, op: 'where' };
+  const pan = has(t, /^lewo$/) ? -1 : has(t, /^prawo$/) ? 1 : 0;
+  const tilt = has(t, /^(gore|gory)$/) ? 1 : has(t, /^(dol|dolu)$/) ? -1 : 0;
+  if (pan || tilt) {
+    const amount = has(t, /^(troche|lekko|odrobin)/) ? 1 : has(t, /^(bardziej|mocn|duzo|maksymaln)/) ? 3 : 2;
+    return { ...base, op: 'nudge', pan, tilt, amount };
+  }
+  if (has(t, /^(domow|wyjsciow|poczatk|srodk|centrum)/) || (!words.length && has(t, /^(domu|start)$/))) return { ...base, op: 'home' };
+  if (off && !words.length) return { ...base, op: 'stop_tour' };
+  return { ...base, op: 'goto' };
+}
 
 const has = (t: string[], re: RegExp) => t.some((w) => re.test(w));
 const first = (t: string[], re: RegExp) => t.findIndex((w) => re.test(w));
@@ -216,6 +247,10 @@ export function parseCommand(text: string): Intent {
   const isQuestion = has(t, /^(czy|jaka|jaki|jakie|ile|jak)$/);
 
   if (has(t, /^(pomoc|pomocy)$/) || (t.includes('co') && has(t, /^(potrafisz|umiesz|mozesz)$/))) return { kind: 'help' };
+
+  // Kamery PTZ (przed pogodą i ustawianiem: „ustaw kamerę na schody dwa”)
+  const ptz = parsePtz(t, target);
+  if (ptz) return ptz;
 
   // Pogoda i prognoza
   const weatherWord = has(t, /^(pogod|prognoz|padac|pada|padal|deszcz|snieg|sniez|wiatr$|wiatru|wiatrem|wiac|wieje|wietrzn|burz|parasol|slonecz|slonce|pochmurn)/);
@@ -315,6 +350,8 @@ export const COMMAND_WORDS = (
   'pogoda pogody pogodę prognoza prognozę prognozy dziś dzisiaj jutro pojutrze poniedziałek wtorek środa środę czwartek piątek sobota sobotę niedziela niedzielę weekend ' +
   'będzie padać pada deszcz deszczu śnieg śniegu wiatr wiać wieje wietrznie burza burze parasol słonecznie zewnątrz dworze polu ' +
   'zadana zadaną zadanej nastawa nastawę ustawiony ustawiona które który która grzeją bateria baterii baterie bateriach pokazuje pokazują wykryły wykrył wykryte otwarte stan termostaty termostatów głowice głowic kaloryfery ' +
+  'kamera kamerę kamery kamerze kamerą kamer obróć obrót skieruj pokaż pozycja pozycję pozycji domowa domową domowej wyjściowa wyjściową wyjściowej środek ' +
+  'lewo prawo górę góry dół dołu trochę lekko bardziej mocniej gdzie patrzy patrzą celuje trasa trasę trasy patrol patrolu śledzenie śledzenia śledź wznów przerwij start ' +
   'godzin godziny godzinę godzina minut pół przecinek zakończ koniec anuluj stop pomoc co potrafisz umiesz ' +
   'zero jeden jedna dwa dwie trzy cztery pięć sześć siedem osiem dziewięć dziesięć jedenaście dwanaście trzynaście czternaście piętnaście ' +
   'szesnaście siedemnaście osiemnaście dziewiętnaście dwadzieścia trzydzieści czterdzieści pięćdziesiąt sześćdziesiąt siedemdziesiąt osiemdziesiąt dziewięćdziesiąt sto'

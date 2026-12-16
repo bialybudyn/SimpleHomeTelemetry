@@ -4,6 +4,7 @@ import { CctvValidationError, MAX_CAMERAS } from '../cctv/service';
 import { DEFAULT_RETURN_SEC, DEFAULT_TOUR_RESUME_SEC } from '../cctv/motion-tracker';
 import { SONOFF_ACTIONS, type SonoffAction } from '../cctv/sonoff-camera';
 import { scheduleLocation } from '../cctv/schedule';
+import { applyTracking, trackingState } from '../cctv/tracking-toggle';
 import { sunTimes } from '../rules/sun';
 import type { SunInfo } from '../../app/models/cctv-schedule.models';
 import { VENDOR_ACTIONS, type VendorAction } from '../../app/models/cctv-vendor.models';
@@ -179,15 +180,10 @@ export function cctvRouter(b: Backend): Router {
     const state = await cctv.ptzState(id);
     if (state.mode !== 'absolute') return state;
     const cam = cctv.configsWithSecrets().find((c) => c.id === id);
-    const cameraTrace = await cctv.sonoffSmartTrace(id);
-    const cameraAvailable = cameraTrace !== null;
-    const mode = cameraAvailable && cam?.track_mode !== 'panel' ? 'camera' : 'panel';
     return {
       ...state,
       tracking: {
-        enabled: mode === 'camera' ? cameraTrace === true : cam?.track_motion === true,
-        mode,
-        cameraAvailable,
+        ...(await trackingState(cctv, id)),
         sensitivity: cam?.track_sensitivity ?? 'medium',
         returnSec: cam?.track_return_sec ?? DEFAULT_RETURN_SEC,
         returnTo: cam?.track_return_to || 'home',
@@ -200,32 +196,7 @@ export function cctvRouter(b: Backend): Router {
   r.put(
     '/api/cctv/cameras/:id/ptz/tracking',
     ptzRoute(async (id, req) => {
-      const body = (req.body ?? {}) as Record<string, unknown>;
-      const state = await cctv.ptzState(id);
-      if (state.mode !== 'absolute') throw new CctvValidationError('Śledzenie wymaga kamery z obrotem na współrzędne.');
-      const cam = cctv.configsWithSecrets().find((c) => c.id === id);
-      const cameraTrace = await cctv.sonoffSmartTrace(id);
-      const cameraAvailable = cameraTrace !== null;
-      const reqMode = body['mode'] === 'camera' || body['mode'] === 'panel' ? (body['mode'] as 'camera' | 'panel') : undefined;
-      if (reqMode === 'camera' && !cameraAvailable) throw new CctvValidationError('Kamera nie ma śledzenia dostępnego przez API (podaj hasło panelu kamery Sonoff).');
-      if (cameraAvailable) {
-        // Jeden przełącznik, dwa mechanizmy: działa tylko wybrany tryb
-        const prevMode = cam?.track_mode === 'panel' ? 'panel' : 'camera';
-        const mode = reqMode ?? prevMode;
-        const wasOn = prevMode === 'camera' ? cameraTrace === true : cam?.track_motion === true;
-        const on = typeof body['enabled'] === 'boolean' ? body['enabled'] : wasOn;
-        await cctv.sonoffSetSmartTrace(id, on && mode === 'camera');
-        cctv.update(id, { track_mode: mode, track_motion: on && mode === 'panel' });
-        delete body['enabled'];
-      }
-      cctv.update(id, {
-        ...(typeof body['enabled'] === 'boolean' ? { track_motion: body['enabled'] } : {}),
-        ...(body['sensitivity'] !== undefined ? { track_sensitivity: body['sensitivity'] as never } : {}),
-        ...(body['returnSec'] !== undefined ? { track_return_sec: Number(body['returnSec']) } : {}),
-        ...(body['returnTo'] !== undefined ? { track_return_to: String(body['returnTo']) } : {}),
-        ...(body['tourResumeSec'] !== undefined ? { track_tour_resume_sec: Number(body['tourResumeSec']) } : {}),
-      });
-      b.motionTracker.sync();
+      await applyTracking(cctv, b.motionTracker, id, (req.body ?? {}) as Record<string, unknown>);
       const name = cctv.cameras().find((c) => c.id === id)?.name ?? id;
       const after = (await withTracking(id)) as { tracking?: { enabled: boolean; mode: string } };
       const t = after.tracking;

@@ -57,8 +57,36 @@ function setup() {
       })),
     }),
   };
-  return { voice: new VoiceService(deps), send, update, startFireplace, runAutomation };
+  const ptz = {
+    cameras: vi.fn(async () => [
+      {
+        id: 'cam1',
+        name: 'Sonoff PTZ',
+        presets: [
+          { id: 'p1', name: 'Schody', pan: -40, tilt: 0 },
+          { id: 'p2', name: 'Schody 2', pan: -30, tilt: -10 },
+          { id: 'p3', name: 'Kuchnia', pan: 20, tilt: 0 },
+          { id: 'p4', name: 'Salon', pan: 60, tilt: -12 },
+          { id: 'p5', name: 'Salon2', pan: 80, tilt: -5 },
+        ],
+        tours: [{ id: 't1', name: 'Salonkuchniaschody' }],
+        running: ptzRunning.value,
+        position: { pan: 59.6, tilt: -12.2 },
+        span: 340,
+      },
+    ]),
+    preset: vi.fn(async () => undefined),
+    home: vi.fn(async () => undefined),
+    startTour: vi.fn(async () => undefined),
+    stopTour: vi.fn(() => undefined),
+    nudge: vi.fn(async () => undefined),
+    tracking: vi.fn(async () => true),
+    setTracking: vi.fn(async () => undefined),
+  };
+  deps.ptz = ptz;
+  return { voice: new VoiceService(deps), send, update, startFireplace, runAutomation, ptz };
 }
+const ptzRunning: { value: string | null } = { value: null };
 
 describe('parser poleceń głosowych', () => {
   it('liczby słownie', () => {
@@ -198,5 +226,46 @@ describe('VoiceService', () => {
 
   it('wentylator to nie wiatr', () => {
     expect(parseCommand('włącz wiatrak')).toMatchObject({ kind: 'power', types: ['fan'] });
+  });
+
+  it('kamery PTZ: pozycje, dom, obrót, trasa, śledzenie, „gdzie patrzy”', async () => {
+    const { voice, ptz, runAutomation } = setup();
+    expect(parseCommand('ustaw kamerę na schody dwa')).toMatchObject({ kind: 'ptz', op: 'goto', target: ['schody'] });
+    expect(parseCommand('obróć kamerę trochę w lewo')).toMatchObject({ kind: 'ptz', op: 'nudge', pan: -1, amount: 1 });
+    expect(parseCommand('uruchom automatyzację ruch kamera')).toMatchObject({ kind: 'run_automation' });
+
+    expect((await voice.handle('obróć kamerę na kuchnię')).reply).toBe('Sonoff PTZ: obracam na „Kuchnia”.');
+    expect(ptz.preset).toHaveBeenLastCalledWith('cam1', 'p3');
+    await voice.handle('ustaw kamerę na schody dwa');
+    expect(ptz.preset).toHaveBeenLastCalledWith('cam1', 'p2');
+    await voice.handle('pokaż salon na kamerze');
+    expect(ptz.preset).toHaveBeenLastCalledWith('cam1', 'p4');
+    await voice.handle('kamera na salon dwa');
+    expect(ptz.preset).toHaveBeenLastCalledWith('cam1', 'p5');
+    expect((await voice.handle('obróć kamerę na garaż')).ok).toBe(false);
+
+    await voice.handle('kamera do pozycji domowej');
+    expect(ptz.home).toHaveBeenCalledWith('cam1');
+    await voice.handle('obróć kamerę bardziej w prawo');
+    expect(ptz.nudge).toHaveBeenLastCalledWith('cam1', 1, 0, 10);
+    await voice.handle('kamera w dół');
+    expect(ptz.nudge).toHaveBeenLastCalledWith('cam1', 0, -1, 5);
+
+    expect((await voice.handle('włącz trasę kamery')).reply).toBe('Sonoff PTZ: uruchamiam trasę „Salonkuchniaschody”.');
+    expect(ptz.startTour).toHaveBeenCalledWith('cam1', 't1');
+    expect((await voice.handle('zatrzymaj patrol')).reply).toContain('żadna trasa nie działa');
+    ptzRunning.value = 't1';
+    expect((await voice.handle('zatrzymaj trasę kamery')).reply).toBe('Sonoff PTZ: trasa „Salonkuchniaschody” zatrzymana.');
+    expect(ptz.stopTour).toHaveBeenCalledWith('cam1');
+    expect((await voice.handle('kamera na kuchnię')).reply).toContain('Trasa stoi przez 2 minuty');
+    ptzRunning.value = null;
+
+    await voice.handle('wyłącz śledzenie');
+    expect(ptz.setTracking).toHaveBeenLastCalledWith('cam1', false);
+    await voice.handle('włącz śledzenie ruchu na kamerze');
+    expect(ptz.setTracking).toHaveBeenLastCalledWith('cam1', true);
+    expect((await voice.handle('gdzie patrzy kamera')).reply).toBe('Sonoff PTZ patrzy na „Salon”. Śledzenie ruchu włączone.');
+    expect(runAutomation).not.toHaveBeenCalled();
+    expect(await voice.grammar()).toEqual(expect.arrayContaining(['kuchnię', 'schody', 'kamerę']));
   });
 });

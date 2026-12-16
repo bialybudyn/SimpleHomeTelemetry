@@ -33,6 +33,8 @@ import { AccountStore } from './accounts';
 import { SpeechRecognizer } from './voice/stt';
 import { VoiceService } from './voice/service';
 import { fetchHomeForecast } from './voice/forecast';
+import { applyTracking, trackingState } from './cctv/tracking-toggle';
+import { DEFAULT_PTZ_TIMINGS } from './cctv/ptz-control';
 
 export interface Backend {
   db: Db;
@@ -206,6 +208,46 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     forecast: () => {
       const loc = rules.getLocation();
       return fetchHomeForecast(loc.lat, loc.lon);
+    },
+    ptz: {
+      cameras: async () => {
+        const cams = cctv.cameras().filter((c) => c.ptz && c.enabled !== false);
+        const out = await Promise.all(
+          cams.map(async (c) => {
+            try {
+              const st = await cctv.ptzState(c.id);
+              const w = st.mode === 'absolute' ? await cctv.ptz.where(c.id) : null;
+              return {
+                id: c.id,
+                name: c.name,
+                presets: st.presets.map((p) => ({ id: p.id, name: p.name, pan: p.pan, tilt: p.tilt })),
+                tours: st.tours.map((t) => ({ id: t.id, name: t.name })),
+                running: st.running?.tourId ?? null,
+                position: st.position ?? null,
+                span: w ? w.range.panMax - w.range.panMin : null,
+              };
+            } catch {
+              return { id: c.id, name: c.name, presets: [], tours: [], running: null, position: null, span: null };
+            }
+          }),
+        );
+        return out;
+      },
+      // Głos działa jak panel: pozycja albo dom wstrzymuje trasę na chwilę (wpis w dzienniku robi VoiceService)
+      preset: (id, presetId) => cctv.ptzGotoPreset(id, presetId),
+      home: (id) => cctv.ptzHome(id),
+      startTour: async (id, tourId) => {
+        cctv.ptzClient(id);
+        await cctv.ptz.startTour(id, tourId);
+      },
+      stopTour: (id) => cctv.ptz.stopTour(id),
+      nudge: async (id, pan, tilt, steps) => {
+        await cctv.ptzMove(id, pan, tilt);
+        if (steps > 1) await new Promise((r) => setTimeout(r, (steps - 1) * DEFAULT_PTZ_TIMINGS.stepMs + 100));
+        await cctv.ptzStop(id);
+      },
+      tracking: async (id) => (await trackingState(cctv, id)).enabled,
+      setTracking: (id, on) => applyTracking(cctv, motionTracker, id, { enabled: on }),
     },
   });
 
