@@ -79,8 +79,13 @@ export function handleCctvSocket(ws: WebSocket, cctv: CctvService): void {
 
   const statusTimer = setInterval(() => {
     if (ws.readyState !== WebSocket.OPEN) return;
-    recheck();
-    ws.send(JSON.stringify({ type: 'status', streams: cctv.status(), errors }));
+    try {
+      recheck();
+      ws.send(JSON.stringify({ type: 'status', streams: cctv.status(), errors }));
+    } catch (err) {
+      // np. baza już zamknięta przy wyłączaniu serwera — bez wywracania procesu
+      console.warn(`[CCTV] Stan podglądu: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }, 2000);
 
   ws.on('close', () => {

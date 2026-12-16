@@ -139,6 +139,8 @@ if (isMainModule(import.meta.url) && backend) {
     console.log(`[HTTP] ${signal} — zamykanie...`);
     backend.stop();
     stopWeatherServices();
+    // Otwarte podglądy kamer i pulpity mają liczniki czytające bazę — rozłączamy je przed jej zamknięciem
+    for (const c of [...cctvWss.clients, ...wss.clients]) c.terminate();
     backend.db.close();
     listener.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 3000).unref();
