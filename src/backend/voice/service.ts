@@ -424,7 +424,7 @@ export class VoiceService {
     const rainy = (d: DayForecast) => (d.precip ?? 0) >= 0.5 || (d.precipProb ?? 0) >= 50;
     const rainText = (d: DayForecast) => {
       if ((d.snow ?? 0) >= 0.5) return `śnieg${d.snow != null ? `, około ${r(d.snow)} cm` : ''}`;
-      if (!rainy(d)) return 'bez opadów';
+      if (!rainy(d)) return (d.code ?? 0) >= 51 ? 'bez większych opadów' : 'bez opadów';
       const mm = d.precip != null && d.precip >= 0.5 ? `${String(Math.round(d.precip * 10) / 10).replace('.', ',')} mm` : 'niewielkie';
       return `opady ${mm}${d.precipProb != null ? `, szansa ${Math.round(d.precipProb)} procent` : ''}`;
     };
