@@ -11,9 +11,9 @@ import type { EventBus } from '../events';
 import type { Notifier } from '../notifications';
 import type { DeviceRegistry } from '../registry';
 import type { Device } from '../../app/models/telemetry.models';
-import type { FireplaceMode, HeatingController, HeatingDayStat, HeatingStatus } from '../../app/models/heating.models';
+import type { FireplaceMode, HeatingController, HeatingDayStat, HeatingStatus, HeatingTargetHistory } from '../../app/models/heating.models';
 import { FIREPLACE_MAX_HOURS, FIREPLACE_OFF } from '../../app/models/heating.models';
-import { aggregateTemps, decide, nextScheduleChange, splitOnTimeByDay, updateHeatRate, trvTarget } from './logic';
+import { aggregateSeries, aggregateTemps, assessTargets, decide, nextScheduleChange, splitOnTimeByDay, targetSegments, TARGET_OFF, updateHeatRate, trvTarget } from './logic';
 
 const TICK_MS = 30_000;
 /** Polecenie o tym samym stanie nie częściej niż co tyle (czekamy na potwierdzenie przekaźnika). */
@@ -64,6 +64,8 @@ export class HeatingService {
   private chain: Promise<void> = Promise.resolve();
   private fireplaceState: FireplaceMode;
   private readonly fireplaceSent = new Map<string, number>();
+  /** Ostatnio zapisana temperatura zadana (historia do wykresu i oceny dogrzania). */
+  private readonly targetLogged = new Map<string, { value: number; ts: number }>();
 
   constructor(
     private readonly db: Db,
@@ -235,6 +237,8 @@ export class HeatingService {
     const [c] = this.controllers.splice(i, 1);
     this.persist();
     this.rt.delete(id);
+    this.targetLogged.delete(id);
+    this.db.sql.prepare('DELETE FROM samples WHERE device = ?').run(targetDevice(id));
     if (c.enabled) await this.switchOff(c.boilerId);
     return true;
   }
@@ -263,6 +267,40 @@ export class HeatingService {
       .prepare("SELECT value FROM samples WHERE device = ? AND key = 'state' AND ts < ? ORDER BY ts DESC LIMIT 1")
       .get(c.boilerId, from) as { value: number } | undefined;
     return splitOnTimeByDay(rows, before ? before.value >= 0.5 : null, dayStarts, now.getTime());
+  }
+
+  /** Zapis temperatury zadanej: przy zmianie, a co 15 min dla pewności (luki po restarcie). */
+  private logTarget(id: string, target: number | null, nowMs: number): void {
+    const value = target === null ? TARGET_OFF : target;
+    const last = this.targetLogged.get(id);
+    if (last && last.value === value && nowMs - last.ts < 15 * 60_000) return;
+    this.targetLogged.set(id, { value, ts: nowMs });
+    this.db.sql.prepare('INSERT INTO samples (device, key, ts, value) VALUES (?, ?, ?, ?)').run(targetDevice(id), 'target', nowMs, value);
+  }
+
+  /** Historia temperatury zadanej, temperatury sterującej i ocena dogrzania. */
+  targetHistory(id: string, hours: number): HeatingTargetHistory | null {
+    const c = this.get(id);
+    if (!c) return null;
+    const to = this.clock().getTime();
+    const from = to - hours * 3600_000;
+    const recorded = this.db.sql
+      .prepare("SELECT ts, value FROM samples WHERE device = ? AND key = 'target' AND ts >= ? ORDER BY ts")
+      .all(targetDevice(id), from) as { ts: number; value: number }[];
+    const before = this.db.sql
+      .prepare("SELECT ts, value FROM samples WHERE device = ? AND key = 'target' AND ts < ? ORDER BY ts DESC LIMIT 1")
+      .get(targetDevice(id), from) as { ts: number; value: number } | undefined;
+    const timeoutMs = c.sensorTimeoutMin * 60_000;
+    const sensorRows = c.sensorIds.map(
+      (sid) =>
+        this.db.sql
+          .prepare("SELECT ts, value FROM samples WHERE device = ? AND key = 'temperature' AND ts >= ? ORDER BY ts")
+          .all(sid, from - timeoutMs) as { ts: number; value: number }[],
+    );
+    const segments = targetSegments(recorded, c, from, to, before ?? null);
+    const temps = aggregateSeries(sensorRows, c.aggregate, from, to, timeoutMs);
+    const report = assessTargets(segments, temps, to).filter((a) => a.to >= to - 24 * 3600_000);
+    return { segments, temps, report, hysteresis: c.hysteresis };
   }
 
   // --- cykl życia ---
@@ -467,6 +505,7 @@ export class HeatingService {
       updatedAt: now.toISOString(),
     };
     r.status = status;
+    this.logTarget(c.id, c.enabled ? d.target : null, nowMs);
     return status;
   }
 
@@ -623,4 +662,9 @@ export class HeatingService {
       }
     }
   }
+}
+
+/** Urządzenie w tabeli samples, pod którym zapisujemy temperaturę zadaną regulatora. */
+function targetDevice(id: string): string {
+  return `heating:${id}`;
 }

@@ -123,6 +123,14 @@ export function heatingRouter(b: Backend): Router {
     res.json({ success: true, controller, status: heating.statuses().find((s) => s.id === id) ?? null });
   });
 
+  /** Temperatura zadana (maska na wykresie), temperatura sterująca i ocena dogrzania. */
+  r.get('/api/heating/:id/target-history', (req, res) => {
+    const hours = Math.max(1, Math.min(24 * 30, Number(req.query['hours']) || 24));
+    const h = heating.targetHistory(String(req.params['id'] ?? ''), hours);
+    if (!h) return void res.status(404).json({ success: false, message: 'Nie znaleziono.' });
+    res.json(h);
+  });
+
   r.get('/api/heating/:id/stats', (req, res) => {
     const days = Math.max(1, Math.min(60, Number(req.query['days']) || 7));
     const c = heating.get(String(req.params['id'] ?? ''));

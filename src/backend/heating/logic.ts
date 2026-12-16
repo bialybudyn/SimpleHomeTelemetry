@@ -1,7 +1,7 @@
 /**
  * Czysta logika regulatora pieca (bez I/O): harmonogram, tryby, histereza, ochrony.
  */
-import type { HeatingController, HeatingDayStat, HeatingSchedulePoint } from '../../app/models/heating.models';
+import type { HeatingController, HeatingDayStat, HeatingSchedulePoint, HeatingTargetAssessment, HeatingTargetSegment } from '../../app/models/heating.models';
 
 const toMin = (hhmm: string): number => {
   const [h, m] = hhmm.split(':').map((x) => parseInt(x, 10));
@@ -353,4 +353,107 @@ export function splitOnTimeByDay(rows: { ts: number; value: number }[], before: 
   }
   if (on === true) addOn(cursor, now);
   return out;
+}
+
+// --- historia temperatury zadanej i ocena dogrzania ---
+
+/** Wartość zapisywana w historii, gdy nie ma temperatury zadanej (piec wyłączony). */
+export const TARGET_OFF = -100;
+const SEGMENT_STEP_MS = 5 * 60_000;
+/** Tolerancja „doszła do zadanej” (°C) — dokładność czujników i zaokrąglenia. */
+export const REACHED_TOLERANCE = 0.1;
+
+/** Temperatura zadana szacowana z ustawień (bez boostu i okien) — dla czasu sprzed zapisu historii. */
+function estimatedTarget(c: HeatingController, at: Date): number | null {
+  if (c.mode === 'off') return null;
+  if (c.mode === 'manual') return c.manualTemp;
+  if (c.mode === 'vacation') return c.vacationTemp;
+  return scheduleTargetAt(c.schedule, at);
+}
+
+/**
+ * Odcinki stałej temperatury zadanej w [from, to]: z zapisanej historii, a przed pierwszym zapisem
+ * odtworzone z bieżących ustawień (oznaczone estimated).
+ */
+export function targetSegments(
+  recorded: { ts: number; value: number }[],
+  c: HeatingController,
+  from: number,
+  to: number,
+  before: { ts: number; value: number } | null = null,
+): HeatingTargetSegment[] {
+  const pts: { ts: number; target: number | null; estimated: boolean }[] = [];
+  const firstRec = before ? from : recorded[0]?.ts ?? to;
+  for (let t = from; t < firstRec; t += SEGMENT_STEP_MS) pts.push({ ts: t, target: estimatedTarget(c, new Date(t)), estimated: true });
+  if (before) pts.push({ ts: from, target: before.value <= TARGET_OFF ? null : before.value, estimated: false });
+  for (const r of recorded) if (r.ts >= from && r.ts <= to) pts.push({ ts: r.ts, target: r.value <= TARGET_OFF ? null : r.value, estimated: false });
+  const out: HeatingTargetSegment[] = [];
+  for (const p of pts) {
+    const last = out.at(-1);
+    if (last && last.target === p.target && last.estimated === p.estimated) continue;
+    if (last) last.to = p.ts;
+    out.push({ from: p.ts, to, target: p.target, estimated: p.estimated });
+  }
+  return out.filter((s) => s.to > s.from);
+}
+
+/**
+ * Temperatura sterująca co 5 min z historii czujników (jak regulator: średnia albo minimum
+ * świeżych odczytów; odczyt starszy niż timeout się nie liczy).
+ */
+export function aggregateSeries(
+  sensors: { ts: number; value: number }[][],
+  mode: 'avg' | 'min',
+  from: number,
+  to: number,
+  timeoutMs: number,
+): { ts: number; value: number }[] {
+  const idx = sensors.map(() => 0);
+  const out: { ts: number; value: number }[] = [];
+  const start = Math.ceil(from / SEGMENT_STEP_MS) * SEGMENT_STEP_MS;
+  for (let t = start; t <= to; t += SEGMENT_STEP_MS) {
+    const vals: number[] = [];
+    sensors.forEach((rows, i) => {
+      while (idx[i] + 1 < rows.length && rows[idx[i] + 1].ts <= t) idx[i]++;
+      const r = rows[idx[i]];
+      if (r && r.ts <= t && t - r.ts <= timeoutMs) vals.push(r.value);
+    });
+    const v = aggregateTemps(vals, mode);
+    if (v !== null) out.push({ ts: t, value: v });
+  }
+  return out;
+}
+
+/** Ocena odcinków (najnowszy pierwszy): czy i kiedy temperatura doszła do zadanej. */
+export function assessTargets(
+  segments: HeatingTargetSegment[],
+  temps: { ts: number; value: number }[],
+  now: number,
+  minDurationMs = 10 * 60_000,
+): HeatingTargetAssessment[] {
+  const out: HeatingTargetAssessment[] = [];
+  for (const s of segments) {
+    if (s.target === null) continue;
+    const ongoing = s.to >= now - SEGMENT_STEP_MS;
+    if (!ongoing && s.to - s.from < minDurationMs) continue;
+    const inSeg = temps.filter((p) => p.ts >= s.from && p.ts <= s.to);
+    const startTemp = inSeg[0]?.value ?? null;
+    const goal = s.target - REACHED_TOLERANCE;
+    const alreadyWarm = startTemp !== null && startTemp >= goal;
+    const reached = inSeg.find((p) => p.value >= goal);
+    out.push({
+      from: s.from,
+      to: s.to,
+      target: s.target,
+      estimated: s.estimated,
+      ongoing,
+      startTemp,
+      lastTemp: inSeg.at(-1)?.value ?? null,
+      minTemp: inSeg.length ? Math.min(...inSeg.map((p) => p.value)) : null,
+      maxTemp: inSeg.length ? Math.max(...inSeg.map((p) => p.value)) : null,
+      reachedAt: reached ? reached.ts : null,
+      alreadyWarm,
+    });
+  }
+  return out.reverse();
 }

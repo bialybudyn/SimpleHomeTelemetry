@@ -29,6 +29,7 @@ import {
   type HeatingDayStat,
   type HeatingSchedulePoint,
   type HeatingStatus,
+  type HeatingTargetHistory,
 } from '../../models/heating.models';
 
 type Tab = 'control' | 'schedule' | 'settings';
@@ -209,7 +210,12 @@ export function tempColor(t: number): string {
                     }
                   </div>
                 </div>
-                <div class="h-56 rounded-xl bg-slate-950/60 border border-slate-800 p-2"><canvas #chart></canvas></div>
+                <div class="h-64 rounded-xl bg-slate-950/60 border border-slate-800 p-2"><canvas #chart></canvas></div>
+                <div class="text-[11px] text-slate-500">
+                  Pomarańczowa maska: temperatura zadana ± histereza ({{ fmt(draft().hysteresis) }}°C), przerywana linia: sama zadana.
+                  Biała linia to temperatura, którą steruje piec ({{ draft().aggregate === 'min' ? 'najzimniejszy czujnik' : 'średnia z czujników' }}); na czerwono, gdy spada poniżej maski.
+                  Przerwa w masce = piec wyłączony. Zadana sprzed włączenia zapisu historii jest odtworzona z harmonogramu.
+                </div>
               </div>
 
               <!-- Statystyki -->
@@ -821,9 +827,11 @@ export class HeatingModal implements OnDestroy {
   private async drawChart(canvas: HTMLCanvasElement, c: HeatingController, range: string): Promise<void> {
     if (!this.browser) return;
     const ids = [...c.sensorIds, c.boilerId];
-    const results = await Promise.all(
-      ids.map((id) => firstValueFrom(this.telemetry.fetchDeviceHistory(id, range)).catch(() => null as HistoryResponse | null)),
-    );
+    const long = range !== '24h';
+    const [results, th] = await Promise.all([
+      Promise.all(ids.map((id) => firstValueFrom(this.telemetry.fetchDeviceHistory(id, range)).catch(() => null as HistoryResponse | null))),
+      firstValueFrom(this.http.get<HeatingTargetHistory>(`/api/heating/${encodeURIComponent(c.id)}/target-history?hours=${long ? 168 : 24}`)).catch(() => null),
+    ]);
     const palette = ['#38bdf8', '#a78bfa', '#34d399', '#f472b6', '#facc15', '#60a5fa'];
     const datasets: Chart['data']['datasets'] = [];
     c.sensorIds.forEach((id, i) => {
@@ -857,7 +865,80 @@ export class HeatingModal implements OnDestroy {
       yAxisID: 'y1',
     });
 
-    const long = range !== '24h';
+    // Maska temperatury zadanej (jak w oscyloskopie): pas zadana ± histereza, przerwa gdy piec wyłączony
+    if (th?.segments.length) {
+      const hyst = th.hysteresis;
+      const band = (delta: number) => {
+        const pts: { x: number; y: number | null }[] = [];
+        for (const seg of th.segments) {
+          if (seg.target === null) {
+            pts.push({ x: seg.from, y: null });
+            continue;
+          }
+          pts.push({ x: seg.from, y: seg.target + delta }, { x: seg.to, y: seg.target + delta });
+        }
+        return pts;
+      };
+      const targetAt = (x: number): number | null => th.segments.find((sg) => x >= sg.from && x <= sg.to)?.target ?? null;
+      datasets.unshift(
+        {
+          label: 'Zadana − histereza',
+          data: band(-hyst),
+          borderColor: 'rgba(251,146,60,0.55)',
+          backgroundColor: 'transparent',
+          borderWidth: 1,
+          pointRadius: 0,
+          spanGaps: false,
+          yAxisID: 'y',
+          order: 10,
+        },
+        {
+          label: `Maska (zadana ± ${hyst}°C)`,
+          data: band(hyst),
+          borderColor: 'rgba(251,146,60,0.55)',
+          backgroundColor: 'rgba(251,146,60,0.16)',
+          borderWidth: 1,
+          pointRadius: 0,
+          spanGaps: false,
+          fill: '-1',
+          yAxisID: 'y',
+          order: 10,
+        },
+        {
+          label: 'Zadana',
+          data: band(0),
+          borderColor: 'rgba(253,186,116,0.95)',
+          backgroundColor: 'rgba(253,186,116,0.95)',
+          borderDash: [6, 4],
+          borderWidth: 1.5,
+          pointRadius: 0,
+          spanGaps: false,
+          yAxisID: 'y',
+          order: 9,
+        },
+      );
+      if (th.temps.length) {
+        const below = (x: number, y: number) => {
+          const t = targetAt(x);
+          return t !== null && y < t - hyst;
+        };
+        datasets.push({
+          label: c.aggregate === 'min' ? 'Sterująca (najzimniejszy)' : 'Sterująca (średnia)',
+          data: th.temps.map((p) => ({ x: p.ts, y: p.value })),
+          borderColor: '#f8fafc',
+          backgroundColor: '#f8fafc',
+          borderWidth: 2.5,
+          pointRadius: 0,
+          tension: 0.2,
+          yAxisID: 'y',
+          order: 0,
+          segment: {
+            borderColor: (ctx) => (below(ctx.p1.parsed.x ?? 0, ctx.p1.parsed.y ?? 0) ? '#f43f5e' : '#f8fafc'),
+          },
+        });
+      }
+    }
+
     this.chart?.destroy();
     this.chart = new Chart(canvas, {
       type: 'line',
@@ -869,11 +950,11 @@ export class HeatingModal implements OnDestroy {
         parsing: false,
         interaction: { mode: 'nearest', axis: 'x', intersect: false },
         plugins: {
-          legend: { labels: { color: '#94a3b8', boxWidth: 10, font: { size: 10 } } },
+          legend: { labels: { color: '#94a3b8', boxWidth: 10, font: { size: 10 }, filter: (item) => item.text !== 'Zadana − histereza' } },
           tooltip: {
             callbacks: {
               title: (items) => new Date(items[0].parsed.x ?? 0).toLocaleString('pl-PL', { weekday: 'short', hour: '2-digit', minute: '2-digit' }),
-              label: (item) => (item.dataset.yAxisID === 'y1' ? (item.parsed.y ? 'piec: grzeje' : 'piec: nie grzeje') : `${item.dataset.label}: ${item.parsed.y}°C`),
+              label: (item) => (item.dataset.yAxisID === 'y1' ? (item.parsed.y ? 'piec: grzeje' : 'piec: nie grzeje') : `${item.dataset.label}: ${Math.round((item.parsed.y ?? 0) * 10) / 10}°C`),
             },
           },
         },

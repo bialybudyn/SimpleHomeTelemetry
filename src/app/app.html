@@ -565,6 +565,9 @@
       <app-weather-widget (navigateToWeatherTab)="setTab('weather')"></app-weather-widget>
     </div>
 
+    <!-- PIEC: grzeje / nie grzeje, boost, kominek, urlop (tylko gdy piec jest utworzony) -->
+    <app-heating-tiles class="block mb-6 empty:hidden" />
+
     <!-- 0. TOPOLOGIA HYBRYDOWA SIECI (POZA PULPITEM ZIGBEE) -->
     <div class="mb-10">
       <app-topology-graph (selectDevice)="openAnalytics($event)"></app-topology-graph>

@@ -224,3 +224,40 @@ export const FIREPLACE_OFF: FireplaceMode = { active: false, temp: 22, until: nu
 export const FIREPLACE_HOURS = [1, 2, 3, 4, 6, 8, 12];
 /** Najdłużej (godziny) — dłużej to już nie „palenie w kominku”, tylko zapomniany tryb. */
 export const FIREPLACE_MAX_HOURS = 24;
+
+/** Odcinek stałej temperatury zadanej (do maski na wykresie i oceny dogrzania). */
+export interface HeatingTargetSegment {
+  from: number; // ms
+  to: number; // ms
+  /** null = piec wyłączony (brak temperatury zadanej). */
+  target: number | null;
+  /** true = odtworzone z harmonogramu (sprzed zapisu historii nastaw). */
+  estimated: boolean;
+}
+
+/** Ocena odcinka: czy temperatura z czujników doszła do zadanej. */
+export interface HeatingTargetAssessment {
+  from: number;
+  to: number;
+  target: number;
+  estimated: boolean;
+  /** Odcinek trwa (obejmuje teraz). */
+  ongoing: boolean;
+  startTemp: number | null;
+  lastTemp: number | null;
+  minTemp: number | null;
+  maxTemp: number | null;
+  /** Kiedy temperatura pierwszy raz doszła do zadanej (null = nie doszła). */
+  reachedAt: number | null;
+  /** Na początku odcinka było już ciepło (np. obniżenie na noc). */
+  alreadyWarm: boolean;
+}
+
+export interface HeatingTargetHistory {
+  segments: HeatingTargetSegment[];
+  /** Temperatura sterująca (średnia albo minimum czujników) co 5 min. */
+  temps: { ts: number; value: number }[];
+  /** Odcinki z ostatniej doby, najnowszy pierwszy. */
+  report: HeatingTargetAssessment[];
+  hysteresis: number;
+}

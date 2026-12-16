@@ -23,6 +23,7 @@ import { WeatherView } from './components/weather-view/weather-view';
 import { EnergyMonitorView } from './components/energy-monitor-view/energy-monitor-view';
 import { CctvView } from './components/cctv-view/cctv-view';
 import { WeatherWidget } from './components/weather-widget/weather-widget';
+import { HeatingTiles } from './components/heating-modal/heating-tiles';
 import { DeviceConfigModal } from './components/device-config-modal/device-config-modal';
 import { AutomationsView } from './components/automations-view/automations-view';
 import { MotionCameraPopups } from './components/motion-camera-popups/motion-camera-popups';
@@ -58,6 +59,7 @@ interface ZigbeeGroupDef {
     EnergyMonitorView,
     CctvView,
     WeatherWidget,
+    HeatingTiles,
     DeviceConfigModal,
     AutomationsView,
     MotionCameraPopups,
