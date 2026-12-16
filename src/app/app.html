@@ -466,73 +466,6 @@
       <app-motion-camera-popups />
     }
 
-    <!-- PASEK STANU USŁUG (Mosquitto + Zigbee2MQTT) -->
-    <div class="mb-6 p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs font-mono">
-      <!-- 1. Mosquitto MQTT -->
-      <div class="flex items-center gap-2.5 p-2 rounded-xl bg-slate-950/60 border border-slate-800/80">
-        <span
-          class="w-2.5 h-2.5 rounded-full shrink-0"
-          [class.bg-emerald-400]="telemetry.mqttStatus()?.connected"
-          [class.shadow-emerald-400/50]="telemetry.mqttStatus()?.connected"
-          [class.shadow-sm]="telemetry.mqttStatus()?.connected"
-          [class.bg-rose-400]="!telemetry.mqttStatus()?.connected"
-        ></span>
-        <div class="truncate">
-          <div class="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Broker Mosquitto</div>
-          <div class="text-slate-200 truncate font-semibold">
-            @if (telemetry.mqttStatus()?.connected) {
-              <span class="text-emerald-400">Połączono</span>
-              <span class="text-slate-500 text-[11px] ml-1">{{ brokerLabel() }}</span>
-            } @else {
-              <span class="text-rose-400">Rozłączono</span>
-            }
-          </div>
-        </div>
-      </div>
-
-      <!-- 2. Zigbee2MQTT Bridge -->
-      <div class="flex items-center gap-2.5 p-2 rounded-xl bg-slate-950/60 border border-slate-800/80">
-        <span
-          class="w-2.5 h-2.5 rounded-full shrink-0"
-          [class.bg-emerald-400]="telemetry.bridgeState() === 'online'"
-          [class.bg-amber-400]="telemetry.bridgeState() !== 'online'"
-        ></span>
-        <div class="truncate">
-          <div class="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Mostek Zigbee2MQTT</div>
-          <div class="text-slate-200 truncate font-semibold">
-            <span [class.text-emerald-400]="telemetry.bridgeState() === 'online'" [class.text-amber-400]="telemetry.bridgeState() !== 'online'">
-              {{ telemetry.bridgeState() === 'online' ? 'Online' : (telemetry.bridgeState() || 'offline') }}
-            </span>
-            @if (telemetry.mqttStatus()?.z2m_version) {
-              <span class="text-slate-500 text-[11px] ml-1">v{{ telemetry.mqttStatus()?.z2m_version }}</span>
-            }
-          </div>
-        </div>
-      </div>
-
-      <!-- 3. Koordynator Zigbee -->
-      <div class="flex items-center gap-2.5 p-2 rounded-xl bg-slate-950/60 border border-slate-800/80">
-        <mat-icon class="text-cyan-400 text-base !w-4 !h-4 shrink-0">router</mat-icon>
-        <div class="truncate">
-          <div class="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Koordynator Zigbee</div>
-          <div class="text-cyan-300 truncate font-semibold">
-            {{ telemetry.mqttStatus()?.coordinator_type || 'nieznany' }}{{ telemetry.mqttStatus()?.channel ? ' · kanał ' + telemetry.mqttStatus()?.channel : '' }}
-          </div>
-        </div>
-      </div>
-
-      <!-- 4. Urządzenia -->
-      <div class="flex items-center gap-2.5 p-2 rounded-xl bg-slate-950/60 border border-slate-800/80">
-        <mat-icon class="text-indigo-400 text-base !w-4 !h-4 shrink-0">storage</mat-icon>
-        <div class="truncate">
-          <div class="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Urządzenia</div>
-          <div class="text-slate-200 truncate font-semibold">
-            <span>{{ telemetry.devices().length }} na pulpicie</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
     <!-- Ostrzeżenie o baterii < 15% w głównym pulpicie -->
     @if (telemetry.lowBatteryDevices().length > 0) {
       <div class="mb-6 p-4 rounded-2xl bg-rose-950/70 border border-rose-800 text-rose-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg shadow-rose-950/30">
@@ -1112,6 +1045,73 @@
 
   <!-- ZAKŁADKA 5: USTAWIENIA SERWERA (ZBIORCZE) -->
   @if (activeTab() === 'settings') {
+    <!-- PASEK STANU USŁUG (Mosquitto + Zigbee2MQTT) -->
+    <div class="mb-6 p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs font-mono">
+      <!-- 1. Mosquitto MQTT -->
+      <div class="flex items-center gap-2.5 p-2 rounded-xl bg-slate-950/60 border border-slate-800/80">
+        <span
+          class="w-2.5 h-2.5 rounded-full shrink-0"
+          [class.bg-emerald-400]="telemetry.mqttStatus()?.connected"
+          [class.shadow-emerald-400/50]="telemetry.mqttStatus()?.connected"
+          [class.shadow-sm]="telemetry.mqttStatus()?.connected"
+          [class.bg-rose-400]="!telemetry.mqttStatus()?.connected"
+        ></span>
+        <div class="truncate">
+          <div class="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Broker Mosquitto</div>
+          <div class="text-slate-200 truncate font-semibold">
+            @if (telemetry.mqttStatus()?.connected) {
+              <span class="text-emerald-400">Połączono</span>
+              <span class="text-slate-500 text-[11px] ml-1">{{ brokerLabel() }}</span>
+            } @else {
+              <span class="text-rose-400">Rozłączono</span>
+            }
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. Zigbee2MQTT Bridge -->
+      <div class="flex items-center gap-2.5 p-2 rounded-xl bg-slate-950/60 border border-slate-800/80">
+        <span
+          class="w-2.5 h-2.5 rounded-full shrink-0"
+          [class.bg-emerald-400]="telemetry.bridgeState() === 'online'"
+          [class.bg-amber-400]="telemetry.bridgeState() !== 'online'"
+        ></span>
+        <div class="truncate">
+          <div class="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Mostek Zigbee2MQTT</div>
+          <div class="text-slate-200 truncate font-semibold">
+            <span [class.text-emerald-400]="telemetry.bridgeState() === 'online'" [class.text-amber-400]="telemetry.bridgeState() !== 'online'">
+              {{ telemetry.bridgeState() === 'online' ? 'Online' : (telemetry.bridgeState() || 'offline') }}
+            </span>
+            @if (telemetry.mqttStatus()?.z2m_version) {
+              <span class="text-slate-500 text-[11px] ml-1">v{{ telemetry.mqttStatus()?.z2m_version }}</span>
+            }
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. Koordynator Zigbee -->
+      <div class="flex items-center gap-2.5 p-2 rounded-xl bg-slate-950/60 border border-slate-800/80">
+        <mat-icon class="text-cyan-400 text-base !w-4 !h-4 shrink-0">router</mat-icon>
+        <div class="truncate">
+          <div class="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Koordynator Zigbee</div>
+          <div class="text-cyan-300 truncate font-semibold">
+            {{ telemetry.mqttStatus()?.coordinator_type || 'nieznany' }}{{ telemetry.mqttStatus()?.channel ? ' · kanał ' + telemetry.mqttStatus()?.channel : '' }}
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. Urządzenia -->
+      <div class="flex items-center gap-2.5 p-2 rounded-xl bg-slate-950/60 border border-slate-800/80">
+        <mat-icon class="text-indigo-400 text-base !w-4 !h-4 shrink-0">storage</mat-icon>
+        <div class="truncate">
+          <div class="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Urządzenia</div>
+          <div class="text-slate-200 truncate font-semibold">
+            <span>{{ telemetry.devices().length }} na pulpicie</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <app-server-settings [subTab]="settingsSubTab()" />
   }
 
