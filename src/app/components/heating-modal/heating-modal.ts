@@ -212,7 +212,7 @@ export function tempColor(t: number): string {
                 </div>
                 <div class="h-64 rounded-xl bg-slate-950/60 border border-slate-800 p-2"><canvas #chart></canvas></div>
                 <div class="text-[11px] text-slate-500">
-                  Pomarańczowa maska: temperatura zadana ± histereza ({{ fmt(draft().hysteresis) }}°C), przerywana linia: sama zadana.
+                  Turkusowa maska: temperatura zadana ± histereza ({{ fmt(draft().hysteresis) }}°C), przerywana linia: sama zadana.
                   Biała linia to temperatura, którą steruje piec ({{ draft().aggregate === 'min' ? 'najzimniejszy czujnik' : 'średnia z czujników' }}); na czerwono, gdy spada poniżej maski.
                   Przerwa w masce = piec wyłączony. Zadana sprzed włączenia zapisu historii jest odtworzona z harmonogramu.
                 </div>
@@ -832,7 +832,7 @@ export class HeatingModal implements OnDestroy {
       Promise.all(ids.map((id) => firstValueFrom(this.telemetry.fetchDeviceHistory(id, range)).catch(() => null as HistoryResponse | null))),
       firstValueFrom(this.http.get<HeatingTargetHistory>(`/api/heating/${encodeURIComponent(c.id)}/target-history?hours=${long ? 168 : 24}`)).catch(() => null),
     ]);
-    const palette = ['#38bdf8', '#a78bfa', '#34d399', '#f472b6', '#facc15', '#60a5fa'];
+    const palette = ['#38bdf8', '#a78bfa', '#facc15', '#f472b6', '#a3e635', '#60a5fa', '#c084fc'];
     const datasets: Chart['data']['datasets'] = [];
     c.sensorIds.forEach((id, i) => {
       const pts = (results[i]?.history ?? [])
@@ -884,7 +884,7 @@ export class HeatingModal implements OnDestroy {
         {
           label: 'Zadana − histereza',
           data: band(-hyst),
-          borderColor: 'rgba(251,146,60,0.55)',
+          borderColor: 'rgba(45,212,191,0.6)',
           backgroundColor: 'transparent',
           borderWidth: 1,
           pointRadius: 0,
@@ -895,8 +895,8 @@ export class HeatingModal implements OnDestroy {
         {
           label: `Maska (zadana ± ${hyst}°C)`,
           data: band(hyst),
-          borderColor: 'rgba(251,146,60,0.55)',
-          backgroundColor: 'rgba(251,146,60,0.16)',
+          borderColor: 'rgba(45,212,191,0.6)',
+          backgroundColor: 'rgba(45,212,191,0.14)',
           borderWidth: 1,
           pointRadius: 0,
           spanGaps: false,
@@ -907,8 +907,8 @@ export class HeatingModal implements OnDestroy {
         {
           label: 'Zadana',
           data: band(0),
-          borderColor: 'rgba(253,186,116,0.95)',
-          backgroundColor: 'rgba(253,186,116,0.95)',
+          borderColor: 'rgba(153,246,228,0.95)',
+          backgroundColor: 'rgba(153,246,228,0.95)',
           borderDash: [6, 4],
           borderWidth: 1.5,
           pointRadius: 0,
