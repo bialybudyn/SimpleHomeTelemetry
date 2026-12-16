@@ -1,3 +1,4 @@
+import { DeviceSearch } from '../../services/device-search';
 import { ChangeDetectionStrategy, Component, computed, inject, output, signal } from '@angular/core';
 import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
@@ -60,7 +61,8 @@ export class TvSection {
   readonly renameRequested = output<Device>();
   readonly showPairing = signal(false);
 
-  readonly tvs = computed(() => this.telemetry.devices().filter((d) => d.driver === 'tv' || d.category === 'tv'));
+  private readonly search = inject(DeviceSearch);
+  readonly tvs = computed(() => this.telemetry.devices().filter((d) => (d.driver === 'tv' || d.category === 'tv') && this.search.matches(d)));
   readonly onCount = computed(() => this.tvs().filter((d) => d.state === 'ON' && d.connection_status !== 'offline').length);
 
   async onCommand(e: TvCommandEvent): Promise<void> {

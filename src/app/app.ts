@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  HostListener,
   inject,
   PLATFORM_ID,
   signal,
@@ -24,6 +25,7 @@ import { EnergyMonitorView } from './components/energy-monitor-view/energy-monit
 import { CctvView } from './components/cctv-view/cctv-view';
 import { WeatherWidget } from './components/weather-widget/weather-widget';
 import { HeatingTiles } from './components/heating-modal/heating-tiles';
+import { DeviceSearch, normalizeSearch } from './services/device-search';
 import { DeviceConfigModal } from './components/device-config-modal/device-config-modal';
 import { AutomationsView } from './components/automations-view/automations-view';
 import { MotionCameraPopups } from './components/motion-camera-popups/motion-camera-popups';
@@ -274,6 +276,80 @@ export class App {
     return d.protocol === 'wifi' || d.driver === 'sonoff' || d.driver === 'tuya' || d.driver === 'tv';
   }
 
+  // --- GLOBALNA SZUKAJKA URZĄDZEŃ (Pulpit na żywo) ---
+  readonly deviceSearch = inject(DeviceSearch);
+  readonly searchOpen = signal(false);
+  readonly searchIndex = signal(0);
+  /** Trafienia ze wszystkich sekcji (Zigbee, Wi-Fi, telewizory), najpierw te, których nazwa zaczyna się od zapytania. */
+  readonly searchResults = computed(() => {
+    if (!this.deviceSearch.active()) return [];
+    const q = normalizeSearch(this.deviceSearch.query().trim());
+    return this.telemetry
+      .devices()
+      .filter((d) => this.deviceSearch.matches(d))
+      .sort((a, b) => {
+        const sa = normalizeSearch(a.friendly_name).startsWith(q) ? 0 : 1;
+        const sb = normalizeSearch(b.friendly_name).startsWith(q) ? 0 : 1;
+        return sa - sb || a.friendly_name.localeCompare(b.friendly_name, 'pl');
+      });
+  });
+  setSearch(q: string): void {
+    this.deviceSearch.query.set(q);
+    this.searchOpen.set(true);
+    this.searchIndex.set(0);
+  }
+  clearSearch(): void {
+    this.deviceSearch.query.set('');
+    this.searchOpen.set(false);
+  }
+  searchKey(e: KeyboardEvent): void {
+    const n = Math.min(this.searchResults().length, 8);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      this.searchOpen.set(true);
+      this.searchIndex.set(n ? (this.searchIndex() + 1) % n : 0);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      this.searchIndex.set(n ? (this.searchIndex() - 1 + n) % n : 0);
+    } else if (e.key === 'Enter') {
+      const d = this.searchResults()[this.searchIndex()];
+      if (d) this.jumpToDevice(d);
+    } else if (e.key === 'Escape') {
+      if (this.searchOpen()) this.searchOpen.set(false);
+      else this.clearSearch();
+    }
+  }
+  /** Ukośnik „/” w dowolnym miejscu Pulpitu ustawia kursor w szukajce. */
+  @HostListener('document:keydown', ['$event'])
+  focusSearchShortcut(e: KeyboardEvent): void {
+    if (e.key !== '/' || this.activeTab() !== 'dashboard') return;
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    const input = document.getElementById('device-search');
+    if (!input) return;
+    e.preventDefault();
+    input.focus();
+  }
+  searchIcon(d: Device): string {
+    if (d.driver === 'tv' || d.category === 'tv') return 'tv';
+    const key = this.isWifiDevice(d) ? null : this.zigbeeGroupKey(d);
+    return this.zigbeeGroupDefs.find((g) => g.key === key)?.icon ?? (this.isWifiDevice(d) ? 'wifi' : 'category');
+  }
+  /** Przewija do kafelka urządzenia i na chwilę go podświetla; telewizor bez kafelka — otwiera analitykę. */
+  jumpToDevice(d: Device): void {
+    this.searchOpen.set(false);
+    setTimeout(() => {
+      const el = document.getElementById(`dev-${d.ieee_address}`);
+      if (!el) {
+        this.openAnalytics(d);
+        return;
+      }
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.add('search-flash');
+      setTimeout(() => el.classList.remove('search-flash'), 1800);
+    }, 50);
+  }
+
   // --- PULPIT ZIGBEE: Urządzenia i Kolejność Drag & Drop ---
   readonly allZigbeeDevices = computed(() => {
     return this.telemetry.devices().filter((d) => !this.isWifiDevice(d));
@@ -330,7 +406,7 @@ export class App {
   /** Urządzenia Zigbee pogrupowane wg typu (tylko niepuste grupy), w kolejności zigbeeGroupDefs
    *  i z zachowaniem kolejności Drag & Drop wewnątrz grupy. */
   readonly zigbeeGroups = computed(() => {
-    const list = this.sortedZigbeeDevices();
+    const list = this.sortedZigbeeDevices().filter((d) => this.deviceSearch.matches(d));
     const sortModes = this.zigbeeGroupSort();
     return this.zigbeeGroupDefs
       .map((def) => {
@@ -355,7 +431,7 @@ export class App {
   readonly visibleZigbeeGroups = computed(() => {
     const f = this.selectedZigbeeFilter();
     const groups = this.zigbeeGroups();
-    if (f === 'all') return groups;
+    if (f === 'all' || this.deviceSearch.active()) return groups; // szukajka przeszukuje wszystkie typy
     const match = groups.filter((g) => g.key === f);
     return match.length > 0 ? match : groups; // wybrana grupa zniknęła -> pokaż wszystkie
   });
@@ -388,9 +464,9 @@ export class App {
   });
 
   readonly filteredWifiDevices = computed(() => {
-    const list = this.sortedWifiDevices();
+    const list = this.sortedWifiDevices().filter((d) => this.deviceSearch.matches(d));
     const filter = this.selectedWifiFilter();
-    if (filter === 'all') return list;
+    if (filter === 'all' || this.deviceSearch.active()) return list;
 
     return list.filter((d) => {
       const cat = d.category || this.inferCategory(d);
@@ -470,9 +546,13 @@ export class App {
 
   // --- OBSŁUGA DRAG & DROP DLA KAFELKÓW WI-FI ---
   onWifiDrop(event: CdkDragDrop<Device[]>): void {
-    const currentList = [...this.sortedWifiDevices()];
-    moveItemInArray(currentList, event.previousIndex, event.currentIndex);
-    const newOrder = currentList.map((d) => d.ieee_address);
+    // Przeciąganie w widocznym (przefiltrowanym) podzbiorze — reszta kafelków zostaje na swoich miejscach
+    const visible = this.filteredWifiDevices();
+    const subset = [...visible];
+    moveItemInArray(subset, event.previousIndex, event.currentIndex);
+    const ids = new Set(visible.map((d) => d.ieee_address));
+    let i = 0;
+    const newOrder = this.sortedWifiDevices().map((d) => (ids.has(d.ieee_address) ? subset[i++].ieee_address : d.ieee_address));
     this.wifiCustomOrder.set(newOrder);
     this.saveOrder('z2m_wifi_custom_order', newOrder);
   }

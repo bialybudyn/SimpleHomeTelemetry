@@ -106,3 +106,6 @@
 .leaflet-container {
   isolation: isolate;
 }
+
+/* Szukajka Pulpitu: krótkie podświetlenie kafelka, do którego przeskoczono */
+.search-flash { box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.85), 0 0 28px rgba(34, 211, 238, 0.45); transition: box-shadow 0.3s; }

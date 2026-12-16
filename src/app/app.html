@@ -466,6 +466,65 @@
       <app-motion-camera-popups />
     }
 
+    <!-- GLOBALNA SZUKAJKA URZĄDZEŃ: filtruje kafelki Zigbee, Wi-Fi i telewizory, lista trafień z przeskokiem -->
+    <div class="mb-6 relative z-30">
+      <div class="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-slate-900/90 border transition-colors" [class]="deviceSearch.active() ? 'border-cyan-700/70' : 'border-slate-800 focus-within:border-cyan-800'">
+        <mat-icon class="text-slate-400 shrink-0">search</mat-icon>
+        <input
+          id="device-search"
+          type="search"
+          autocomplete="off"
+          class="flex-1 min-w-0 bg-transparent outline-none text-sm text-slate-100 placeholder:text-slate-500"
+          placeholder="Szukaj urządzenia: nazwa, pokój, typ (np. gniazdko, ruch), model, IP…  [ / ]"
+          aria-label="Szukaj urządzenia"
+          [value]="deviceSearch.query()"
+          (input)="setSearch($any($event.target).value)"
+          (focus)="searchOpen.set(true)"
+          (blur)="searchOpen.set(false)"
+          (keydown)="searchKey($event)"
+        />
+        @if (deviceSearch.active()) {
+          <span class="text-[11px] font-mono shrink-0" [class]="searchResults().length ? 'text-cyan-300' : 'text-rose-300'">{{ searchResults().length }} {{ searchResults().length === 1 ? 'wynik' : 'wyników' }}</span>
+          <button type="button" (click)="clearSearch()" class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer shrink-0" title="Wyczyść wyszukiwanie (Esc)" aria-label="Wyczyść wyszukiwanie">
+            <mat-icon class="text-sm !w-4 !h-4">close</mat-icon>
+          </button>
+        }
+      </div>
+      @if (searchOpen() && deviceSearch.active()) {
+        <div class="absolute left-0 right-0 mt-1.5 rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl shadow-black/50 overflow-hidden">
+          @for (d of searchResults().slice(0, 8); track d.ieee_address; let i = $index) {
+            <button
+              type="button"
+              (mousedown)="$event.preventDefault(); jumpToDevice(d)"
+              (mouseenter)="searchIndex.set(i)"
+              class="w-full flex items-center gap-3 px-3.5 py-2 text-left cursor-pointer"
+              [class.bg-slate-800]="searchIndex() === i"
+            >
+              <mat-icon class="text-base !w-5 !h-5 shrink-0" [class]="d.available === false ? 'text-slate-600' : 'text-cyan-400'">{{ searchIcon(d) }}</mat-icon>
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm text-white truncate">{{ d.friendly_name }}</span>
+                <span class="block text-[11px] text-slate-500 truncate">{{ isWifiDevice(d) ? 'Wi-Fi' : 'Zigbee' }} · {{ d.vendor || '' }} {{ d.model }}{{ d.ip_address ? ' · ' + d.ip_address : '' }}{{ d.available === false ? ' · nie odpowiada' : '' }}</span>
+              </span>
+              @if (d.last_temperature != null) { <span class="text-xs font-mono text-slate-300 shrink-0">{{ d.last_temperature }}°C</span> }
+              @else if (d.state) { <span class="text-[11px] font-bold shrink-0" [class]="d.state === 'ON' ? 'text-emerald-400' : 'text-slate-500'">{{ d.state === 'ON' ? 'WŁ.' : 'WYŁ.' }}</span> }
+              <span
+                role="button"
+                (mousedown)="$event.preventDefault(); $event.stopPropagation(); searchOpen.set(false); openAnalytics(d)"
+                class="w-7 h-7 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center shrink-0"
+                title="Otwórz analitykę urządzenia"
+              ><mat-icon class="text-sm !w-4 !h-4">insights</mat-icon></span>
+            </button>
+          } @empty {
+            <div class="px-3.5 py-3 text-sm text-slate-400">Nic nie pasuje do „{{ deviceSearch.query() }}”.</div>
+          }
+          @if (searchResults().length > 8) {
+            <div class="px-3.5 py-2 text-[11px] text-slate-500 border-t border-slate-800">i {{ searchResults().length - 8 }} więcej — kafelki niżej są już przefiltrowane.</div>
+          }
+          <div class="px-3.5 py-1.5 text-[10px] text-slate-600 border-t border-slate-800">↑ ↓ wybór · Enter: pokaż kafelek · Esc: zamknij</div>
+        </div>
+      }
+    </div>
+
     <!-- Ostrzeżenie o baterii < 15% w głównym pulpicie -->
     @if (telemetry.lowBatteryDevices().length > 0) {
       <div class="mb-6 p-4 rounded-2xl bg-rose-950/70 border border-rose-800 text-rose-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg shadow-rose-950/30">
@@ -567,7 +626,7 @@
       </div>
 
       <!-- Stan zwinięty Pulpitu Zigbee -->
-      @if (isZigbeeCollapsed()) {
+      @if (isZigbeeCollapsed() && !deviceSearch.active()) {
         <div
           tabindex="0"
           role="button"
@@ -657,7 +716,7 @@
                 </button>
               </div>
 
-              @if (!isGroupCollapsed(group.key)) {
+              @if (!isGroupCollapsed(group.key) || deviceSearch.active()) {
                 <div
                   cdkDropList
                   cdkDropListOrientation="mixed"
@@ -669,7 +728,8 @@
                       cdkDrag
                       [cdkDragData]="device"
                       [cdkDragDisabled]="groupSortMode(group.key) !== 'manual'"
-                      class="group/card relative rounded-2xl transition-all"
+                      [attr.id]="'dev-' + device.ieee_address"
+                      class="group/card relative rounded-2xl transition-all scroll-mt-24"
                     >
                       <!-- Uchwyt drag'n'drop (tylko w trybie ręcznym) -->
                       @if (groupSortMode(group.key) === 'manual') {
@@ -834,7 +894,7 @@
       </div>
 
       <!-- Stan zwinięty Pulpitu Wi-Fi -->
-      @if (isWifiCollapsed()) {
+      @if (isWifiCollapsed() && !deviceSearch.active()) {
         <div
           tabindex="0"
           role="button"
@@ -950,7 +1010,8 @@
               <div
                 cdkDrag
                 [cdkDragData]="device"
-                class="group/card relative rounded-2xl transition-all"
+                [attr.id]="'dev-' + device.ieee_address"
+                class="group/card relative rounded-2xl transition-all scroll-mt-24"
               >
                 <!-- Uchwyt drag'n'drop w prawym górnym rogu -->
                 <div
