@@ -384,13 +384,16 @@ export function targetSegments(
 ): HeatingTargetSegment[] {
   const pts: { ts: number; target: number | null; estimated: boolean }[] = [];
   const firstRec = before ? from : recorded[0]?.ts ?? to;
-  for (let t = from; t < firstRec; t += SEGMENT_STEP_MS) pts.push({ ts: t, target: estimatedTarget(c, new Date(t)), estimated: true });
+  // Co minutę od pełnej minuty — zmiany harmonogramu wypadają dokładnie o swojej godzinie
+  if (from < firstRec) pts.push({ ts: from, target: estimatedTarget(c, new Date(from)), estimated: true });
+  for (let t = Math.ceil(from / 60_000) * 60_000; t < firstRec; t += 60_000) pts.push({ ts: t, target: estimatedTarget(c, new Date(t)), estimated: true });
   if (before) pts.push({ ts: from, target: before.value <= TARGET_OFF ? null : before.value, estimated: false });
   for (const r of recorded) if (r.ts >= from && r.ts <= to) pts.push({ ts: r.ts, target: r.value <= TARGET_OFF ? null : r.value, estimated: false });
   const out: HeatingTargetSegment[] = [];
   for (const p of pts) {
     const last = out.at(-1);
-    if (last && last.target === p.target && last.estimated === p.estimated) continue;
+    // Ta sama zadana ciągnie odcinek dalej (także na styku odtworzonej i zapisanej historii)
+    if (last && last.target === p.target) continue;
     if (last) last.to = p.ts;
     out.push({ from: p.ts, to, target: p.target, estimated: p.estimated });
   }

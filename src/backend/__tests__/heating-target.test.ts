@@ -20,9 +20,11 @@ describe('piec: historia temperatury zadanej i ocena dogrzania', () => {
     const seg = targetSegments(rec, c, from, to);
     // 00:00–05:30 noc 17, 05:30–06:00 komfort 21 (oba z harmonogramu w środę)
     expect(seg.filter((s) => s.estimated).map((s) => s.target)).toEqual([17, 21]);
+    expect(seg.filter((s) => s.estimated).map((s) => (s.from - base) / M)).toEqual([0, 330]); // 05:30 dokładnie
     const real = seg.filter((s) => !s.estimated);
+    // 21 z harmonogramu (05:30) i z zapisu (06:00) to jeden odcinek do 09:00
+    expect(seg[1]).toMatchObject({ target: 21, to: base + 9 * H });
     expect(real.map((s) => [s.target, (s.from - base) / H, (s.to - base) / H])).toEqual([
-      [21, 6, 9],
       [null, 9, 10],
       [19, 10, 12],
     ]);
