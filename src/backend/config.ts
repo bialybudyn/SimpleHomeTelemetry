@@ -29,6 +29,10 @@ export const config = {
   /** Synteza mowy Piper (komunikaty na telewizorze) i katalog z głosami (.onnx + .onnx.json). */
   piperPath: process.env['PIPER_PATH'] || '/opt/piper/piper',
   piperVoices: process.env['PIPER_VOICES'] || '/opt/piper/voices',
+  /** Rozpoznawanie mowy offline (sterowanie głosem): Python z pakietem vosk i polski model. */
+  voskPython: process.env['VOSK_PYTHON'] || 'python3',
+  voskLib: process.env['VOSK_LIB'] || '/opt/vosk/lib',
+  voskModel: process.env['VOSK_MODEL'] || '/opt/vosk/vosk-model-small-pl-0.22',
   /** Port HTTP, z którego telewizor (Chromecast) pobiera komunikat — Chromecast nie przyjmie certyfikatu panelu. */
   castMediaPort: Number(process.env['CAST_MEDIA_PORT']) || 8099,
   /** Klucz API OpenAQ (naziemne stacje jakości powietrza GIOŚ). Tylko z env, nigdy w repo. */

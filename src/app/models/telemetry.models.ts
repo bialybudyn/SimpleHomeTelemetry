@@ -60,6 +60,8 @@ export interface Device {
   /** Wysłano już powiadomienie, że urządzenie przestało odpowiadać (kasowane po powrocie). */
   offline_alerted?: boolean;
   description?: string | null;
+  /** Pomieszczenie nadane w panelu (np. „Salon”) — polecenia głosowe i szukajka. */
+  room?: string | null;
 
   // Tuya (lokalny protokół 3.1-3.5)
   local_key?: string | null;

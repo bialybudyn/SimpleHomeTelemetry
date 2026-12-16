@@ -88,6 +88,11 @@ export class HeatingService {
     return this.fireplaceState;
   }
 
+  /** Czy tryb kominka jest teraz włączony. */
+  fireplaceOn(): boolean {
+    return this.fireplaceActive();
+  }
+
   private fireplaceActive(now = this.clock()): boolean {
     const f = this.fireplaceState;
     return f.active && !!f.until && Date.parse(f.until) > now.getTime();

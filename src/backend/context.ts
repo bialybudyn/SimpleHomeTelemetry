@@ -30,6 +30,8 @@ import { WeatherAlerts, alertSentence, alertsSummary } from './weather/alerts';
 import { StormWatch } from './weather/storm';
 import { join } from 'node:path';
 import { AccountStore } from './accounts';
+import { SpeechRecognizer } from './voice/stt';
+import { VoiceService } from './voice/service';
 
 export interface Backend {
   db: Db;
@@ -59,6 +61,9 @@ export interface Backend {
   storm: StormWatch;
   castMedia: MediaServer;
   accounts: AccountStore;
+  tts: Tts;
+  stt: SpeechRecognizer;
+  voice: VoiceService;
   start(): void;
   stop(): void;
 }
@@ -174,6 +179,31 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   // version.json leży w dist/ obok app/server/server.mjs (zapisuje go install.sh)
   const update = new UpdateService({ versionFile: join(import.meta.dirname, '../../version.json'), dataDir: config.dataDir });
 
+  // Sterowanie głosem: rozpoznawanie offline + wykonanie poleceń
+  const stt = new SpeechRecognizer({ python: config.voskPython, libDir: config.voskLib, modelDir: config.voskModel });
+  const VOICE_AUDIT = { ieee_address: 'voice', friendly_name: 'Sterowanie głosem' };
+  const voice = new VoiceService({
+    devices: () => registry.all(),
+    send: async (dev, command) => {
+      const driver = registry.driverFor(dev);
+      if (!driver) return { success: false, message: 'brak sterownika' };
+      const res = await driver.sendCommand(dev, command);
+      registry.audit(res.success ? 'control' : 'warning', dev, `głos: ${JSON.stringify(command)} → ${res.message}`);
+      return res;
+    },
+    heating: {
+      list: () => heating.list(),
+      statuses: () => heating.statuses(),
+      update: (id, patch) => heating.update(id, patch),
+      startFireplace: (o) => heating.startFireplace(o),
+      stopFireplace: () => heating.stopFireplace(),
+      fireplaceActive: () => heating.fireplaceOn(),
+    },
+    automations: () => rules.list(),
+    runAutomation: (id) => rules.runNow(id),
+    audit: (text) => registry.audit('control', VOICE_AUDIT, text),
+  });
+
   let maintenance: ReturnType<typeof setInterval> | null = null;
   let scheduleTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -205,6 +235,9 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     weatherAlerts,
     storm,
     castMedia,
+    tts,
+    stt,
+    voice,
     start() {
       z2m.start();
       sonoff.start();
@@ -234,6 +267,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       }, 6 * 3600_000);
     },
     stop() {
+      stt.stop();
       if (maintenance) clearInterval(maintenance);
       if (scheduleTimer) clearInterval(scheduleTimer);
       castMedia.stop();

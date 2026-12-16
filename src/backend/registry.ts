@@ -39,6 +39,8 @@ export const PANEL_SETTING_KEYS = [
   'motion_alarm_enabled', 'contact_alarm_enabled', 'water_alarm_enabled',
   // Kamera CCTV pokazywana w okienku na Pulpicie, gdy czujnik wykryje ruch
   'motion_camera_id',
+  // Pomieszczenie (sterowanie głosem: „włącz światło w salonie”, grupowanie)
+  'room',
 ] as const;
 
 const BATTERY_ALERT_LEVEL = 15;

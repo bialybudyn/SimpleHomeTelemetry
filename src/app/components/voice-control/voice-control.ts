@@ -1,0 +1,442 @@
+import { ChangeDetectionStrategy, Component, PLATFORM_ID, computed, inject, signal } from '@angular/core';
+import { isPlatformBrowser } from '@angular/common';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { firstValueFrom } from 'rxjs';
+import { Icon } from '../../utils/icon';
+import { Telemetry } from '../../services/telemetry';
+import { normalizeSearch } from '../../services/device-search';
+import type { Device } from '../../models/telemetry.models';
+
+interface VoiceResponse {
+  success: boolean;
+  heard?: string;
+  ok?: boolean;
+  reply?: string;
+  devices?: string[];
+  audio?: string | null;
+  message?: string;
+}
+
+type State = 'idle' | 'listening' | 'thinking';
+
+const TARGET_RATE = 16_000;
+const MAX_SEC = 8;
+const SILENCE_MS = 1100;
+const NO_SPEECH_MS = 4500;
+
+/** Typowe nazwy pomieszczeń — do podpowiedzi pomieszczenia z nazwy urządzenia. */
+const ROOM_WORDS = [
+  'Salon', 'Sypialnia', 'Kuchnia', 'Łazienka', 'Korytarz', 'Jadalnia', 'Gabinet', 'Biblioteka', 'Kanciapa', 'Taras', 'Ganek', 'Garaż',
+  'Przedpokój', 'Hol', 'Strych', 'Piwnica', 'Pralnia', 'Kotłownia', 'Ogród', 'Balkon', 'Wiatrołap', 'Spiżarnia', 'Toaleta', 'Garderoba',
+];
+
+/**
+ * Sterowanie głosem: przycisk mikrofonu w rogu panelu. Nagranie (PCM 16 kHz) idzie na serwer,
+ * który rozpoznaje mowę offline i wykonuje polecenie; odpowiedź tekstem i głosem.
+ * W tym samym oknie edytor pomieszczeń („włącz światło w salonie”).
+ */
+@Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  selector: 'app-voice-control',
+  imports: [Icon],
+  template: `
+    <!-- Przycisk mikrofonu -->
+    <button
+      type="button"
+      (click)="micClick()"
+      class="fixed z-40 right-4 bottom-4 sm:right-6 sm:bottom-6 w-14 h-14 rounded-full flex items-center justify-center shadow-xl border transition-all cursor-pointer"
+      [class]="state() === 'listening' ? 'bg-rose-600 border-rose-400 text-white scale-110 animate-pulse' : state() === 'thinking' ? 'bg-amber-600 border-amber-400 text-white' : 'bg-cyan-600 hover:bg-cyan-500 border-cyan-400/60 text-white'"
+      [title]="state() === 'listening' ? 'Słucham… (kliknij, żeby zakończyć)' : 'Sterowanie głosem'"
+      aria-label="Sterowanie głosem">
+      <mat-icon class="!text-3xl !w-8 !h-8">{{ state() === 'thinking' ? 'hourglass_top' : 'mic' }}</mat-icon>
+    </button>
+
+    @if (open()) {
+      <div class="fixed z-40 right-4 bottom-22 sm:right-6 sm:bottom-24 w-[min(26rem,calc(100vw-2rem))] max-h-[75vh] flex flex-col rounded-2xl border border-slate-700 bg-slate-900/95 backdrop-blur shadow-2xl">
+        <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800">
+          <div class="flex gap-1">
+            <button type="button" (click)="tab.set('voice')" class="px-3 py-1 rounded-lg text-sm cursor-pointer" [class]="tab() === 'voice' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'">Głos</button>
+            <button type="button" (click)="openRooms()" class="px-3 py-1 rounded-lg text-sm cursor-pointer" [class]="tab() === 'rooms' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'">Pomieszczenia</button>
+          </div>
+          <button type="button" (click)="close()" class="text-slate-400 hover:text-white cursor-pointer" title="Zamknij"><mat-icon>close</mat-icon></button>
+        </div>
+
+        @if (tab() === 'voice') {
+          <div class="p-4 space-y-3 overflow-y-auto">
+            @if (state() === 'listening') {
+              <div class="flex items-center gap-3">
+                <div class="flex items-end gap-0.5 h-8">
+                  @for (b of bars(); track $index) {
+                    <span class="w-1.5 rounded bg-rose-400 transition-all" [style.height.%]="b"></span>
+                  }
+                </div>
+                <span class="text-sm text-rose-200">{{ speaking() ? 'Słucham…' : 'Mów teraz' }}</span>
+              </div>
+            } @else if (state() === 'thinking') {
+              <div class="text-sm text-amber-200">Rozpoznaję i wykonuję…</div>
+            }
+
+            @if (heard()) {
+              <div class="text-xs text-slate-400">Usłyszałem: <span class="text-slate-200">„{{ heard() }}”</span></div>
+            }
+            @if (reply()) {
+              <div class="rounded-xl px-3 py-2 text-sm" [class]="replyOk() ? 'bg-emerald-950/60 border border-emerald-800 text-emerald-100' : 'bg-amber-950/60 border border-amber-800 text-amber-100'">{{ reply() }}</div>
+            }
+            @if (error()) {
+              <div class="rounded-xl px-3 py-2 text-sm bg-rose-950/60 border border-rose-800 text-rose-100">{{ error() }}</div>
+            }
+
+            <form (submit)="$event.preventDefault(); sendText()" class="flex gap-2">
+              <input #cmd type="text" [value]="typed()" (input)="typed.set(cmd.value)" placeholder="…albo wpisz polecenie" maxlength="200"
+                class="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500" />
+              <button type="submit" [disabled]="!typed().trim() || state() !== 'idle'" class="px-3 rounded-lg bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-white cursor-pointer"><mat-icon class="!w-5 !h-5 text-lg">send</mat-icon></button>
+            </form>
+
+            <label class="flex items-center gap-2 text-xs text-slate-400 cursor-pointer select-none">
+              <input type="checkbox" [checked]="speak()" (change)="setSpeak($any($event.target).checked)" class="accent-cyan-500" /> Odpowiadaj głosem
+            </label>
+
+            <details class="text-xs text-slate-400">
+              <summary class="cursor-pointer hover:text-slate-200">Przykładowe polecenia</summary>
+              <ul class="mt-2 space-y-1 list-disc pl-5">
+                @for (ex of examples; track ex) {
+                  <li><button type="button" class="hover:text-cyan-300 cursor-pointer text-left" (click)="typed.set(ex); sendText()">{{ ex }}</button></li>
+                }
+              </ul>
+              <p class="mt-2 text-slate-500">Rozpoznawanie mowy działa na serwerze, nagranie nie wychodzi z domu. Urządzenia rozpoznaję po nazwie i pomieszczeniu.</p>
+            </details>
+          </div>
+        } @else {
+          <div class="flex flex-col min-h-0">
+            <div class="px-4 pt-3 pb-2 text-xs text-slate-400 space-y-2">
+              <p>Przypisz urządzenia do pomieszczeń — wtedy zadziała „włącz światło w salonie” albo „wyłącz wszystko w kuchni”.</p>
+              <div class="flex flex-wrap gap-2">
+                <button type="button" (click)="suggestRooms()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer">Podpowiedz z nazw</button>
+                <input #flt type="search" [value]="roomFilter()" (input)="roomFilter.set(flt.value)" placeholder="Filtruj…" class="flex-1 min-w-24 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-200 focus:outline-none focus:border-cyan-500" />
+              </div>
+            </div>
+            <datalist id="voice-rooms">
+              @for (r of roomNames(); track r) { <option [value]="r"></option> }
+            </datalist>
+            <div class="overflow-y-auto px-4 pb-2 space-y-1.5">
+              @for (d of roomDevices(); track d.ieee_address) {
+                <div class="flex items-center gap-2">
+                  <span class="flex-1 min-w-0 truncate text-sm text-slate-200" [title]="d.friendly_name">{{ d.friendly_name }}</span>
+                  <input type="text" list="voice-rooms" maxlength="40" placeholder="—" [value]="roomOf(d)" (input)="setRoom(d, $any($event.target).value)"
+                    class="w-36 bg-slate-950 border rounded-lg px-2 py-1 text-sm text-white focus:outline-none focus:border-cyan-500"
+                    [class]="isDirty(d) ? 'border-cyan-600' : 'border-slate-700'" />
+                </div>
+              }
+            </div>
+            <div class="flex items-center justify-between gap-2 px-4 py-3 border-t border-slate-800">
+              <span class="text-xs text-slate-500">{{ dirtyCount() ? 'Zmian: ' + dirtyCount() : roomNames().length + ' pomieszczeń' }}</span>
+              <button type="button" (click)="saveRooms()" [disabled]="!dirtyCount() || savingRooms()" class="px-4 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white text-sm cursor-pointer">Zapisz</button>
+            </div>
+          </div>
+        }
+      </div>
+    }
+  `,
+})
+export class VoiceControl {
+  private readonly http = inject(HttpClient);
+  private readonly telemetry = inject(Telemetry);
+  private readonly browser = isPlatformBrowser(inject(PLATFORM_ID));
+
+  readonly open = signal(false);
+  readonly tab = signal<'voice' | 'rooms'>('voice');
+  readonly state = signal<State>('idle');
+  readonly speaking = signal(false);
+  readonly bars = signal<number[]>(new Array(12).fill(8));
+  readonly heard = signal('');
+  readonly reply = signal('');
+  readonly replyOk = signal(true);
+  readonly error = signal<string | null>(null);
+  readonly typed = signal('');
+  readonly speak = signal(this.browser ? localStorage.getItem('voice.speak') !== '0' : true);
+
+  readonly examples = [
+    'włącz światło w salonie',
+    'wyłącz wszystko w salonie',
+    'ustaw ogrzewanie na 21 stopni',
+    'tryb automatyczny',
+    'jaka jest temperatura w sypialni',
+    'czy drzwi są zamknięte',
+    'czy piec grzeje',
+    'włącz kominek na 3 godziny',
+    'wyłącz telewizor',
+  ];
+
+  // --- nagrywanie ---
+  private stream: MediaStream | null = null;
+  private ctx: AudioContext | null = null;
+  private proc: ScriptProcessorNode | null = null;
+  private chunks: Float32Array[] = [];
+  private startedAt = 0;
+  private lastVoiceAt = 0;
+  private noiseFloor = 0.005;
+  private warmed = false;
+  private player: HTMLAudioElement | null = null;
+
+  micClick(): void {
+    if (this.state() === 'listening') {
+      void this.finish();
+      return;
+    }
+    if (this.state() !== 'idle') return;
+    this.open.set(true);
+    this.tab.set('voice');
+    void this.startListening();
+  }
+
+  close(): void {
+    this.stopCapture();
+    this.state.set('idle');
+    this.open.set(false);
+  }
+
+  setSpeak(v: boolean): void {
+    this.speak.set(v);
+    localStorage.setItem('voice.speak', v ? '1' : '0');
+  }
+
+  private async startListening(): Promise<void> {
+    this.error.set(null);
+    this.heard.set('');
+    this.reply.set('');
+    this.player?.pause();
+    if (!this.warmed) {
+      this.warmed = true;
+      void firstValueFrom(this.http.post('/api/voice/warmup', {})).catch(() => undefined);
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      this.error.set('Przeglądarka nie daje dostępu do mikrofonu. Panel musi być otwarty przez HTTPS — możesz też wpisać polecenie poniżej.');
+      return;
+    }
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    } catch (e) {
+      this.error.set(e instanceof DOMException && e.name === 'NotAllowedError' ? 'Brak zgody na mikrofon — zezwól w ustawieniach strony.' : `Nie mogę włączyć mikrofonu: ${e instanceof Error ? e.message : e}`);
+      return;
+    }
+    const ctx = new AudioContext();
+    this.ctx = ctx;
+    const src = ctx.createMediaStreamSource(this.stream);
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    this.proc = proc;
+    this.chunks = [];
+    this.startedAt = performance.now();
+    this.lastVoiceAt = 0;
+    this.noiseFloor = 0.005;
+    this.speaking.set(false);
+    this.state.set('listening');
+    this.beep(880);
+    proc.onaudioprocess = (ev) => {
+      const data = new Float32Array(ev.inputBuffer.getChannelData(0));
+      this.chunks.push(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+      const rms = Math.sqrt(sum / data.length);
+      const now = performance.now();
+      const elapsed = now - this.startedAt;
+      if (elapsed < 300) this.noiseFloor = Math.max(this.noiseFloor, rms);
+      const threshold = Math.max(0.015, this.noiseFloor * 2.5);
+      if (rms > threshold && elapsed > 200) {
+        this.lastVoiceAt = now;
+        if (!this.speaking()) this.speaking.set(true);
+      }
+      this.bars.update((b) => [...b.slice(1), Math.min(100, 8 + rms * 900)]);
+      const silentFor = now - this.lastVoiceAt;
+      if ((this.lastVoiceAt && silentFor > SILENCE_MS) || elapsed > MAX_SEC * 1000 || (!this.lastVoiceAt && elapsed > NO_SPEECH_MS)) {
+        void this.finish();
+      }
+    };
+    src.connect(proc);
+    proc.connect(ctx.destination);
+  }
+
+  private stopCapture(): number {
+    const rate = this.ctx?.sampleRate ?? 48_000;
+    if (this.proc) this.proc.onaudioprocess = null;
+    this.proc?.disconnect();
+    this.stream?.getTracks().forEach((t) => t.stop());
+    void this.ctx?.close().catch(() => undefined);
+    this.proc = null;
+    this.stream = null;
+    this.ctx = null;
+    return rate;
+  }
+
+  private async finish(): Promise<void> {
+    if (this.state() !== 'listening') return;
+    const rate = this.stopCapture();
+    const hadVoice = !!this.lastVoiceAt;
+    if (!hadVoice) {
+      this.state.set('idle');
+      this.reply.set('');
+      this.error.set('Nic nie usłyszałem. Kliknij mikrofon i powiedz polecenie.');
+      return;
+    }
+    this.beep(660);
+    this.state.set('thinking');
+    const pcm = toPcm16(this.chunks, rate);
+    this.chunks = [];
+    try {
+      const res = await firstValueFrom(
+        this.http.post<VoiceResponse>(`/api/voice/listen${this.speak() ? '?speak=1' : ''}`, pcm.buffer, { headers: { 'Content-Type': 'application/octet-stream' } }),
+      );
+      this.show(res);
+    } catch (e) {
+      this.error.set(e instanceof HttpErrorResponse ? (e.error?.message ?? e.message) : String(e));
+    } finally {
+      this.state.set('idle');
+    }
+  }
+
+  async sendText(): Promise<void> {
+    const text = this.typed().trim();
+    if (!text || this.state() !== 'idle') return;
+    this.error.set(null);
+    this.state.set('thinking');
+    try {
+      const res = await firstValueFrom(this.http.post<VoiceResponse>('/api/voice/command', { text, speak: this.speak() }));
+      this.show(res);
+      this.typed.set('');
+    } catch (e) {
+      this.error.set(e instanceof HttpErrorResponse ? (e.error?.message ?? e.message) : String(e));
+    } finally {
+      this.state.set('idle');
+    }
+  }
+
+  private show(res: VoiceResponse): void {
+    this.heard.set(res.heard ?? '');
+    this.reply.set(res.reply ?? res.message ?? '');
+    this.replyOk.set(!!res.ok);
+    if (res.audio) {
+      this.player?.pause();
+      this.player = new Audio(`data:audio/mpeg;base64,${res.audio}`);
+      void this.player.play().catch(() => undefined);
+    }
+  }
+
+  /** Krótki sygnał start/koniec nagrywania. */
+  private beep(freq: number): void {
+    try {
+      const c = new AudioContext();
+      const o = c.createOscillator();
+      const g = c.createGain();
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.08, c.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + 0.15);
+      o.connect(g).connect(c.destination);
+      o.start();
+      o.stop(c.currentTime + 0.16);
+      o.onended = () => void c.close();
+    } catch {
+      /* brak dźwięku nie przeszkadza */
+    }
+  }
+
+  // --- pomieszczenia ---
+  private readonly edits = signal<Record<string, string>>({});
+  readonly roomFilter = signal('');
+  readonly savingRooms = signal(false);
+
+  private readonly assignable = computed(() =>
+    this.telemetry
+      .devices()
+      .filter((d) => !d.is_deleted)
+      .slice()
+      .sort((a, b) => a.friendly_name.localeCompare(b.friendly_name, 'pl')),
+  );
+
+  readonly roomDevices = computed(() => {
+    const q = normalizeSearch(this.roomFilter().trim());
+    const edits = this.edits();
+    return this.assignable().filter((d) => !q || normalizeSearch(`${d.friendly_name} ${edits[d.ieee_address] ?? d.room ?? ''}`).includes(q));
+  });
+
+  readonly roomNames = computed(() => {
+    const set = new Set<string>();
+    for (const d of this.assignable()) if (d.room) set.add(d.room);
+    for (const v of Object.values(this.edits())) if (v.trim()) set.add(v.trim());
+    return [...set].sort((a, b) => a.localeCompare(b, 'pl'));
+  });
+
+  readonly dirtyCount = computed(() => this.assignable().filter((d) => this.isDirty(d)).length);
+
+  openRooms(): void {
+    this.tab.set('rooms');
+  }
+
+  roomOf(d: Device): string {
+    return this.edits()[d.ieee_address] ?? d.room ?? '';
+  }
+
+  isDirty(d: Device): boolean {
+    const e = this.edits()[d.ieee_address];
+    return e !== undefined && e.trim() !== (d.room ?? '');
+  }
+
+  setRoom(d: Device, v: string): void {
+    this.edits.update((e) => ({ ...e, [d.ieee_address]: v }));
+  }
+
+  /** Pomieszczenie z nazwy: „Czujnik C Salon” → Salon, „Łazienka Góra” → Łazienka (gdy jeszcze nie ma). */
+  suggestRooms(): void {
+    const known = [...new Set([...this.roomNames(), ...ROOM_WORDS])];
+    const next = { ...this.edits() };
+    for (const d of this.assignable()) {
+      if ((next[d.ieee_address] ?? d.room ?? '').trim()) continue;
+      const words = normalizeSearch(d.friendly_name).split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+      const hit = known.find((r) => {
+        const rn = normalizeSearch(r);
+        return words.some((w) => w === rn || (rn.length >= 5 && w.startsWith(rn.slice(0, -1))));
+      });
+      if (hit) next[d.ieee_address] = hit;
+    }
+    this.edits.set(next);
+  }
+
+  async saveRooms(): Promise<void> {
+    const rooms: Record<string, string | null> = {};
+    for (const d of this.assignable()) if (this.isDirty(d)) rooms[d.ieee_address] = this.edits()[d.ieee_address].trim() || null;
+    this.savingRooms.set(true);
+    try {
+      await firstValueFrom(this.http.put('/api/voice/rooms', { rooms }));
+      // Stan urządzeń przyjdzie przez WebSocket (device_updated); lokalnie od razu
+      this.telemetry.devices.update((list) => list.map((d) => (d.ieee_address in rooms ? { ...d, room: rooms[d.ieee_address] } : d)));
+      this.edits.set({});
+    } catch (e) {
+      this.error.set(e instanceof HttpErrorResponse ? (e.error?.message ?? e.message) : String(e));
+      this.tab.set('voice');
+    } finally {
+      this.savingRooms.set(false);
+    }
+  }
+}
+
+/** Próbki z mikrofonu (Float32, np. 48 kHz) → PCM 16 bit 16 kHz mono. */
+export function toPcm16(chunks: Float32Array[], rate: number): Int16Array {
+  const total = chunks.reduce((n, c) => n + c.length, 0);
+  const all = new Float32Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    all.set(c, off);
+    off += c.length;
+  }
+  const ratio = rate / TARGET_RATE;
+  const n = Math.floor(total / ratio);
+  const out = new Int16Array(n);
+  for (let i = 0; i < n; i++) {
+    // średnia z okna (prosty filtr antyaliasingowy)
+    const s = Math.floor(i * ratio);
+    const e = Math.min(total, Math.floor((i + 1) * ratio));
+    let sum = 0;
+    for (let j = s; j < e; j++) sum += all[j];
+    const v = e > s ? sum / (e - s) : all[s] ?? 0;
+    out[i] = Math.max(-32768, Math.min(32767, Math.round(v * 32767)));
+  }
+  return out;
+}

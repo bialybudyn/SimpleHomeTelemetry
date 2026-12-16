@@ -24,6 +24,7 @@ import { WeatherView } from './components/weather-view/weather-view';
 import { EnergyMonitorView } from './components/energy-monitor-view/energy-monitor-view';
 import { CctvView } from './components/cctv-view/cctv-view';
 import { WeatherWidget } from './components/weather-widget/weather-widget';
+import { VoiceControl } from './components/voice-control/voice-control';
 import { HeatingTiles } from './components/heating-modal/heating-tiles';
 import { DeviceSearch, normalizeSearch } from './services/device-search';
 import { DeviceConfigModal } from './components/device-config-modal/device-config-modal';
@@ -49,6 +50,7 @@ interface ZigbeeGroupDef {
   selector: 'app-root',
   imports: [
     Icon,
+    VoiceControl,
     CdkDropList,
     CdkDrag,
     CdkDragHandle,

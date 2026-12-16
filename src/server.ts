@@ -22,6 +22,7 @@ import { rulesRouter } from './backend/routes/rules';
 import { heatingRouter } from './backend/routes/heating';
 import { pushRouter } from './backend/routes/push';
 import { updateRouter } from './backend/routes/update';
+import { voiceRouter } from './backend/routes/voice';
 
 const browserDistFolder = join(import.meta.dirname, '../browser');
 
@@ -73,6 +74,7 @@ if (backend) {
   app.use(heatingRouter(backend));
   app.use(pushRouter(backend));
   app.use(updateRouter(backend));
+  app.use(voiceRouter(backend));
 }
 app.use('/api', (_req, res) => {
   res.status(404).json({ detail: 'Nieznany endpoint API.' });

@@ -79,6 +79,13 @@ export function devicesRouter(b: Backend): Router {
       }
       if (cam === '') panelPatch['motion_camera_id'] = null;
     }
+    if ('room' in panelPatch) {
+      const room = panelPatch['room'];
+      if (room !== null && (typeof room !== 'string' || room.trim().length > 40)) {
+        return void res.status(400).json({ status: 'error', detail: 'Nazwa pomieszczenia: maks. 40 znaków.' });
+      }
+      panelPatch['room'] = typeof room === 'string' && room.trim() ? room.trim().replace(/\s+/g, ' ') : null;
+    }
     if (Object.keys(panelPatch).length > 0) b.registry.upsert(dev.ieee_address, panelPatch as Partial<Device>);
 
     const deviceCommand = Object.fromEntries(Object.entries(command).filter(([k]) => !(k in panelPatch)));

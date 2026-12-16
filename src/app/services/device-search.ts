@@ -30,7 +30,7 @@ export function deviceMatches(d: Device, query: string): boolean {
   const words = normalizeSearch(query).split(/\s+/).filter(Boolean);
   if (!words.length) return true;
   const hay = normalizeSearch(
-    [d.friendly_name, d.model, d.vendor, d.description, d.ip_address, d.ieee_address, d.tuya_product_name, d.category, CATEGORY_WORDS[d.category ?? ''], d.protocol === 'wifi' ? 'wifi wi-fi' : 'zigbee']
+    [d.friendly_name, d.room, d.model, d.vendor, d.description, d.ip_address, d.ieee_address, d.tuya_product_name, d.category, CATEGORY_WORDS[d.category ?? ''], d.protocol === 'wifi' ? 'wifi wi-fi' : 'zigbee']
       .filter(Boolean)
       .join(' '),
   );
