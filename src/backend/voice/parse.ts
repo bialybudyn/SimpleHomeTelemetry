@@ -144,8 +144,26 @@ const STOP = new Set([
   'wlaczone', 'wlaczony', 'wlaczona', 'wylaczone', 'wylaczony', 'wylaczona', 'zapalone', 'zapalony', 'zapalona', 'grzeje', 'dziala', 'chodzi', 'pracuje', 'swieci',
   'godzin', 'godziny', 'godzine', 'minut', 'minuty', 'na', 'przez', 'tryb', 'trybie', 'trybu', 'moc', 'pobiera', 'bierze', 'zuzywa', 'zuzycie', 'pradu', 'prad', 'watow',
   'glosniej', 'ciszej', 'wycisz', 'glosnosc', 'glosnosci', 'dzwiek', 'jak', 'stan', 'ruch', 'ruchu', 'wykryty', 'ktos', 'pogoda', 'na', 'zewnatrz', 'dworze', 'polu',
+  'zadana', 'zadanej', 'zadanych', 'nastawa', 'nastawy', 'nastawe', 'ustawiony', 'ustawiona', 'ustawione', 'ustawiony', 'ktore', 'ktory', 'ktora', 'grzeja', 'grzeje',
+  'bateria', 'baterii', 'baterie', 'bateriach', 'pokazuje', 'pokazuja', 'co', 'okno', 'otwartym', 'oknem', 'wykryl', 'wykryla', 'wykryly', 'wykryte', 'wykryto', 'ma', 'maja', 'mam',
   'boost', 'bust', 'dogrzej', 'podgrzej', 'automatyczny', 'automatycznym', 'harmonogram', 'harmonogramu', 'harmonogramem', 'reczny', 'zimno', 'cieplo', 'cieplej', 'chlodniej',
 ]);
+
+/** Dzień prognozy: przesunięcie od dziś, dzień tygodnia (0 = niedziela), weekend albo „teraz”. */
+export type WeatherDay = { offset: number } | { weekday: number } | 'weekend' | 'now';
+
+const WEEKDAYS: [RegExp, number][] = [
+  [/^niedziel/, 0], [/^poniedzial/, 1], [/^wtor/, 2], [/^sro/, 3], [/^czwart/, 4], [/^piat/, 5], [/^sobot/, 6],
+];
+
+function weatherDay(t: string[]): WeatherDay {
+  if (t.includes('pojutrze')) return { offset: 2 };
+  if (t.includes('jutro') || t.includes('jutrze')) return { offset: 1 };
+  if (has(t, /^weekend/)) return 'weekend';
+  for (const w of t) for (const [re, d] of WEEKDAYS) if (re.test(w)) return { weekday: d };
+  if (has(t, /^(dzis|dzisiaj)$/) || t.includes('bedzie')) return { offset: 0 };
+  return 'now';
+}
 
 export type Intent =
   | { kind: 'power'; on: boolean | 'toggle'; target: string[]; types: SpokenType[]; all: boolean }
@@ -161,6 +179,8 @@ export type Intent =
   | { kind: 'query_state'; target: string[]; types: SpokenType[] }
   | { kind: 'run_automation'; target: string[] }
   | { kind: 'tv_volume'; op: 'up' | 'down' | 'mute' | 'unmute' | 'set'; value: number | null; target: string[] }
+  | { kind: 'weather'; day: WeatherDay; aspect: 'general' | 'rain' | 'snow' | 'wind' | 'temp' }
+  | { kind: 'query_thermostat'; target: string[]; aspect: 'all' | 'heating' | 'battery' | 'window' }
   | { kind: 'help' }
   | { kind: 'unknown' };
 
@@ -197,6 +217,19 @@ export function parseCommand(text: string): Intent {
 
   if (has(t, /^(pomoc|pomocy)$/) || (t.includes('co') && has(t, /^(potrafisz|umiesz|mozesz)$/))) return { kind: 'help' };
 
+  // Pogoda i prognoza
+  const weatherWord = has(t, /^(pogod|prognoz|padac|pada|padal|deszcz|snieg|sniez|wiatr$|wiatru|wiatrem|wiac|wieje|wietrzn|burz|parasol|slonecz|slonce|pochmurn)/);
+  const outside = has(t, /^(zewnatrz|dworze|polu|zewnetrzn)$/);
+  const dayWord = has(t, /^(jutro|pojutrze|weekend)/) || t.some((w) => WEEKDAYS.some(([re]) => re.test(w)));
+  if (weatherWord || (outside && has(t, /^(temperatur|stopni|cieplo|zimno|ile)/)) || (dayWord && has(t, /^(temperatur|stopni|cieplo|zimno|bedzie)/))) {
+    const aspect = has(t, /^(padac|pada|padal|deszcz|parasol)/) ? 'rain'
+      : has(t, /^(snieg|sniez)/) ? 'snow'
+      : has(t, /^(wiatr$|wiatru|wiatrem|wiac|wieje|wietrzn)/) ? 'wind'
+      : has(t, /^(temperatur|stopni|cieplo|zimno)/) ? 'temp'
+      : 'general';
+    return { kind: 'weather', day: weatherDay(t), aspect };
+  }
+
   // Telewizor: głośność
   if (has(t, /^(glosniej|podglosnij)$/)) return { kind: 'tv_volume', op: 'up', value: numberIn(t), target };
   if (has(t, /^(ciszej|sciszyc|scisz)$/)) return { kind: 'tv_volume', op: 'down', value: numberIn(t), target };
@@ -224,6 +257,13 @@ export function parseCommand(text: string): Intent {
   const setVerb = has(t, /^(ustaw|zmien|zrob|nastaw|podnies|obniz)$/);
   if (num !== null && !isQuestion && (setVerb || has(t, /^stop/)) && !has(t, /^(glosnosc|glosnosci)$/)) {
     return { kind: 'set_temp', value: num, target, types };
+  }
+
+  // Termostaty i głowice: odczyt
+  const climateQ = types.includes('climate') || has(t, /^(zadan|nastaw)/);
+  if (climateQ && (isQuestion || has(t, /^(podaj|powiedz|sprawdz|stan|pokazuj|ktore|ktory|ktora|zadan|nastaw|co)$|^(pokazuj|zadan|nastaw)/))) {
+    const aspect = has(t, /^bateri/) ? 'battery' : has(t, /^(okno|okna|oknem|otwart)/) ? 'window' : has(t, /^(grzeje|grzeja|grzanie|pracuj|dziala)/) ? 'heating' : 'all';
+    return { kind: 'query_thermostat', target, aspect };
   }
 
   // Tryb ogrzewania
@@ -272,6 +312,9 @@ export const COMMAND_WORDS = (
   'otwarte otwarta otwarty zamknięte zamknięta zamknięty włączone włączony włączona wyłączone wyłączony wyłączona zapalone zapalony zapalona świeci ' +
   'grzeje działa pracuje chodzi moc pobiera bierze zużywa prądu watów ruch ruchu wykryty ktoś ' +
   'głośniej ciszej wycisz głośność dźwięk przywróć wszystko wszystkie cały całym dom domu pokój pokoju ' +
+  'pogoda pogody pogodę prognoza prognozę prognozy dziś dzisiaj jutro pojutrze poniedziałek wtorek środa środę czwartek piątek sobota sobotę niedziela niedzielę weekend ' +
+  'będzie padać pada deszcz deszczu śnieg śniegu wiatr wiać wieje wietrznie burza burze parasol słonecznie zewnątrz dworze polu ' +
+  'zadana zadaną zadanej nastawa nastawę ustawiony ustawiona które który która grzeją bateria baterii baterie bateriach pokazuje pokazują wykryły wykrył wykryte otwarte stan termostaty termostatów głowice głowic kaloryfery ' +
   'godzin godziny godzinę godzina minut pół przecinek zakończ koniec anuluj stop pomoc co potrafisz umiesz ' +
   'zero jeden jedna dwa dwie trzy cztery pięć sześć siedem osiem dziewięć dziesięć jedenaście dwanaście trzynaście czternaście piętnaście ' +
   'szesnaście siedemnaście osiemnaście dziewiętnaście dwadzieścia trzydzieści czterdzieści pięćdziesiąt sześćdziesiąt siedemdziesiąt osiemdziesiąt dziewięćdziesiąt sto'

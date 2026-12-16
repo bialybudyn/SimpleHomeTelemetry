@@ -165,6 +165,10 @@ export class VoiceControl {
     'czy piec grzeje',
     'włącz kominek na 3 godziny',
     'wyłącz telewizor',
+    'jaka będzie pogoda jutro',
+    'czy w sobotę będzie padać',
+    'jaka jest nastawa termostatu w sypialni',
+    'które głowice grzeją',
   ];
 
   // --- nagrywanie ---

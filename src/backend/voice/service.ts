@@ -3,6 +3,7 @@ import type { HeatingController, HeatingStatus } from '../../app/models/heating.
 import type { Automation } from '../../app/models/automation.models';
 import type { CommandResult } from '../registry';
 import { sanitizeController } from '../heating/logic';
+import { weatherText, type DayForecast, type HomeForecast } from './forecast';
 import { buildGrammar, parseCommand, tokens, wordMatch, wordsToNumbers, type Intent, type SpokenType } from './parse';
 
 /**
@@ -24,6 +25,8 @@ export interface VoiceDeps {
   automations: () => Automation[];
   runAutomation: (id: string) => Promise<{ success: boolean; result: string }>;
   audit: (text: string) => void;
+  /** Prognoza dla domu (bez niej pytania o pogodę dostają odpowiedź „niedostępna”). */
+  forecast?: () => Promise<HomeForecast>;
 }
 
 export interface VoiceReply {
@@ -168,7 +171,7 @@ export class VoiceService {
 
     switch (intent.kind) {
       case 'help':
-        return done(true, 'Możesz powiedzieć na przykład: włącz światło w salonie, ustaw ogrzewanie na 21 stopni, jaka jest temperatura w sypialni, czy drzwi są zamknięte, włącz kominek na 3 godziny, uruchom automatyzację.');
+        return done(true, 'Możesz powiedzieć na przykład: włącz światło w salonie, ustaw ogrzewanie na 21 stopni, jaka jest temperatura w sypialni, czy drzwi są zamknięte, jaka będzie pogoda jutro, czy będzie padać, co pokazuje termostat w sypialni, włącz kominek na 3 godziny, uruchom automatyzację.');
 
       case 'unknown':
         return done(false, 'Nie zrozumiałem polecenia. Powiedz na przykład: włącz światło w salonie.');
@@ -334,6 +337,55 @@ export class VoiceService {
         return done(res.success, res.success ? `Uruchamiam „${best[0].a.name}”.` : res.result);
       }
 
+      case 'weather':
+        return this.weather(intent, done);
+
+      case 'query_thermostat': {
+        const trvs = all.filter((d) => typeof d.current_heating_setpoint === 'number' || d.category === 'climate');
+        if (!trvs.length) return done(false, 'Nie ma termostatów ani głowic.');
+        let pick = trvs;
+        if (intent.target.length) {
+          const { best, unmatched } = this.resolve(trvs, intent.target, ['climate']);
+          if (unmatched || !best.length) return notFound(intent.target);
+          pick = best;
+        }
+        const raw = (d: Device) => (d.raw_state ?? {}) as Record<string, unknown>;
+        const heatingNow = (d: Device) => String(raw(d)['running_state'] ?? (d as unknown as Record<string, unknown>)['running_state'] ?? '') === 'heat';
+        const windowOpen = (d: Device) => String(raw(d)['open_window'] ?? '').toUpperCase() === 'ON';
+        const label = (d: Device) => (intent.target.length || !d.room ? d.friendly_name : d.room);
+        if (intent.aspect === 'heating') {
+          const on = pick.filter(heatingNow);
+          if (pick.length === 1) return done(true, `${pick[0].friendly_name} ${on.length ? 'grzeje' : 'teraz nie grzeje'}.`, pick);
+          return done(true, on.length ? `Grzeją: ${list(on.map(label))}.` : 'Żadna głowica teraz nie grzeje.', on);
+        }
+        if (intent.aspect === 'battery') {
+          const withBat = pick.filter((d) => typeof d.battery === 'number');
+          if (pick.length === 1) return done(true, withBat.length ? `${pick[0].friendly_name}: bateria ${withBat[0].battery} procent.` : `${pick[0].friendly_name} nie podaje stanu baterii.`, pick);
+          const low = withBat.filter((d) => (d.battery as number) < 30);
+          if (low.length) return done(true, `Słaba bateria: ${list(low.map((d) => `${label(d)} ${d.battery} procent`))}.`, low);
+          const min = withBat.length ? Math.min(...withBat.map((d) => d.battery as number)) : null;
+          return done(true, min != null ? `Baterie w porządku, najniższa ${min} procent.` : 'Głowice nie podają stanu baterii.');
+        }
+        if (intent.aspect === 'window') {
+          const open = pick.filter(windowOpen);
+          if (pick.length === 1) return done(true, `${pick[0].friendly_name}: ${open.length ? 'wykryte otwarte okno, grzanie wstrzymane' : 'otwartego okna nie wykryto'}.`, pick);
+          return done(true, open.length ? `Otwarte okno wykryły: ${list(open.map(label))}.` : 'Żadna głowica nie wykryła otwartego okna.', open);
+        }
+        const describe = (d: Device, short: boolean) => {
+          const t = typeof d.local_temperature === 'number' ? d.local_temperature : null;
+          const sp = typeof d.current_heating_setpoint === 'number' ? d.current_heating_setpoint : null;
+          const parts = [t != null ? DEG(t) : 'brak odczytu', sp != null ? `nastawa ${DEG(sp)}` : ''];
+          if (String(d.system_mode ?? '') === 'off') parts.push('wyłączony');
+          else if (!short) parts.push(heatingNow(d) ? 'grzeje' : 'nie grzeje');
+          if (windowOpen(d)) parts.push('otwarte okno');
+          if (typeof d.battery === 'number' && d.battery < 30) parts.push(`bateria ${d.battery} procent`);
+          return `${short ? label(d) : d.friendly_name}: ${parts.filter(Boolean).join(', ')}`;
+        };
+        if (pick.length <= 2) return done(true, pick.map((d) => describe(d, false)).join('. ') + '.', pick);
+        const heatingList = pick.filter(heatingNow);
+        return done(true, `${pick.map((d) => describe(d, true)).join('. ')}. ${heatingList.length ? `Grzeją: ${list(heatingList.map(label))}.` : 'Żadna nie grzeje.'}`, pick);
+      }
+
       case 'tv_volume': {
         const tvs = all.filter((d) => d.category === 'tv');
         let { best } = this.resolve(tvs, intent.target, ['tv']);
@@ -349,6 +401,75 @@ export class VoiceService {
         return done(res.success, res.success ? `${d.friendly_name}: ${res.message}.` : `${d.friendly_name}: ${res.message}`, [d]);
       }
     }
+  }
+
+  private async weather(intent: Extract<Intent, { kind: 'weather' }>, done: (ok: boolean, reply: string) => VoiceReply): Promise<VoiceReply> {
+    if (!this.deps.forecast) return done(false, 'Prognoza pogody jest niedostępna.');
+    let f: HomeForecast;
+    try {
+      f = await this.deps.forecast();
+    } catch {
+      return done(false, 'Nie udało się pobrać prognozy pogody. Spróbuj za chwilę.');
+    }
+    if (!f.days.length) return done(false, 'Brak prognozy pogody.');
+    const today = new Date(`${f.days[0].date}T12:00:00Z`).getUTCDay();
+    const r = (v: number | null) => (v == null ? '?' : String(Math.round(v)));
+    const dayName = (i: number) => {
+      if (i === 0) return 'Dziś';
+      if (i === 1) return 'Jutro';
+      if (i === 2) return 'Pojutrze';
+      const wd = new Date(`${f.days[i].date}T12:00:00Z`).getUTCDay();
+      return ['W niedzielę', 'W poniedziałek', 'We wtorek', 'W środę', 'W czwartek', 'W piątek', 'W sobotę'][wd];
+    };
+    const rainy = (d: DayForecast) => (d.precip ?? 0) >= 0.5 || (d.precipProb ?? 0) >= 50;
+    const rainText = (d: DayForecast) => {
+      if ((d.snow ?? 0) >= 0.5) return `śnieg${d.snow != null ? `, około ${r(d.snow)} cm` : ''}`;
+      if (!rainy(d)) return 'bez opadów';
+      const mm = d.precip != null && d.precip >= 0.5 ? `${String(Math.round(d.precip * 10) / 10).replace('.', ',')} mm` : 'niewielkie';
+      return `opady ${mm}${d.precipProb != null ? `, szansa ${Math.round(d.precipProb)} procent` : ''}`;
+    };
+    const windText = (d: DayForecast) => (d.windMax != null ? `wiatr do ${r(d.windMax)} km/h${d.gustMax != null && d.gustMax >= 50 ? `, w porywach ${r(d.gustMax)}` : ''}` : '');
+    const summary = (i: number) => {
+      const d = f.days[i];
+      const desc = weatherText(d.code);
+      const strongWind = (d.gustMax ?? 0) >= 50 ? `, ${windText(d)}` : '';
+      return `${dayName(i)} ${desc ? `${desc}, ` : ''}od ${r(d.tMin)} do ${r(d.tMax)} stopni, ${rainText(d)}${strongWind}.`;
+    };
+    const aspectText = (i: number) => {
+      const d = f.days[i];
+      switch (intent.aspect) {
+        case 'rain':
+          return rainy(d) ? `${dayName(i)} może padać: ${rainText(d)}.` : `${dayName(i)} nie zapowiadają opadów${d.precipProb != null ? ` (szansa ${Math.round(d.precipProb)} procent)` : ''}.`;
+        case 'snow':
+          return (d.snow ?? 0) >= 0.5 ? `${dayName(i)} zapowiadają śnieg, około ${r(d.snow)} cm.` : `${dayName(i)} śniegu nie zapowiadają.`;
+        case 'wind':
+          return `${dayName(i)} ${windText(d) || 'brak danych o wietrze'}.`;
+        case 'temp':
+          return `${dayName(i)} od ${r(d.tMin)} do ${r(d.tMax)} stopni.`;
+        default:
+          return summary(i);
+      }
+    };
+
+    const day = intent.day;
+    if (day === 'now') {
+      const n = f.now;
+      if (intent.aspect !== 'general' && intent.aspect !== 'temp') return done(true, aspectText(0));
+      const now = [`Teraz ${n.temp != null ? DEG(n.temp) : 'brak odczytu'}`];
+      if (n.feels != null && n.temp != null && Math.abs(n.feels - n.temp) >= 3) now.push(`odczuwalnie ${DEG(n.feels)}`);
+      const desc = weatherText(n.code);
+      if (desc) now.push(desc);
+      if (intent.aspect === 'temp') return done(true, `${now.join(', ')}.`);
+      return done(true, `${now.join(', ')}. ${summary(0)}`);
+    }
+    if (day === 'weekend') {
+      const idx = f.days.map((d, i) => ({ i, wd: new Date(`${d.date}T12:00:00Z`).getUTCDay() })).filter((x) => x.wd === 6 || x.wd === 0).map((x) => x.i).slice(0, 2);
+      if (!idx.length) return done(false, 'Prognoza nie sięga jeszcze weekendu.');
+      return done(true, idx.map(aspectText).join(' '));
+    }
+    const offset = 'offset' in day ? day.offset : (day.weekday - today + 7) % 7;
+    if (offset >= f.days.length) return done(false, `Prognoza sięga tylko ${f.days.length} dni.`);
+    return done(true, aspectText(offset));
   }
 
   private async power(d: Device, on: boolean, done: (ok: boolean, reply: string, devices?: Device[]) => VoiceReply): Promise<VoiceReply> {

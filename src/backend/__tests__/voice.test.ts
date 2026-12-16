@@ -21,7 +21,8 @@ const DEVICES: Device[] = [
   dev('tvlg', 'Telewizor LG', 'tv', { state: 'OFF', room: 'Sypialnia' }),
   dev('cs', 'Czujnik C Salon', 'sensor', { temperature: 21.4, humidity: 45, room: 'Salon' }),
   dev('csyp', 'Czujnik C Sypialnia', 'sensor', { temperature: 19.2, humidity: 50 }),
-  dev('tsyp', 'Termostat Sypialnia', 'climate', { current_heating_setpoint: 20, local_temperature: 19 }),
+  dev('tsyp', 'Termostat Sypialnia', 'climate', { current_heating_setpoint: 20, local_temperature: 19.5, battery: 24, system_mode: 'heat', raw_state: { running_state: 'heat', open_window: 'OFF' } }),
+  dev('tlaz', 'Termostat łazienka', 'climate', { current_heating_setpoint: 24, local_temperature: 24, battery: 100, system_mode: 'heat', raw_state: { running_state: 'idle', open_window: 'ON' } }),
   dev('dw', 'Drzwi Wejściowe', 'contact', { contact: true }),
   dev('dt', 'Drzwi Taras', 'contact', { contact: false }),
   dev('rk', 'Czujnik Ruchu Korytarz', 'occupancy', { occupancy: true }),
@@ -47,6 +48,14 @@ function setup() {
     automations: () => [{ id: 'a1', name: 'Dobranoc' } as never, { id: 'a2', name: 'Ruch kamera' } as never],
     runAutomation,
     audit: () => undefined,
+    forecast: async () => ({
+      now: { temp: 4.6, feels: 0.5, code: 3, wind: 12, humidity: 80 },
+      // 2026-12-16 to środa
+      days: ['2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19', '2026-12-20', '2026-12-21', '2026-12-22'].map((date, i) => ({
+        date, code: i === 1 ? 63 : 2, tMin: 1 + i, tMax: 6 + i, precip: i === 1 ? 4.2 : 0, precipProb: i === 1 ? 85 : 10,
+        snow: i === 3 ? 2 : 0, windMax: 20 + i, gustMax: i === 4 ? 62 : 30,
+      })),
+    }),
   };
   return { voice: new VoiceService(deps), send, update, startFireplace, runAutomation };
 }
@@ -161,5 +170,33 @@ describe('VoiceService', () => {
     const r = await voice.handle('włącz pralkę');
     expect(r.ok).toBe(false);
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('pogoda: teraz, jutro, deszcz, dzień tygodnia, weekend', async () => {
+    const { voice } = setup();
+    expect((await voice.handle('jaka jest pogoda')).reply).toBe('Teraz 4,6°, odczuwalnie 0,5°, pochmurno. Dziś częściowe zachmurzenie, od 1 do 6 stopni, bez opadów.');
+    expect((await voice.handle('jaka będzie pogoda jutro')).reply).toBe('Jutro deszcz, od 2 do 7 stopni, opady 4,2 mm, szansa 85 procent.');
+    expect((await voice.handle('czy jutro będzie padać')).reply).toBe('Jutro może padać: opady 4,2 mm, szansa 85 procent.');
+    expect((await voice.handle('czy w sobotę będzie padać')).reply).toContain('W sobotę');
+    expect((await voice.handle('jaka będzie temperatura w piątek')).reply).toBe('Pojutrze od 3 do 8 stopni.');
+    expect((await voice.handle('jaka będzie temperatura w poniedziałek')).reply).toBe('W poniedziałek od 6 do 11 stopni.');
+    expect((await voice.handle('ile stopni jest na zewnątrz')).reply).toBe('Teraz 4,6°, odczuwalnie 0,5°, pochmurno.');
+    expect((await voice.handle('jaka pogoda w weekend')).reply).toMatch(/^W sobotę .* W niedzielę/);
+    expect((await voice.handle('czy jutro będzie wiać')).reply).toBe('Jutro wiatr do 21 km/h.');
+  });
+
+  it('termostaty: nastawa w pokoju, które grzeją, baterie, okna, przegląd', async () => {
+    const { voice, send } = setup();
+    expect((await voice.handle('jaka jest nastawa termostatu w sypialni')).reply).toBe('Termostat Sypialnia: 19,5°, nastawa 20°, grzeje, bateria 24 procent.');
+    expect((await voice.handle('które głowice grzeją')).reply).toBe('Grzeją: Termostat Sypialnia.');
+    expect((await voice.handle('czy kaloryfer w łazience grzeje')).reply).toBe('Termostat łazienka teraz nie grzeje.');
+    expect((await voice.handle('jaka bateria w termostatach')).reply).toBe('Słaba bateria: Termostat Sypialnia 24 procent.');
+    expect((await voice.handle('czy termostaty wykryły otwarte okno')).reply).toBe('Otwarte okno wykryły: Termostat łazienka.');
+    expect((await voice.handle('co pokazują termostaty')).reply).toContain('Termostat łazienka: 24°, nastawa 24°');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('wentylator to nie wiatr', () => {
+    expect(parseCommand('włącz wiatrak')).toMatchObject({ kind: 'power', types: ['fan'] });
   });
 });

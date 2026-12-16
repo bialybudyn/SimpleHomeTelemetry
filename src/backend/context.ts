@@ -32,6 +32,7 @@ import { join } from 'node:path';
 import { AccountStore } from './accounts';
 import { SpeechRecognizer } from './voice/stt';
 import { VoiceService } from './voice/service';
+import { fetchHomeForecast } from './voice/forecast';
 
 export interface Backend {
   db: Db;
@@ -202,6 +203,10 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     automations: () => rules.list(),
     runAutomation: (id) => rules.runNow(id),
     audit: (text) => registry.audit('control', VOICE_AUDIT, text),
+    forecast: () => {
+      const loc = rules.getLocation();
+      return fetchHomeForecast(loc.lat, loc.lon);
+    },
   });
 
   let maintenance: ReturnType<typeof setInterval> | null = null;

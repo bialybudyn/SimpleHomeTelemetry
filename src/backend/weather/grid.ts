@@ -84,7 +84,7 @@ export function gridMeta(): GridMeta {
   };
 }
 
-async function openMeteoJson(url: string, timeoutMs = 15000): Promise<unknown> {
+export async function openMeteoJson(url: string, timeoutMs = 15000): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
