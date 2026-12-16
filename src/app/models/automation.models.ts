@@ -24,7 +24,9 @@ export type AutomationTrigger =
    */
   | { kind: 'weather_warning'; minLevel: 1 | 2 | 3; match?: string }
   /** Burza w pobliżu: wyładowanie w promieniu alarmu burzowego (raz na burzę). */
-  | { kind: 'storm_near' };
+  | { kind: 'storm_near' }
+  /** Ruch na którymkolwiek z czujników (occupancy: brak ruchu → ruch). */
+  | { kind: 'motion'; deviceIds: string[] };
 
 /**
  * Wstawki w treści komunikatu i powiadomienia z automatyzacji.
@@ -71,10 +73,34 @@ export interface AutomationConditionGroup {
 export type AutomationAction =
   | { kind: 'device_command'; deviceId: string; command: Record<string, unknown> }
   | { kind: 'notification'; level: 'info' | 'warning' | 'critical'; subject: string; message: string }
-  /** Obrót kamery: pozycja, trasa (sekwencja pozycji), stop trasy, pozycja domowa. */
-  | { kind: 'cctv_ptz'; cameraId: string; op: PtzActionOp; target?: string }
+  /**
+   * Obrót kamery: pozycja, trasa (sekwencja pozycji), stop trasy, pozycja domowa.
+   * returnAfterSec: po tylu sekundach od ostatniego odpalenia kamera wraca do pozycji domowej (0/brak = zostaje).
+   */
+  | { kind: 'cctv_ptz'; cameraId: string; op: PtzActionOp; target?: string; returnAfterSec?: number }
   /** Komunikat głosowy na telewizorach (Chromecast); brak targets = telewizory z ustawień komunikatów. */
   | { kind: 'announce'; text: string; targets?: string[] };
+
+/**
+ * Kiedy automatyzacja może zadziałać. Brak / mode 'always' = zawsze.
+ * 'window': od–do (przez północ też, np. 22:00–06:00) w wybrane dni; dzień liczy się od początku okna
+ * (noc z piątku na sobotę należy do piątku). days [] = codziennie.
+ */
+export interface AutomationActiveWindow {
+  mode: 'always' | 'window';
+  from: string; // HH:MM
+  to: string; // HH:MM
+  days: number[]; // 0=niedziela…6=sobota
+}
+
+/** Opis harmonogramu zadziałania po polsku, np. „22:00–06:00 · Pn,Wt”. */
+export function activeWindowLabel(w: AutomationActiveWindow | undefined): string {
+  if (!w || w.mode !== 'window') return 'zawsze';
+  const names = ['Nd', 'Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So'];
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  const days = order.filter((d) => w.days?.includes(d)).map((d) => names[d]);
+  return `${w.from}–${w.to}${days.length && days.length < 7 ? ' · ' + days.join(',') : ''}`;
+}
 
 export interface Automation {
   id: string;
@@ -83,6 +109,8 @@ export interface Automation {
   trigger: AutomationTrigger;
   conditions: AutomationConditionGroup;
   actions: AutomationAction[];
+  /** Harmonogram zadziałania (kiedy reguła jest aktywna). */
+  active?: AutomationActiveWindow;
   /** Minimalny odstęp między kolejnymi uruchomieniami tej reguły (s). Domyślnie 30. */
   cooldownSec?: number;
   /** Ustawiane przez silnik po uruchomieniu. */

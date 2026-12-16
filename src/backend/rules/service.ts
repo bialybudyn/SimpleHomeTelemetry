@@ -13,7 +13,7 @@ import type { DeviceRegistry } from '../registry';
 import type { InverterLive } from '../../app/models/inverter.models';
 import type { Automation, AutomationAction, AutomationLocation } from '../../app/models/automation.models';
 import { BUTTON_ACTION_LABELS, DEFAULT_AUTOMATION_LOCATION } from '../../app/models/automation.models';
-import { compareOp, evalConditionGroup, scheduleMatches, type EvalContext } from './engine';
+import { activeWindowAllows, compareOp, evalConditionGroup, scheduleMatches, type EvalContext } from './engine';
 import { sunTimes } from './sun';
 import type { WeatherAlert } from '../../app/models/weather-alerts.models';
 
@@ -30,6 +30,8 @@ export class RulesService {
   private lastFired = new Map<string, number>(); // cooldown
   private firedScheduleKey = new Map<string, string>(); // harmonogram: raz na minutę
   private firedSunKey = new Map<string, string>(); // słońce: raz na dobę
+  private lastOccupancy = new Map<string, boolean>(); // czujniki ruchu: poprzedni stan (ieee → ruch)
+  private ptzReturn = new Map<string, { timer: ReturnType<typeof setTimeout>; act: Extract<AutomationAction, { kind: 'cctv_ptz' }> }>(); // powrót kamery do pozycji domowej
 
   constructor(
     private readonly db: Db,
@@ -77,6 +79,7 @@ export class RulesService {
     this.automations.splice(i, 1);
     this.persist();
     for (const m of [this.lastActive, this.lastValue, this.lastFired, this.firedScheduleKey, this.firedSunKey]) m.delete(id);
+    this.clearPtzReturn(id);
     return true;
   }
   getLocation(): AutomationLocation {
@@ -86,6 +89,10 @@ export class RulesService {
   // --- cykl życia ---
   start(): void {
     this.stop();
+    // Stan czujników ruchu z rejestru: pierwszy ruch po restarcie też odpala
+    for (const d of this.registry.all() as unknown as Record<string, unknown>[]) {
+      if (typeof d['occupancy'] === 'boolean') this.lastOccupancy.set(String(d['ieee_address']), d['occupancy'] as boolean);
+    }
     this.unsub = this.events.subscribe((ev) => this.onEvent(ev));
     this.timer = setInterval(() => this.tick(), TICK_MS);
     this.timer.unref?.();
@@ -95,6 +102,17 @@ export class RulesService {
     this.timer = null;
     if (this.unsub) this.unsub();
     this.unsub = null;
+    for (const r of this.ptzReturn.values()) clearTimeout(r.timer);
+    this.ptzReturn.clear();
+  }
+
+  private clearPtzReturn(automationId: string): void {
+    for (const [k, r] of this.ptzReturn) {
+      if (k.startsWith(`${automationId}|`)) {
+        clearTimeout(r.timer);
+        this.ptzReturn.delete(k);
+      }
+    }
   }
 
   private ctx(now = new Date()): EvalContext {
@@ -128,6 +146,20 @@ export class RulesService {
     const dev = ev['device'] as Record<string, unknown> | undefined;
     const id = dev?.['ieee_address'] as string | undefined;
     if (!id) return;
+    // Czujniki ruchu: odpal na przejściu brak ruchu → ruch (pierwszy odczyt po starcie nie odpala)
+    if (typeof dev!['occupancy'] === 'boolean') {
+      const occ = dev!['occupancy'] as boolean;
+      const prev = this.lastOccupancy.get(id);
+      this.lastOccupancy.set(id, occ);
+      if (occ) {
+        const name = String(dev!['friendly_name'] ?? id);
+        for (const a of this.automations) {
+          if (!a.enabled || a.trigger.kind !== 'motion' || !a.trigger.deviceIds.includes(id)) continue;
+          if (prev === false) void this.fire(a, `ruch: ${name}`);
+          else this.extendPtzReturn(a.id); // ruch trwa — kamera jeszcze nie wraca
+        }
+      }
+    }
     for (const a of this.automations) {
       if (!a.enabled || a.trigger.kind !== 'device_state' || a.trigger.deviceId !== id) continue;
       if (this.triggerFires(a, dev![a.trigger.attribute])) void this.fire(a, `stan: ${a.trigger.attribute}`);
@@ -227,6 +259,7 @@ export class RulesService {
     // Przycisk i ostrzeżenie: każde zdarzenie ma działać — domyślnie tylko 1 s (Zigbee czasem dubluje wiadomość)
     const cd = (a.cooldownSec ?? (a.trigger.kind === 'button' || a.trigger.kind === 'weather_warning' || a.trigger.kind === 'storm_near' ? 1 : DEFAULT_COOLDOWN_SEC)) * 1000;
     if (now - (this.lastFired.get(a.id) ?? 0) < cd) return;
+    if (!activeWindowAllows(a.active, new Date(now))) return;
     if (!evalConditionGroup(a.conditions, this.ctx())) return;
     this.lastFired.set(a.id, now);
     const result = await this.runActions(a, vars);
@@ -240,7 +273,7 @@ export class RulesService {
     const parts: string[] = [];
     for (const act of a.actions) {
       try {
-        parts.push(await this.runAction(act, vars));
+        parts.push(await this.runAction(act, vars, a.id));
       } catch (e) {
         parts.push(`błąd: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -248,7 +281,7 @@ export class RulesService {
     return parts.join('; ') || 'brak akcji';
   }
 
-  private async runAction(act: AutomationAction, vars: Record<string, string> = {}): Promise<string> {
+  private async runAction(act: AutomationAction, vars: Record<string, string> = {}, automationId = ''): Promise<string> {
     if (act.kind === 'notification') {
       const subject = this.expand(act.subject, vars);
       this.notifier.system('automation', act.level, subject, this.expand(act.message, vars));
@@ -256,7 +289,9 @@ export class RulesService {
     }
     if (act.kind === 'cctv_ptz') {
       if (!this.cctvPtz) return 'obrót kamer niedostępny';
-      return this.cctvPtz(act);
+      const res = await this.cctvPtz(act);
+      this.schedulePtzReturn(automationId, act);
+      return act.op === 'preset' && act.returnAfterSec ? `${res} (powrót za ${act.returnAfterSec} s)` : res;
     }
     if (act.kind === 'announce') {
       if (!this.announce) return 'komunikaty głosowe niedostępne';
@@ -268,6 +303,32 @@ export class RulesService {
     if (!driver) return `brak sterownika dla ${dev.friendly_name}`;
     const res = await driver.sendCommand(dev, act.command);
     return `${dev.friendly_name}: ${res.message}`;
+  }
+
+  /**
+   * Powrót kamery do pozycji domowej N s po ostatnim odpaleniu: każdy kolejny ruch przesuwa termin,
+   * więc kamera patrzy w stronę ruchu, dopóki ruch trwa.
+   */
+  private schedulePtzReturn(automationId: string, act: Extract<AutomationAction, { kind: 'cctv_ptz' }>): void {
+    const key = `${automationId}|${act.cameraId}`;
+    const old = this.ptzReturn.get(key);
+    if (old) clearTimeout(old.timer);
+    this.ptzReturn.delete(key);
+    const sec = Number(act.returnAfterSec ?? 0);
+    if (act.op !== 'preset' || !(sec > 0) || !this.cctvPtz) return;
+    const timer = setTimeout(() => {
+      this.ptzReturn.delete(key);
+      void this.cctvPtz!({ kind: 'cctv_ptz', cameraId: act.cameraId, op: 'home' }).catch(() => undefined);
+    }, Math.min(sec, 24 * 3600) * 1000);
+    timer.unref?.();
+    this.ptzReturn.set(key, { timer, act });
+  }
+
+  /** Przesuwa zaplanowane powroty kamer tej automatyzacji (ruch nadal wykrywany). */
+  private extendPtzReturn(automationId: string): void {
+    for (const [k, r] of [...this.ptzReturn]) {
+      if (k.startsWith(`${automationId}|`)) this.schedulePtzReturn(automationId, r.act);
+    }
   }
 
   /** Ręczne uruchomienie (test z UI): pomija wyzwalacz, warunki i cooldown — odpala same akcje. */

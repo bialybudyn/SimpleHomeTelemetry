@@ -12,7 +12,7 @@ import type {
   AutomationOp,
   InverterMetric,
 } from '../../models/automation.models';
-import { BUTTON_ACTION_LABELS, TEXT_VARS } from '../../models/automation.models';
+import { BUTTON_ACTION_LABELS, TEXT_VARS, activeWindowLabel } from '../../models/automation.models';
 import type { Device } from '../../models/telemetry.models';
 import type { FireplaceMode, HeatingController, HeatingStatus } from '../../models/heating.models';
 import { ACTION_LABELS, MODE_LABELS, type SwitchLink } from '../../models/switch-link.models';
@@ -75,6 +75,11 @@ function newDraft(): Automation {
           <button (click)="openLink(null)" class="px-3 py-2 rounded-xl bg-cyan-700 hover:bg-cyan-600 text-white text-sm font-bold flex items-center gap-1.5 cursor-pointer" title="Szablon: włącznik steruje sterownikiem dopuszkowym">
             <mat-icon class="text-sm !w-4 !h-4">toggle_on</mat-icon>Włącznik → sterownik
           </button>
+          @if (ptzCameras().length) {
+            <button (click)="startMotionPtz()" class="px-3 py-2 rounded-xl bg-sky-700 hover:bg-sky-600 text-white text-sm font-bold flex items-center gap-1.5 cursor-pointer" title="Szablon: czujnik ruchu obraca kamerę w wybraną pozycję">
+              <mat-icon class="text-sm !w-4 !h-4">videocam</mat-icon>Ruch → kamera
+            </button>
+          }
           <button (click)="startNew()" class="px-3 py-2 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-sm font-bold flex items-center gap-1.5 cursor-pointer">
             <mat-icon class="text-sm !w-4 !h-4">add</mat-icon>Nowa automatyzacja
           </button>
@@ -156,7 +161,10 @@ function newDraft(): Automation {
                 <span class="absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all" [style.left.px]="a.enabled ? 22 : 2"></span>
               </button>
             </div>
-            <div class="text-[11px] text-slate-500">{{ a.actions.length }} akcj(i) · {{ a.conditions.items.length }} warunk(ów)</div>
+            <div class="text-[11px] text-slate-500 flex items-center gap-1 flex-wrap">
+              <span class="inline-flex items-center gap-0.5" [class.text-sky-300]="a.active?.mode === 'window'" [title]="'Kiedy działa: ' + windowLabel(a)"><mat-icon class="text-xs !w-3.5 !h-3.5">schedule</mat-icon>{{ windowLabel(a) }}</span>
+              · {{ a.actions.length }} akcj(i) · {{ a.conditions.items.length }} warunk(ów)
+            </div>
             @if (a.lastResult) { <div class="text-[11px] text-slate-400 truncate" [title]="a.lastResult">⟳ {{ a.lastResult }}</div> }
             <div class="flex gap-2 pt-1">
               <button (click)="run(a)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs cursor-pointer flex items-center gap-1"><mat-icon class="text-xs !w-3.5 !h-3.5">play_arrow</mat-icon>Uruchom</button>
@@ -191,10 +199,26 @@ function newDraft(): Automation {
                 <option value="sun">Wschód / zachód słońca</option>
                 <option value="inverter">Falownik / PV</option>
                 <option value="button">Kliknięcie przycisku</option>
+                <option value="motion">Czujnik ruchu</option>
                 <option value="weather_warning">Ostrzeżenie IMGW (burza, upał…)</option>
                 <option value="storm_near">Burza w pobliżu (wyładowania)</option>
               </select>
               @switch (d.trigger.kind) {
+                @case ('motion') {
+                  <div class="space-y-2">
+                    <div class="flex flex-wrap gap-1.5">
+                      @for (dev of motionSensors(); track dev.ieee_address) {
+                        <button (click)="toggleMotionSensor(dev.ieee_address)" class="px-2.5 py-1.5 rounded-lg text-xs cursor-pointer flex items-center gap-1"
+                          [class.bg-fuchsia-600]="hasMotionSensor(dev.ieee_address)" [class.text-white]="hasMotionSensor(dev.ieee_address)"
+                          [class.bg-slate-800]="!hasMotionSensor(dev.ieee_address)" [class.text-slate-300]="!hasMotionSensor(dev.ieee_address)">
+                          <mat-icon class="text-xs !w-3.5 !h-3.5" [class.text-amber-300]="dev.occupancy">{{ dev.occupancy ? 'directions_run' : 'sensors' }}</mat-icon>{{ dev.friendly_name }}
+                        </button>
+                      }
+                    </div>
+                    @if (!motionSensors().length) { <div class="text-[11px] text-amber-300">Brak sparowanych czujników ruchu.</div> }
+                    <div class="text-[11px] text-slate-500">Działa, gdy którykolwiek z zaznaczonych czujników wykryje ruch (przejście z „brak ruchu” na „ruch”).</div>
+                  </div>
+                }
                 @case ('button') {
                   <div class="space-y-2">
                     <select class="field" [value]="anyTrig().deviceId" (change)="setButton(val($event))">
@@ -357,6 +381,16 @@ function newDraft(): Automation {
                         @for (o of ptzTargets(anyA(act).cameraId, anyA(act).op); track o.id) { <option [value]="o.id" [selected]="o.id === anyA(act).target">{{ o.name }}</option> }
                       </select>
                     }
+                    @if (anyA(act).op === 'preset') {
+                      <label class="basis-full flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                        <input type="checkbox" class="accent-fuchsia-500" [checked]="(anyA(act).returnAfterSec ?? 0) > 0" (change)="patchAct($index, { returnAfterSec: checked($event) ? 60 : 0 })" />
+                        potem wróć do pozycji domowej
+                        @if ((anyA(act).returnAfterSec ?? 0) > 0) {
+                          po <input type="number" min="5" max="86400" class="field !w-20 !py-1" [value]="anyA(act).returnAfterSec" (input)="patchAct($index, { returnAfterSec: num($event) })" aria-label="Sekundy do powrotu" /> s
+                          <span class="text-slate-500">{{ d.trigger.kind === 'motion' ? '(liczone od ostatniego ruchu)' : '' }}</span>
+                        }
+                      </label>
+                    }
                   } @else if (act.kind === 'device_command') {
                     <select class="field !w-auto" [value]="anyA(act).deviceId" (change)="patchAct($index, { deviceId: val($event) })"><option value="">— urządzenie —</option>@for (dev of telemetry.devices(); track dev.ieee_address) { <option [value]="dev.ieee_address">{{ dev.friendly_name }}</option> }</select>
                     <select class="field !w-auto" [value]="cmdMode(act)" (change)="setCmd($index, val($event))">
@@ -374,6 +408,29 @@ function newDraft(): Automation {
                 </div>
               }
               <button (click)="addAct()" class="text-xs text-fuchsia-400 hover:text-fuchsia-300 cursor-pointer flex items-center gap-1"><mat-icon class="text-sm !w-4 !h-4">add</mat-icon>Dodaj akcję</button>
+            </div>
+
+            <!-- HARMONOGRAM ZADZIAŁANIA -->
+            <div class="space-y-2">
+              <label class="lbl">Kiedy działa</label>
+              <div class="flex items-center gap-2">
+                <button (click)="setWindowMode('always')" class="px-2.5 py-1 rounded text-xs font-bold cursor-pointer" [class.bg-fuchsia-600]="d.active?.mode !== 'window'" [class.text-white]="d.active?.mode !== 'window'" [class.bg-slate-800]="d.active?.mode === 'window'" [class.text-slate-400]="d.active?.mode === 'window'">Zawsze</button>
+                <button (click)="setWindowMode('window')" class="px-2.5 py-1 rounded text-xs font-bold cursor-pointer" [class.bg-fuchsia-600]="d.active?.mode === 'window'" [class.text-white]="d.active?.mode === 'window'" [class.bg-slate-800]="d.active?.mode !== 'window'" [class.text-slate-400]="d.active?.mode !== 'window'">W wybranych godzinach i dniach</button>
+              </div>
+              @if (d.active?.mode === 'window') {
+                <div class="flex flex-wrap items-center gap-2 p-2 rounded-lg bg-slate-950/60 border border-slate-800">
+                  <span class="text-slate-400 text-xs">od</span>
+                  <input type="time" class="field !w-auto" [value]="d.active!.from" (input)="patchWindow({ from: val($event) })" aria-label="Od godziny" />
+                  <span class="text-slate-400 text-xs">do</span>
+                  <input type="time" class="field !w-auto" [value]="d.active!.to" (input)="patchWindow({ to: val($event) })" aria-label="Do godziny" />
+                  <div class="flex gap-1">
+                    @for (day of days; track day.v) {
+                      <button (click)="toggleWindowDay(day.v)" class="w-8 h-8 rounded-lg text-xs font-bold cursor-pointer" [class.bg-fuchsia-600]="d.active!.days.includes(day.v)" [class.text-white]="d.active!.days.includes(day.v)" [class.bg-slate-800]="!d.active!.days.includes(day.v)" [class.text-slate-400]="!d.active!.days.includes(day.v)">{{ day.l }}</button>
+                    }
+                  </div>
+                  <span class="text-[11px] text-slate-500 basis-full">Brak zaznaczonych dni = codziennie. Okno przez północ (np. 22:00–06:00) liczy się do dnia, w którym się zaczyna. Takie same godziny = cała doba w wybrane dni.</span>
+                </div>
+              }
             </div>
 
             <div class="flex items-center gap-2">
@@ -523,6 +580,34 @@ export class AutomationsView {
     return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
   }
 
+  /** Czujniki ruchu (kategoria „occupancy” albo pole occupancy). */
+  readonly motionSensors = computed(() => this.telemetry.devices().filter((d) => d.category === 'occupancy' || typeof d.occupancy === 'boolean'));
+  hasMotionSensor(id: string): boolean {
+    const t = this.draft()?.trigger;
+    return t?.kind === 'motion' && t.deviceIds.includes(id);
+  }
+  toggleMotionSensor(id: string): void {
+    this.set((d) => {
+      if (d.trigger.kind !== 'motion') return;
+      const s = new Set(d.trigger.deviceIds);
+      s.has(id) ? s.delete(id) : s.add(id);
+      d.trigger.deviceIds = [...s];
+    });
+  }
+
+  windowLabel(a: Automation): string { return activeWindowLabel(a.active); }
+  setWindowMode(mode: 'always' | 'window'): void {
+    this.set((d) => {
+      if (mode === 'always') d.active = undefined;
+      else d.active = { mode: 'window', from: d.active?.from ?? '22:00', to: d.active?.to ?? '06:00', days: d.active?.days ?? [] };
+    });
+  }
+  patchWindow(p: { from?: string; to?: string }): void { this.set((d) => { if (d.active) Object.assign(d.active, p); }); }
+  toggleWindowDay(v: number): void {
+    this.set((d) => { if (d.active) { const s = new Set(d.active.days); s.has(v) ? s.delete(v) : s.add(v); d.active.days = [...s].sort(); } });
+  }
+  checked(e: Event): boolean { return (e.target as HTMLInputElement).checked; }
+
   /** Przyciski i piloty (kategoria „button” albo zdarzenia „action” w exposes). */
   readonly buttons = computed(() => this.telemetry.devices().filter((d) => d.category === 'button' || !!this.actionExpose(d)));
   private actionExpose(d: Device) {
@@ -559,6 +644,7 @@ export class AutomationsView {
     if (t.kind === 'device_state') return `${this.deviceName(t.deviceId)}: ${t.attribute} ${t.op}${t.op === 'changed' ? '' : ' ' + t.value}`;
     if (t.kind === 'schedule') return `o ${t.time}${t.days.length ? ' (' + t.days.map((d) => DAYS.find((x) => x.v === d)?.l).join(',') + ')' : ' codziennie'}`;
     if (t.kind === 'storm_near') return 'burza w pobliżu (wyładowania)';
+    if (t.kind === 'motion') return `ruch: ${t.deviceIds.map((id) => this.deviceName(id)).join(', ') || '—'}`;
     if (t.kind === 'weather_warning') return `ostrzeżenie IMGW od ${t.minLevel}°${t.match ? ` („${t.match}”)` : ''}`;
     if (t.kind === 'sun') return `${t.event === 'sunrise' ? 'wschód' : 'zachód'} słońca${t.offsetMin ? (t.offsetMin > 0 ? ' +' : ' ') + t.offsetMin + ' min' : ''}`;
     return `falownik: ${METRICS.find((m) => m.v === t.metric)?.label} ${t.op}${t.op === 'changed' ? '' : ' ' + t.value}`;
@@ -583,6 +669,7 @@ export class AutomationsView {
       if (kind === 'button' && (d.cooldownSec ?? 30) >= 30) d.cooldownSec = 1;
       else if (kind !== 'button' && kind !== 'weather_warning' && kind !== 'storm_near' && d.cooldownSec === 1) d.cooldownSec = 30;
       if (kind === 'device_state') d.trigger = { kind, deviceId: '', attribute: 'last_temperature', op: '<', value: 20 };
+      else if (kind === 'motion') d.trigger = { kind, deviceIds: [] };
       else if (kind === 'schedule') d.trigger = { kind, time: '07:00', days: [] };
       else if (kind === 'sun') d.trigger = { kind, event: 'sunset', offsetMin: 0 };
       else if (kind === 'button') {
@@ -647,6 +734,20 @@ export class AutomationsView {
 
   // --- list actions ---
   startNew(): void { this.error.set(null); this.draft.set(newDraft()); void this.cctv.load(); }
+  /** Szablon: czujnik ruchu → kamera w pozycję, po minucie bez ruchu powrót. */
+  startMotionPtz(): void {
+    this.error.set(null);
+    const cam = this.ptzCameras()[0]?.id ?? '';
+    this.draft.set({
+      ...newDraft(),
+      name: 'Ruch → kamera',
+      trigger: { kind: 'motion', deviceIds: [] },
+      actions: [{ kind: 'cctv_ptz', cameraId: cam, op: 'preset', target: '', returnAfterSec: 60 }],
+      cooldownSec: 10,
+    });
+    void this.cctv.load();
+    if (cam) void this.loadPtz(cam);
+  }
   edit(a: Automation): void {
     this.error.set(null);
     this.draft.set(structuredClone(a));

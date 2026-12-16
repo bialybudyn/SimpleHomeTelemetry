@@ -19,6 +19,10 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
   } else if (kind === 'button') {
     if (typeof trigger?.['deviceId'] !== 'string' || !trigger['deviceId']) return { ok: false, error: 'Wybierz przycisk.' };
     if (typeof trigger?.['action'] !== 'string' || !/^[a-z0-9_]{1,30}$/i.test(trigger['action'])) return { ok: false, error: 'Wybierz rodzaj kliknięcia.' };
+  } else if (kind === 'motion') {
+    const ids = Array.isArray(trigger?.['deviceIds']) ? (trigger!['deviceIds'] as unknown[]).filter((x): x is string => typeof x === 'string' && !!x) : [];
+    if (!ids.length) return { ok: false, error: 'Wybierz co najmniej jeden czujnik ruchu.' };
+    trigger!['deviceIds'] = [...new Set(ids)].slice(0, 50);
   } else if (kind === 'storm_near') {
     // bez parametrów: promień z ustawień alarmu burzowego
   } else if (kind === 'weather_warning') {
@@ -37,6 +41,18 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
     if (!act['cameraId']) return { ok: false, error: 'Wybierz kamerę w akcji obrotu.' };
     if (!['preset', 'tour', 'stop_tour', 'home'].includes(String(act['op']))) return { ok: false, error: 'Nieznane polecenie obrotu kamery.' };
     if ((act['op'] === 'preset' || act['op'] === 'tour') && !act['target']) return { ok: false, error: 'Wybierz pozycję albo trasę kamery.' };
+    const ret = Number(act['returnAfterSec'] ?? 0);
+    if (!Number.isFinite(ret) || ret < 0 || ret > 86_400) return { ok: false, error: 'Powrót kamery: od 0 do 86400 s.' };
+    if (act['op'] === 'preset' && ret > 0) act['returnAfterSec'] = Math.round(ret);
+    else delete act['returnAfterSec'];
+  }
+  let active: Automation['active'];
+  const aw = b['active'] as Record<string, unknown> | undefined;
+  if (aw && aw['mode'] === 'window') {
+    const hhmm = /^([01]?\d|2[0-3]):[0-5]\d$/;
+    if (!hhmm.test(String(aw['from'])) || !hhmm.test(String(aw['to']))) return { ok: false, error: 'Harmonogram zadziałania: podaj godziny od i do.' };
+    const days = Array.isArray(aw['days']) ? [...new Set((aw['days'] as unknown[]).map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort() : [];
+    active = { mode: 'window', from: String(aw['from']), to: String(aw['to']), days };
   }
   const conditions =
     b['conditions'] && typeof b['conditions'] === 'object'
@@ -48,6 +64,7 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
     trigger: trigger as Automation['trigger'],
     conditions,
     actions: actions as Automation['actions'],
+    active,
     cooldownSec: typeof b['cooldownSec'] === 'number' ? b['cooldownSec'] : undefined,
     lastRun: null,
     lastResult: null,

@@ -6,6 +6,7 @@ import type {
   AutomationCondition,
   AutomationConditionGroup,
   AutomationTrigger,
+  AutomationActiveWindow,
 } from '../../app/models/automation.models';
 
 function toBool(v: unknown): boolean {
@@ -96,3 +97,23 @@ export function evalConditionGroup(group: AutomationConditionGroup | undefined, 
   if (items.length === 0) return true;
   return group!.logic === 'OR' ? items.some((c) => evalCondition(c, ctx)) : items.every((c) => evalCondition(c, ctx));
 }
+
+/**
+ * Czy automatyzacja może teraz zadziałać (harmonogram zadziałania).
+ * Okno przez północ (np. 22:00–06:00): godziny po północy należą do dnia, w którym okno się zaczęło.
+ * Koniec okna jest wyłączny (22:00–06:00 → do 05:59); from == to = cała doba.
+ */
+export function activeWindowAllows(w: AutomationActiveWindow | undefined, now: Date): boolean {
+  if (!w || w.mode !== 'window') return true;
+  const days = Array.isArray(w.days) ? w.days : [];
+  const dayOk = (d: number) => days.length === 0 || days.includes(((d % 7) + 7) % 7);
+  const cur = now.getHours() * 60 + now.getMinutes();
+  const f = toMinutes(w.from);
+  const t = toMinutes(w.to);
+  if (f === t) return dayOk(now.getDay());
+  if (f < t) return cur >= f && cur < t && dayOk(now.getDay());
+  if (cur >= f) return dayOk(now.getDay());
+  if (cur < t) return dayOk(now.getDay() - 1);
+  return false;
+}
+
