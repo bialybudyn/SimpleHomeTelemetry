@@ -139,11 +139,23 @@ if (isMainModule(import.meta.url) && backend) {
     console.log(`[HTTP] ${signal} — zamykanie...`);
     backend.stop();
     stopWeatherServices();
-    // Otwarte podglądy kamer i pulpity mają liczniki czytające bazę — rozłączamy je przed jej zamknięciem
+    // Otwarte podglądy kamer i pulpity mają liczniki czytające bazę — rozłączamy je od razu
     for (const c of [...cctvWss.clients, ...wss.clients]) c.terminate();
-    backend.db.close();
-    listener.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 3000).unref();
+    // Bazę zamykamy dopiero, gdy nie ma już żadnego zapytania HTTP (keep-alive z przeglądarek)
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      try {
+        backend.db.close();
+      } catch {
+        // już zamknięta
+      }
+      process.exit(0);
+    };
+    listener.close(finish);
+    server.closeIdleConnections();
+    setTimeout(finish, 3000).unref();
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
