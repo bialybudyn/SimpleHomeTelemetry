@@ -4,7 +4,9 @@ import type { Automation } from '../../app/models/automation.models';
 import type { CommandResult } from '../registry';
 import { sanitizeController } from '../heating/logic';
 import { weatherText, type DayForecast, type HomeForecast } from './forecast';
-import { buildGrammar, parseCommand, tokens, wordMatch, wordsToNumbers, type Intent, type SpokenType } from './parse';
+import { buildGrammar, norm, parseCommand, tokens, TV_APPS, wordMatch, wordsToNumbers, type Intent, type SpokenType } from './parse';
+import type { InverterEnergy, InverterLive } from '../../app/models/inverter.models';
+import { formatDuration, VoiceTimers, type TimerStore, type VoiceTimer } from './timers';
 
 /**
  * Wykonanie poleceń głosowych: zamiar z parsera → urządzenie / piec / automatyzacja → odpowiedź po polsku.
@@ -29,6 +31,27 @@ export interface VoiceDeps {
   forecast?: () => Promise<HomeForecast>;
   /** Kamery z obrotem (PTZ). */
   ptz?: VoicePtz;
+  /** Falownik: odczyt na żywo i wczorajsze liczniki. */
+  inverter?: () => { configured: boolean; connected: boolean; live: InverterLive | null; yesterday: InverterEnergy | null };
+  /** Zdarzenia kamer z przedziału czasu. */
+  cameraEvents?: (from: number, to: number) => VoiceCameraEvent[];
+  /** Nazwy kamer. */
+  cameraNames?: () => string[];
+  /** Zapis zaplanowanych (przypomnienia, minutniki, odłożone polecenia). */
+  timerStore?: TimerStore;
+  /** Przypomnienie: komunikat na telewizorze + powiadomienie. */
+  remind?: (text: string) => void;
+  /** Pamięć drobnych stanów (np. kiedy wyszliśmy z domu). */
+  memory?: { get: <T>(key: string, def: T) => T; set: (key: string, value: unknown) => void };
+  /** Do testów: zegar i odstęp między włączeniem telewizora a uruchomieniem aplikacji. */
+  now?: () => number;
+  tvWakeMs?: number;
+}
+
+export interface VoiceCameraEvent {
+  camera: string;
+  kind: string;
+  ts: number;
 }
 
 export interface VoicePtzCamera {
@@ -104,10 +127,95 @@ const humidityOf = (d: Device): number | null => {
   const v = (d as unknown as Record<string, unknown>)['humidity'] ?? r['humidity'];
   return typeof v === 'number' ? v : null;
 };
+const HUMAN_KINDS = new Set(['person', 'face', 'line', 'zone']);
+const KIND_PL: Record<string, string> = {
+  person: 'osoba', face: 'twarz', line: 'przekroczenie linii', zone: 'wejście w strefę', motion: 'ruch', sensor: 'czujnik ruchu', tamper: 'zasłonięcie kamery', alarm: 'alarm',
+};
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const plural = (n: number, one: string, few: string, many: string) =>
+  n === 1 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many;
+const dec = (v: number) => String(v).replace('.', ',');
+/** Moc słownie: „650 watów”, „1,2 kilowata”, „3 kilowaty”. */
+function watt(w: number): string {
+  const v = Math.abs(w);
+  if (v < 1000) {
+    const n = Math.round(v);
+    return `${n} ${plural(n, 'wat', 'waty', 'watów')}`;
+  }
+  const k = Math.round(v / 100) / 10;
+  return Number.isInteger(k) ? `${k} ${plural(k, 'kilowat', 'kilowaty', 'kilowatów')}` : `${dec(k)} kilowata`;
+}
+/** Energia słownie: „4,3 kilowatogodziny”, „12 kilowatogodzin”. */
+function kwh(v: number | null | undefined): string {
+  const k = Math.round((v ?? 0) * 10) / 10;
+  return Number.isInteger(k) ? `${k} ${plural(k, 'kilowatogodzina', 'kilowatogodziny', 'kilowatogodzin')}` : `${dec(k)} kilowatogodziny`;
+}
+/** Aplikacje bez listy w telewizorze (LG zgłasza listę tylko po połączeniu). */
+const LG_APP_IDS: Record<string, string> = { youtube: 'youtube.leanback.v4', netflix: 'netflix', spotify: 'spotify-beehive', disney: 'com.disney.disneyplus-prod', prime: 'amazon' };
+const ATV_APP_IDS: Record<string, string> = {
+  youtube: 'com.google.android.youtube.tv', netflix: 'com.netflix.ninja', spotify: 'com.spotify.tv.android', disney: 'com.disney.disneyplus',
+  prime: 'com.amazon.amazonvideo.livingroom', max: 'com.wbd.stream', plex: 'com.plexapp.android', kodi: 'org.xbmc.kodi', twitch: 'tv.twitch.android.app',
+};
+/** Co jest na ekranie: aplikacja albo kanał z programem. */
+function tvNow(d: Device): string {
+  const r = d as unknown as Record<string, unknown>;
+  const ch = r['tv_channel_name'] ?? r['tv_channel'];
+  if (ch) return `kanał ${String(ch)}${r['tv_program'] ? `, ${String(r['tv_program'])}` : ''}`;
+  const app = String(r['tv_app_title'] ?? r['tv_app'] ?? '');
+  if (/hdmi/i.test(app)) return `wejście ${app.replace(/^.*hdmi[_ ]?/i, 'HDMI ')}`;
+  if (/tvcenter|livetv|mediatek/i.test(app) || app === 'Telewizja') return 'telewizja';
+  return app || 'nie wiem, co jest włączone';
+}
+
 const isOn = (d: Device) => String((d as unknown as Record<string, unknown>)['state'] ?? '').toUpperCase() === 'ON';
 
 export class VoiceService {
-  constructor(private readonly deps: VoiceDeps) {}
+  readonly timers: VoiceTimers | null;
+
+  constructor(private readonly deps: VoiceDeps) {
+    this.timers = deps.timerStore ? new VoiceTimers(deps.timerStore, (t) => void this.fire(t), () => this.now()) : null;
+  }
+
+  start(): void {
+    this.timers?.start();
+  }
+
+  stop(): void {
+    this.timers?.stop();
+  }
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  /** Zaplanowane nadeszło: przypomnienie, koniec minutnika albo odłożone polecenie. */
+  private async fire(t: VoiceTimer): Promise<void> {
+    if (t.kind === 'remind') this.deps.remind?.(t.text ? `Przypominam: ${t.text}.` : 'Przypomnienie.');
+    else if (t.kind === 'timer') this.deps.remind?.(`Minutnik: minęło ${t.text}.`);
+    else {
+      const r = await this.handle(t.text);
+      if (!r.ok) this.deps.remind?.(`Nie udało się wykonać zaplanowanego polecenia „${t.text}”: ${r.reply}`);
+    }
+  }
+
+  /**
+   * Światła w domu: wyłączniki światła (bez przekaźnika pieca) i gniazdka, które są światłem —
+   * z nazwy („Lampki”, „Ledy”) albo użyte w automatyzacji świateł.
+   */
+  lights(): Device[] {
+    const boilers = new Set(this.deps.heating.list().map((c) => c.boilerId));
+    const fromAutomations = new Set<string>();
+    for (const a of this.deps.automations()) {
+      if (!/swiat|oswietl|lamp/.test(norm(a.name ?? ''))) continue;
+      for (const act of (a as { actions?: { kind?: string; deviceId?: string }[] }).actions ?? []) if (act.kind === 'device_command' && act.deviceId) fromAutomations.add(act.deviceId);
+    }
+    return this.devices().filter((d) => {
+      if (boilers.has(d.ieee_address)) return false;
+      if (d.category === 'switch') return true;
+      if (d.category !== 'plug') return false;
+      return fromAutomations.has(d.ieee_address) || /(swiat|lamp|led|oswietl|zyrandol|kinkiet)/.test(norm(d.friendly_name));
+    });
+  }
 
   /** Słownik dla rozpoznawania mowy: polecenia + nazwy urządzeń, pomieszczeń, automatyzacji i pieców. */
   async grammar(): Promise<string[]> {
@@ -191,7 +299,7 @@ export class VoiceService {
   }
 
   async handle(text: string): Promise<VoiceReply> {
-    const intent = parseCommand(text);
+    const intent = parseCommand(text, new Date(this.now()));
     const r = await this.run(intent, text).catch((e: unknown): VoiceReply => ({
       ok: false,
       reply: `Nie udało się: ${e instanceof Error ? e.message : String(e)}`,
@@ -212,7 +320,7 @@ export class VoiceService {
 
     switch (intent.kind) {
       case 'help':
-        return done(true, 'Możesz powiedzieć na przykład: włącz światło w salonie, ustaw ogrzewanie na 21 stopni, jaka jest temperatura w sypialni, czy drzwi są zamknięte, jaka będzie pogoda jutro, czy będzie padać, co pokazuje termostat w sypialni, obróć kamerę na kuchnię, włącz trasę kamery, włącz kominek na 3 godziny, uruchom automatyzację.');
+        return done(true, 'Możesz powiedzieć na przykład: włącz światło w salonie, ustaw ogrzewanie na 21 stopni, jaka jest temperatura w sypialni, czy drzwi są zamknięte, jaka będzie pogoda jutro, czy będzie padać, co pokazuje termostat w sypialni, obróć kamerę na kuchnię, włącz YouTube, kanał 5, ile produkują panele, czy ktoś był na tarasie, przypomnij mi za 20 minut o piekarniku, wyłącz światło w salonie za godzinę, minutnik na 10 minut, dobranoc, wychodzę, lumos maxima, nox.');
 
       case 'unknown':
         return done(false, 'Nie zrozumiałem polecenia. Powiedz na przykład: włącz światło w salonie.');
@@ -380,6 +488,70 @@ export class VoiceService {
 
       case 'weather':
         return this.weather(intent, done);
+
+      case 'lights_all': {
+        const lights = this.lights();
+        const need = lights.filter((d) => isOn(d) !== intent.on);
+        const res = await Promise.all(need.map((d) => this.deps.send(d, { state: intent.on ? 'ON' : 'OFF' }).then((x) => ({ d, x }))));
+        const bad = res.filter((x) => !x.x.success).map((x) => x.d.friendly_name);
+        const magic = intent.magic ? (intent.on ? 'Lumos maxima! ' : 'Nox. ') : '';
+        if (!need.length) return done(true, `${magic}Wszystkie światła już są ${intent.on ? 'zapalone' : 'zgaszone'}.`, lights);
+        return done(
+          bad.length === 0,
+          `${magic}${intent.on ? 'Zapalam' : 'Gaszę'}: ${list(res.filter((x) => x.x.success).map((x) => x.d.friendly_name))}.${bad.length ? ` Nie odpowiada: ${list(bad)}.` : ''}`,
+          need,
+        );
+      }
+
+      case 'remind':
+      case 'timer':
+      case 'delayed': {
+        if (!this.timers) return done(false, 'Przypomnienia są niedostępne.');
+        if (intent.at === null) return done(false, intent.kind === 'timer' ? 'Na ile ustawić minutnik? Na przykład: minutnik na 10 minut.' : 'Kiedy przypomnieć? Na przykład: przypomnij mi za 20 minut o piekarniku.');
+        if (intent.kind === 'remind') {
+          this.timers.add('remind', intent.at, intent.text);
+          return done(true, `Dobrze, przypomnę ${intent.label}${intent.text ? `: ${intent.text}` : ''}.`);
+        }
+        if (intent.kind === 'timer') {
+          this.timers.add('timer', intent.at, intent.label);
+          return done(true, `Minutnik na ${intent.label} ustawiony.`);
+        }
+        this.timers.add('command', intent.at, intent.command);
+        return done(true, `Dobrze, ${intent.label}: ${intent.command}.`);
+      }
+
+      case 'timers_list': {
+        const items = this.timers?.all() ?? [];
+        if (!items.length) return done(true, 'Nie ma nic zaplanowanego.');
+        const now = this.now();
+        const left = (t: VoiceTimer) => formatDuration(Math.max(1, Math.round((t.at - now) / 1000 / (t.at - now > 3600_000 ? 60 : 1)) * (t.at - now > 3600_000 ? 60 : 1)));
+        const desc = (t: VoiceTimer) =>
+          t.kind === 'timer' ? `minutnik ${t.text}, zostało ${left(t)}` : t.kind === 'remind' ? `przypomnienie${t.text ? ` „${t.text}”` : ''} za ${left(t)}` : `„${t.text}” za ${left(t)}`;
+        return done(true, `Zaplanowane: ${items.slice(0, 6).map(desc).join('; ')}.`);
+      }
+
+      case 'timers_cancel': {
+        const kinds = intent.which === 'all' ? undefined : [intent.which];
+        const gone = this.timers?.cancel(kinds) ?? [];
+        const what = intent.which === 'timer' ? 'minutnik' : intent.which === 'remind' ? 'przypomnienia' : 'zaplanowane';
+        return done(true, gone.length ? `Odwołane: ${what} (${gone.length}).` : `Nie było nic do odwołania.`);
+      }
+
+      case 'inverter':
+        return done(...this.inverterReply(intent.aspect));
+
+      case 'camera_events':
+        return done(...this.cameraEventsReply(intent));
+
+      case 'scene':
+        return this.scene(intent.scene, done);
+
+      case 'tv_app':
+      case 'tv_input':
+      case 'tv_channel':
+      case 'tv_media':
+      case 'tv_query':
+        return this.tv(intent, all, done, ambiguous);
 
       case 'ptz':
         return this.ptz(intent, nums, done);
@@ -549,6 +721,269 @@ export class VoiceService {
         if (tr !== null) parts.push(`Śledzenie ruchu ${tr ? 'włączone' : 'wyłączone'}.`);
         return done(true, parts.join(' '));
       }
+    }
+  }
+
+  // --- falownik ---
+
+  private inverterReply(aspect: Extract<Intent, { kind: 'inverter' }>['aspect']): [boolean, string] {
+    const inv = this.deps.inverter?.();
+    if (!inv || !inv.configured) return [false, 'Nie ma skonfigurowanego falownika.'];
+    const l = inv.live;
+    if (aspect === 'yesterday') {
+      const y = inv.yesterday;
+      if (!y) return [false, 'Nie mam danych z wczoraj.'];
+      return [true, `Wczoraj: produkcja ${kwh(y.pv)}, zużycie ${kwh(y.load)}, z sieci ${kwh(y.grid_import)}, do sieci ${kwh(y.grid_export)}.`];
+    }
+    if (!l || !inv.connected) return [false, 'Falownik teraz nie odpowiada.'];
+    const pv = l.pv_power >= 20 ? `Panele produkują ${watt(l.pv_power)}.` : 'Panele teraz nic nie produkują.';
+    const load = `Dom pobiera ${watt(l.load_power)}.`;
+    const grid = l.grid_power > 20 ? `Z sieci pobieramy ${watt(l.grid_power)}.` : l.grid_power < -20 ? `Do sieci oddajemy ${watt(-l.grid_power)}.` : 'Z siecią prawie nic nie płynie.';
+    const bp = l.battery_power;
+    const battery = `Magazyn energii: ${Math.round(l.battery_soc)} procent, ${bp < -30 ? `ładuje się mocą ${watt(-bp)}` : bp > 30 ? `oddaje ${watt(bp)}` : 'nie pracuje'}.`;
+    const t = l.today;
+    const today = `Dziś: produkcja ${kwh(t.pv)}, zużycie ${kwh(t.load)}, z sieci ${kwh(t.grid_import)}, do sieci ${kwh(t.grid_export)}.`;
+    switch (aspect) {
+      case 'pv':
+        return [true, `${pv} Dziś wyprodukowały ${kwh(t.pv)}.`];
+      case 'load':
+        return [true, `${load} ${grid}`];
+      case 'battery':
+        return [true, battery];
+      case 'grid':
+        return [true, grid];
+      case 'today':
+        return [true, today];
+      default:
+        return [true, `${pv} ${load} ${grid} ${battery}`];
+    }
+  }
+
+  // --- zdarzenia z kamer ---
+
+  private cameraEventsReply(intent: Extract<Intent, { kind: 'camera_events' }>): [boolean, string] {
+    if (!this.deps.cameraEvents) return [false, 'Nie ma kamer.'];
+    const now = this.now();
+    const d0 = new Date(now);
+    d0.setHours(0, 0, 0, 0);
+    const midnight = d0.getTime();
+    const range: Record<typeof intent.period, [number, number, string]> = {
+      recent: [now - 3 * 3600_000, now, 'w ciągu ostatnich 3 godzin'],
+      today: [midnight, now, 'dziś'],
+      yesterday: [midnight - 86400_000, midnight, 'wczoraj'],
+      night: [midnight - 2 * 3600_000, Math.min(now, midnight + 7 * 3600_000), 'w nocy'],
+      last: [now - 7 * 86400_000, now, 'w ostatnim tygodniu'],
+    };
+    const [from, to, label] = range[intent.period];
+    // Kamera z nazwy („na tarasie”); nieznane słowa („przed domem”) → wszystkie
+    const names = this.deps.cameraNames?.() ?? [];
+    const named = names.filter((n) => intent.target.some((w) => tokens(n).some((x) => wordMatch(w, x))));
+    const events = this.deps.cameraEvents(from, to).filter((e) => !named.length || named.includes(e.camera));
+    const where = named.length ? ` (${list(named)})` : '';
+    const human = (e: VoiceCameraEvent) => HUMAN_KINDS.has(e.kind);
+    const when = (ts: number) => {
+      const d = new Date(ts);
+      const hm = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+      if (ts >= midnight) return `dziś o ${hm}`;
+      if (ts >= midnight - 86400_000) return `wczoraj o ${hm}`;
+      return `${d.getDate()}.${String(d.getMonth() + 1).padStart(2, '0')} o ${hm}`;
+    };
+    const times = (n: number) => (n === 1 ? 'raz' : `${n} razy`);
+
+    if (intent.period === 'last') {
+      const pool = intent.human ? events.filter(human) : events;
+      if (!pool.length) return [true, intent.human ? `Kamery${where} nie wykryły nikogo w ostatnim tygodniu.` : `Kamery${where} nic nie wykryły w ostatnim tygodniu.`];
+      const byCam = new Map<string, VoiceCameraEvent>();
+      for (const e of pool) if (!byCam.has(e.camera) || byCam.get(e.camera)!.ts < e.ts) byCam.set(e.camera, e);
+      return [true, [...byCam.values()].sort((a, b) => b.ts - a.ts).slice(0, 4).map((e) => `${e.camera}: ${KIND_PL[e.kind] ?? e.kind} ${when(e.ts)}`).join('. ') + '.'];
+    }
+
+    const summarize = (pool: VoiceCameraEvent[]) => {
+      const byCam = new Map<string, VoiceCameraEvent[]>();
+      for (const e of pool) byCam.set(e.camera, [...(byCam.get(e.camera) ?? []), e]);
+      return [...byCam.entries()]
+        .sort((a, b) => b[1].length - a[1].length)
+        .slice(0, 4)
+        .map(([cam, es]) => {
+          const kinds = new Map<string, number>();
+          for (const e of es) kinds.set(e.kind, (kinds.get(e.kind) ?? 0) + 1);
+          const last = Math.max(...es.map((e) => e.ts));
+          return `${cam}: ${[...kinds.entries()].map(([k, n]) => `${KIND_PL[k] ?? k} ${times(n)}`).join(', ')}, ostatnio ${when(last)}`;
+        })
+        .join('. ');
+    };
+    if (intent.human) {
+      const hum = events.filter(human);
+      if (hum.length) return [true, `Kamery wykryły ${label}: ${summarize(hum)}.`];
+      const motion = events.filter((e) => e.kind === 'motion' || e.kind === 'sensor');
+      if (motion.length) return [true, `Osoby nie wykryto ${label}${where}, ale był ruch. ${summarize(motion)}.`];
+      return [true, `${cap(label)} kamery${where} nikogo nie wykryły.`];
+    }
+    if (!events.length) return [true, `${cap(label)} kamery${where} nic nie wykryły.`];
+    return [true, `${cap(label)}: ${summarize(events)}.`];
+  }
+
+  // --- sceny ---
+
+  private async scene(scene: Extract<Intent, { kind: 'scene' }>['scene'], done: (ok: boolean, reply: string, devices?: Device[]) => VoiceReply): Promise<VoiceReply> {
+    const all = this.devices();
+    // Automatyzacja użytkownika o tej nazwie ma pierwszeństwo („Dobranoc”)
+    const sceneName: Record<typeof scene, RegExp> = { goodnight: /dobranoc|dobra noc/, leaving: /wychodz|wyjscie z domu/, back: /powrot|wrocil/, morning: /dzien dobry|poranek/ };
+    const own = this.deps.automations().find((a) => sceneName[scene].test(norm(a.name ?? '')));
+    const parts: string[] = [];
+    if (own) {
+      const r = await this.deps.runAutomation(own.id);
+      parts.push(r.success ? `Uruchamiam „${own.name}”.` : `Automatyzacja „${own.name}”: ${r.result}`);
+    }
+    const checks = () => {
+      const open = all.filter((d) => d.category === 'contact' && (d as unknown as Record<string, unknown>)['contact'] === false).map((d) => d.friendly_name);
+      const windows = all.filter((d) => (d.raw_state as Record<string, unknown> | undefined)?.['open_window'] === 'ON' || (d as unknown as Record<string, unknown>)['open_window'] === 'ON').map((d) => d.room || d.friendly_name);
+      const out: string[] = [];
+      if (open.length) out.push(`Uwaga, otwarte: ${list(open)}.`);
+      if (windows.length) out.push(`Głowice wykryły otwarte okno: ${list(windows)}.`);
+      return out;
+    };
+    const switchOff = async () => {
+      const targets = [...this.lights(), ...all.filter((d) => d.category === 'tv')].filter(isOn);
+      const res = await Promise.all(targets.map((d) => this.deps.send(d, { state: 'OFF' }).then((x) => ({ d, x }))));
+      const okN = res.filter((x) => x.x.success).map((x) => x.d.friendly_name);
+      const bad = res.filter((x) => !x.x.success).map((x) => x.d.friendly_name);
+      if (okN.length) parts.push(`Wyłączam: ${list(okN)}.`);
+      else if (!own) parts.push('Światła i telewizory już są wyłączone.');
+      if (bad.length) parts.push(`Nie odpowiada: ${list(bad)}.`);
+      return targets;
+    };
+
+    switch (scene) {
+      case 'goodnight': {
+        const touched = own ? [] : await switchOff();
+        const pending = this.timers?.all().filter((t) => t.at - this.now() < 12 * 3600_000) ?? [];
+        return done(true, ['Dobranoc.', ...parts, ...checks(), ...(pending.length ? [`Zaplanowane: ${pending.length}.`] : [])].join(' '), touched);
+      }
+      case 'leaving': {
+        const touched = own ? [] : await switchOff();
+        this.deps.memory?.set('voice_left_at', this.now());
+        return done(true, ['Do zobaczenia.', ...parts, ...checks()].join(' '), touched);
+      }
+      case 'back': {
+        const left = this.deps.memory?.get<number | null>('voice_left_at', null) ?? null;
+        const since = left && this.now() - left < 3 * 86400_000 ? left : this.now() - 3 * 3600_000;
+        this.deps.memory?.set('voice_left_at', null);
+        const events = this.deps.cameraEvents?.(since, this.now()) ?? [];
+        const counts = new Map<string, number>();
+        for (const e of events) counts.set(e.camera, (counts.get(e.camera) ?? 0) + 1);
+        const hm = (ts: number) => `${new Date(ts).getHours()}:${String(new Date(ts).getMinutes()).padStart(2, '0')}`;
+        const summary = counts.size
+          ? `Od ${hm(since)} kamery zgłosiły: ${[...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c, n]) => `${c} ${n} ${n === 1 ? 'zdarzenie' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 'zdarzenia' : 'zdarzeń'}`).join(', ')}.`
+          : `Od ${hm(since)} kamery nic nie zgłosiły.`;
+        return done(true, ['Witaj w domu.', ...parts, summary, ...checks()].join(' '));
+      }
+      case 'morning': {
+        const w = await this.weather({ kind: 'weather', day: 'now', aspect: 'general' }, (ok, reply) => ({ ok, reply, intent: 'weather', devices: [] }));
+        const st = this.deps.heating.statuses()[0];
+        const inside = st?.currentTemp != null ? `W domu ${DEG(st.currentTemp)}.` : '';
+        const pending = this.timers?.all().filter((t) => t.at - this.now() < 18 * 3600_000 && t.kind === 'remind') ?? [];
+        return done(true, ['Dzień dobry.', ...parts, w.ok ? w.reply : '', inside, pending.length ? `Przypomnienia na dziś: ${list(pending.map((t) => t.text || 'bez treści'))}.` : ''].filter(Boolean).join(' '));
+      }
+    }
+  }
+
+  // --- telewizor ---
+
+  private async tv(
+    intent: Extract<Intent, { kind: 'tv_app' | 'tv_input' | 'tv_channel' | 'tv_media' | 'tv_query' }>,
+    all: Device[],
+    done: (ok: boolean, reply: string, devices?: Device[]) => VoiceReply,
+    ambiguous: (ds: Device[]) => VoiceReply,
+  ): Promise<VoiceReply> {
+    const tvs = all.filter((d) => d.category === 'tv');
+    if (!tvs.length) return done(false, 'Nie ma telewizorów.');
+    let target = intent.target;
+
+    // Aplikacja: po znanej nazwie albo po słowach („otwórz aplikację Kodi”)
+    let appFor: ((d: Device) => { id: string; title: string } | null) | null = null;
+    if (intent.kind === 'tv_app') {
+      const known = TV_APPS.find((a) => a.key === intent.app);
+      if (known) {
+        appFor = (d) => {
+          const listed = (d.tv_apps ?? []).find((a) => known.re.test(norm(a.title).replace(/[^a-z]/g, '')) || a.id.toLowerCase().includes(known.key));
+          if (listed) return { id: listed.id, title: listed.title };
+          const fallback = d.tv_brand === 'lg' ? LG_APP_IDS[known.key] : d.tv_brand === 'androidtv' ? ATV_APP_IDS[known.key] : undefined;
+          return fallback ? { id: fallback, title: known.title } : null;
+        };
+      } else {
+        const words = target;
+        const titleHit = (d: Device) => (d.tv_apps ?? []).find((a) => tokens(a.title).some((n) => words.some((w) => wordMatch(w, n))));
+        appFor = (d) => {
+          const a = titleHit(d);
+          return a ? { id: a.id, title: a.title } : null;
+        };
+        const used = new Set(tvs.flatMap((d) => (d.tv_apps ?? []).flatMap((a) => tokens(a.title))));
+        target = target.filter((w) => ![...used].some((n) => wordMatch(w, n)));
+        if (!tvs.some((d) => appFor!(d))) return done(false, words.length ? `Nie znalazłem aplikacji „${words.join(' ')}”.` : 'Którą aplikację otworzyć?');
+      }
+    }
+
+    // Telewizor: z nazwy/pomieszczenia, potem ten, który ma aplikację, potem włączony
+    let cands = tvs;
+    if (target.length) {
+      const { best } = this.resolve(tvs, target, ['tv']);
+      if (best.length) cands = best;
+    }
+    if (appFor && cands.length > 1) {
+      const withApp = cands.filter((d) => appFor!(d));
+      if (withApp.length) cands = withApp;
+    }
+    if (cands.length > 1) {
+      const on = cands.filter(isOn);
+      if (on.length) cands = on;
+    }
+    if (intent.kind === 'tv_query') {
+      const on = cands.filter(isOn);
+      if (!on.length) return done(true, 'Żaden telewizor nie jest włączony.');
+      return done(true, on.map((d) => `${d.friendly_name}: ${tvNow(d)}`).join('. ') + '.', on);
+    }
+    if (cands.length > 1) return ambiguous(cands);
+    const d = cands[0];
+
+    const send = async (cmd: Record<string, unknown>) => {
+      const r = await this.deps.send(d, cmd);
+      if (!r.success) throw new Error(`${d.friendly_name}: ${r.message}`);
+      return r;
+    };
+    switch (intent.kind) {
+      case 'tv_app': {
+        const app = appFor!(d);
+        if (!app) return done(false, `${d.friendly_name} nie ma tej aplikacji.`, [d]);
+        if (!isOn(d)) {
+          await send({ state: 'ON' });
+          // Telewizor potrzebuje chwili po włączeniu
+          void new Promise((r) => setTimeout(r, this.deps.tvWakeMs ?? 6000))
+            .then(() => this.deps.send(d, { tv_app: app.id }))
+            .then((r) => (r.success ? undefined : this.deps.audit(`${d.friendly_name}: ${app.title} — ${r.message}`)))
+            .catch(() => undefined);
+          return done(true, `Włączam ${d.friendly_name} i uruchamiam ${app.title}.`, [d]);
+        }
+        await send({ tv_app: app.id });
+        return done(true, `${d.friendly_name}: uruchamiam ${app.title}.`, [d]);
+      }
+      case 'tv_input':
+        if (!isOn(d)) return done(false, `${d.friendly_name} jest wyłączony.`, [d]);
+        await send({ tv_input: intent.input });
+        return done(true, `${d.friendly_name}: ${intent.input === 'TV' ? 'telewizja' : intent.input.replace('_', ' ')}.`, [d]);
+      case 'tv_channel':
+        if (!isOn(d)) return done(false, `${d.friendly_name} jest wyłączony.`, [d]);
+        if (intent.step) {
+          await send({ tv_channel_step: intent.step });
+          return done(true, `${d.friendly_name}: ${intent.step > 0 ? 'następny' : 'poprzedni'} kanał.`, [d]);
+        }
+        if (intent.value === null) return done(false, 'Który kanał? Na przykład: kanał 5.');
+        await send({ tv_channel: String(Math.round(intent.value)) });
+        return done(true, `${d.friendly_name}: kanał ${Math.round(intent.value)}.`, [d]);
+      case 'tv_media':
+        if (!isOn(d)) return done(false, `${d.friendly_name} jest wyłączony.`, [d]);
+        await send({ tv_media: intent.op });
+        return done(true, `${d.friendly_name}: ${intent.op === 'pause' ? 'pauza' : 'odtwarzam'}.`, [d]);
     }
   }
 

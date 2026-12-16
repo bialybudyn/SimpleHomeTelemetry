@@ -794,6 +794,11 @@ export class TvDriver implements Driver {
       r.launch(/^[a-z]+:\/\//i.test(app) ? app : `market://launch?id=${app}`);
       done.push(`aplikacja ${app}`);
     }
+    if (typeof command['tv_channel'] === 'string' && /^\d{1,4}$/.test(command['tv_channel'])) {
+      // Numer kanału cyframi z pilota (telewizor przełącza po chwili sam)
+      for (const ch of command['tv_channel']) key(`digit_${ch}`);
+      done.push(`kanał ${command['tv_channel']}`);
+    }
     if (typeof command['tv_channel_step'] === 'number' && command['tv_channel_step'] !== 0) {
       key(command['tv_channel_step'] > 0 ? 'channel_up' : 'channel_down');
       done.push(command['tv_channel_step'] > 0 ? 'kanał +' : 'kanał −');

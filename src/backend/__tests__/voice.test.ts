@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { buildGrammar, inflections, parseCommand, wordMatch, wordsToNumbers, tokens } from '../voice/parse';
 import { VoiceService, type VoiceDeps } from '../voice/service';
+import { findTime, formatDuration, type VoiceTimer } from '../voice/timers';
 import type { Device } from '../../app/models/telemetry.models';
 import { newHeatingController } from '../../app/models/heating.models';
 
@@ -17,8 +18,11 @@ const DEVICES: Device[] = [
   dev('g2', 'Gniazdko2', 'plug', { state: 'ON', power: 120 }),
   dev('akw', 'Akwarium', 'plug', { state: 'ON', power: 15 }),
   dev('lampki', 'Lampki Albert', 'plug', { state: 'OFF', room: 'Pokój Alberta' }),
-  dev('tvs', 'Telewizor w salonie', 'tv', { state: 'ON', room: 'Salon' }),
-  dev('tvlg', 'Telewizor LG', 'tv', { state: 'OFF', room: 'Sypialnia' }),
+  dev('tvs', 'Telewizor w salonie', 'tv', {
+    state: 'ON', room: 'Salon', tv_brand: 'androidtv', tv_app_title: 'YouTube',
+    tv_apps: [{ id: 'com.google.android.youtube.tv', title: 'YouTube' }, { id: 'com.netflix.ninja', title: 'Netflix' }, { id: 'org.xbmc.kodi', title: 'Kodi' }],
+  }),
+  dev('tvlg', 'Telewizor LG', 'tv', { state: 'OFF', room: 'Sypialnia', tv_brand: 'lg', tv_apps: [] }),
   dev('cs', 'Czujnik C Salon', 'sensor', { temperature: 21.4, humidity: 45, room: 'Salon' }),
   dev('csyp', 'Czujnik C Sypialnia', 'sensor', { temperature: 19.2, humidity: 50 }),
   dev('tsyp', 'Termostat Sypialnia', 'climate', { current_heating_setpoint: 20, local_temperature: 19.5, battery: 24, system_mode: 'heat', raw_state: { running_state: 'heat', open_window: 'OFF' } }),
@@ -84,9 +88,35 @@ function setup() {
     setTracking: vi.fn(async () => undefined),
   };
   deps.ptz = ptz;
-  return { voice: new VoiceService(deps), send, update, startFireplace, runAutomation, ptz };
+  const remind = vi.fn((_t: string) => undefined);
+  const mem = new Map<string, unknown>();
+  let saved: VoiceTimer[] = [];
+  Object.assign(deps, {
+    remind,
+    tvWakeMs: 0,
+    timerStore: { load: () => saved, save: (l: VoiceTimer[]) => (saved = [...l]) },
+    memory: { get: (k: string, d: unknown) => (mem.has(k) ? mem.get(k) : d), set: (k: string, v: unknown) => mem.set(k, v) },
+    cameraNames: () => ['Taras', 'Tele', 'Sonoff PTZ'],
+    cameraEvents: (from: number, to: number) => CAM_EVENTS().filter((e) => e.ts >= from && e.ts <= to),
+    inverter: () => ({
+      configured: true,
+      connected: true,
+      live: { pv_power: 2450, load_power: 650, grid_power: -1800, battery_power: -1200, battery_soc: 64, today: { pv: 12.34, load: 7, grid_import: 0.4, grid_export: 5.1, battery_charge: 3, battery_discharge: 0 } },
+      yesterday: { pv: 20, load: 11.2, grid_import: 1, grid_export: 8, battery_charge: 4, battery_discharge: 4 },
+    }),
+  });
+  const voice = new VoiceService(deps);
+  voice.start();
+  return { voice, send, update, startFireplace, runAutomation, ptz, remind, saved: () => saved };
 }
 const ptzRunning: { value: string | null } = { value: null };
+const ago = (min: number) => Date.now() - min * 60_000;
+const CAM_EVENTS = () => [
+  { camera: 'Taras', kind: 'motion', ts: ago(10) },
+  { camera: 'Taras', kind: 'motion', ts: ago(40) },
+  { camera: 'Tele', kind: 'face', ts: ago(90) },
+  { camera: 'Taras', kind: 'motion', ts: ago(60 * 30) },
+];
 
 describe('parser poleceń głosowych', () => {
   it('liczby słownie', () => {
@@ -268,4 +298,118 @@ describe('VoiceService', () => {
     expect(runAutomation).not.toHaveBeenCalled();
     expect(await voice.grammar()).toEqual(expect.arrayContaining(['kuchnię', 'schody', 'kamerę']));
   });
+
+  it('lumos maxima / nox: wszystkie światła (bez pieca i gniazdek, które nie są światłem)', async () => {
+    const { voice, send } = setup();
+    for (const said of ['lumos maxima', 'lu mos maxima', 'lumen maxima']) expect(parseCommand(said)).toMatchObject({ kind: 'lights_all', on: true, magic: true });
+    expect(parseCommand('nox')).toMatchObject({ kind: 'lights_all', on: false, magic: true });
+    expect(parseCommand('zgaś wszystkie światła w domu')).toMatchObject({ kind: 'lights_all', on: false, magic: false });
+    expect(parseCommand('jaka jest noc')).not.toMatchObject({ kind: 'lights_all' });
+    const r = await voice.handle('lumos maxima');
+    expect(r.reply).toMatch(/^Lumos maxima! Zapalam: /);
+    const on = send.mock.calls.map((c) => c[0].ieee_address).sort();
+    expect(on).toEqual(['ganek', 'lampki', 'lazienka', 'salon']); // Jadalnia już świeci; bez Pieca, Akwarium, Gniazdek
+    send.mockClear();
+    expect((await voice.handle('nox')).reply).toMatch(/^Nox\. Gaszę: Jadalnia\.$/);
+  });
+
+  it('czas: za 20 minut, pół godziny, o siódmej trzydzieści, jutro o 7:30', () => {
+    const now = new Date(2026, 11, 17, 10, 0, 0);
+    expect(findTime('przypomnij mi za 20 minut o piekarniku', now)).toMatchObject({ at: now.getTime() + 20 * 60_000, label: 'za 20 minut', rest: ['przypomnij', 'mi', 'o', 'piekarniku'] });
+    expect(findTime('za pół godziny', now)?.at).toBe(now.getTime() + 1800_000);
+    expect(findTime('za dwie godziny i piętnaście minut', now)?.label).toBe('za 2 godziny 15 minut');
+    expect(findTime('za minutę', now)?.label).toBe('za minutę');
+    expect(new Date(findTime('o siódmej trzydzieści wyłącz', now)!.at)).toEqual(new Date(2026, 11, 18, 7, 30)); // 7:30 już minęła → jutro
+    expect(new Date(findTime('włącz kominek o dwudziestej pierwszej', now)!.at)).toEqual(new Date(2026, 11, 17, 21, 0));
+    expect(findTime('jutro o 7:30', now)).toMatchObject({ label: 'jutro o 7:30' });
+    expect(findTime('podnieś temperaturę o 2 stopnie', now)).toBeNull();
+    expect(findTime('włącz kominek na 3 godziny', now)).toBeNull();
+    expect(formatDuration(90 * 60)).toBe('półtorej godziny');
+  });
+
+  it('przypomnienia, minutnik i polecenie odłożone w czasie', async () => {
+    vi.useFakeTimers();
+    try {
+      const { voice, send, remind, saved } = setup();
+      expect((await voice.handle('przypomnij mi za 20 minut o piekarniku')).reply).toBe('Dobrze, przypomnę za 20 minut: o piekarniku.');
+      expect((await voice.handle('minutnik na 10 minut')).reply).toBe('Minutnik na 10 minut ustawiony.');
+      expect((await voice.handle('wyłącz telewizor w salonie za godzinę')).reply).toBe('Dobrze, za godzinę: wyłącz telewizor w salonie.');
+      expect(saved()).toHaveLength(3);
+      expect((await voice.handle('jakie mam przypomnienia')).reply).toMatch(/^Zaplanowane: minutnik 10 minut, zostało 10 minut; przypomnienie „o piekarniku” za 20 minut; „wyłącz telewizor w salonie” za godzinę\.$/);
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(remind).toHaveBeenLastCalledWith('Minutnik: minęło 10 minut.');
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(remind).toHaveBeenLastCalledWith('Przypominam: o piekarniku.');
+      expect(send).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(40 * 60_000);
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ ieee_address: 'tvs' }), { state: 'OFF' });
+      expect(saved()).toHaveLength(0);
+      await voice.handle('minutnik na 5 minut');
+      expect((await voice.handle('anuluj minutnik')).reply).toBe('Odwołane: minutnik (1).');
+      expect((await voice.handle('przypomnij mi coś')).ok).toBe(false);
+      voice.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('falownik: produkcja, zużycie, bateria, sieć, dziś, wczoraj', async () => {
+    const { voice } = setup();
+    expect(parseCommand('ile produkują panele')).toMatchObject({ kind: 'inverter', aspect: 'pv' });
+    expect(parseCommand('ile prądu pobiera dom')).toMatchObject({ kind: 'inverter', aspect: 'load' });
+    expect(parseCommand('jaki jest stan baterii')).toMatchObject({ kind: 'inverter', aspect: 'battery' });
+    expect(parseCommand('jaka bateria w termostatach')).toMatchObject({ kind: 'query_thermostat' });
+    expect(parseCommand('ile pobiera akwarium')).toMatchObject({ kind: 'query_power' });
+    expect((await voice.handle('ile produkują panele')).reply).toBe('Panele produkują 2,5 kilowata. Dziś wyprodukowały 12,3 kilowatogodziny.');
+    expect((await voice.handle('ile prądu pobiera dom')).reply).toBe('Dom pobiera 650 watów. Do sieci oddajemy 1,8 kilowata.');
+    expect((await voice.handle('jaki jest stan magazynu energii')).reply).toBe('Magazyn energii: 64 procent, ładuje się mocą 1,2 kilowata.');
+    expect((await voice.handle('ile dziś zużyliśmy prądu')).reply).toBe('Dziś: produkcja 12,3 kilowatogodziny, zużycie 7 kilowatogodzin, z sieci 0,4 kilowatogodziny, do sieci 5,1 kilowatogodziny.');
+    expect((await voice.handle('ile wyprodukowały panele wczoraj')).reply).toMatch(/^Wczoraj: produkcja 20 kilowatogodzin/);
+  });
+
+  it('zdarzenia z kamer: czy ktoś był, kiedy ostatnio, co się działo', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 17, 12, 0));
+    onTestFinished(() => void vi.useRealTimers());
+    const { voice } = setup();
+    expect(parseCommand('co wykryła kamera w nocy')).toMatchObject({ kind: 'camera_events', period: 'night' });
+    expect(parseCommand('gdzie patrzy kamera')).toMatchObject({ kind: 'ptz' });
+    expect((await voice.handle('czy ktoś był przed domem')).reply).toBe('Kamery wykryły w ciągu ostatnich 3 godzin: Tele: twarz raz, ostatnio dziś o ' + hm(ago(90)) + '.');
+    expect((await voice.handle('czy ktoś był na tarasie')).reply).toMatch(/^Osoby nie wykryto w ciągu ostatnich 3 godzin \(Taras\), ale był ruch\. Taras: ruch 2 razy/);
+    expect((await voice.handle('kiedy ostatnio był ruch na tarasie')).reply).toBe(`Taras: ruch dziś o ${hm(ago(10))}.`);
+  });
+
+  it('sceny: dobranoc (automatyzacja użytkownika), wychodzę, wróciłem', async () => {
+    const { voice, send, runAutomation } = setup();
+    const night = await voice.handle('dobranoc');
+    expect(runAutomation).toHaveBeenCalledWith('a1');
+    expect(night.reply).toBe('Dobranoc. Uruchamiam „Dobranoc”. Uwaga, otwarte: Drzwi Taras. Głowice wykryły otwarte okno: Termostat łazienka.');
+    expect(send).not.toHaveBeenCalled();
+    const out = await voice.handle('wychodzę');
+    expect(out.reply).toBe('Do zobaczenia. Wyłączam: Jadalnia i Telewizor w salonie. Uwaga, otwarte: Drzwi Taras. Głowice wykryły otwarte okno: Termostat łazienka.');
+    expect((await voice.handle('wróciłem')).reply).toMatch(/^Witaj w domu\. Od \d+:\d\d kamery nic nie zgłosiły\./);
+  });
+
+  it('telewizor: aplikacje, kanał, wejście, pauza, co leci', async () => {
+    const { voice, send } = setup();
+    expect(parseCommand('włącz youtube')).toMatchObject({ kind: 'tv_app', app: 'youtube' });
+    expect((await voice.handle('włącz netflix')).reply).toBe('Telewizor w salonie: uruchamiam Netflix.');
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ ieee_address: 'tvs' }), { tv_app: 'com.netflix.ninja' });
+    expect((await voice.handle('otwórz aplikację kodi')).reply).toBe('Telewizor w salonie: uruchamiam Kodi.');
+    // LG wyłączony: włącza i po chwili uruchamia aplikację (znany identyfikator LG)
+    expect((await voice.handle('włącz youtube na telewizorze lg')).reply).toBe('Włączam Telewizor LG i uruchamiam YouTube.');
+    await new Promise((r) => setTimeout(r, 5));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ ieee_address: 'tvlg' }), { tv_app: 'youtube.leanback.v4' });
+    await voice.handle('kanał pięć');
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ ieee_address: 'tvs' }), { tv_channel: '5' });
+    await voice.handle('następny kanał');
+    expect(send).toHaveBeenLastCalledWith(expect.anything(), { tv_channel_step: 1 });
+    await voice.handle('przełącz telewizor na hdmi dwa');
+    expect(send).toHaveBeenLastCalledWith(expect.anything(), { tv_input: 'HDMI_2' });
+    await voice.handle('pauza');
+    expect(send).toHaveBeenLastCalledWith(expect.anything(), { tv_media: 'pause' });
+    expect((await voice.handle('co leci na telewizorze')).reply).toBe('Telewizor w salonie: YouTube.');
+  });
 });
+
+const hm = (ts: number) => `${new Date(ts).getHours()}:${String(new Date(ts).getMinutes()).padStart(2, '0')}`;

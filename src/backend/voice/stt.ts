@@ -50,7 +50,8 @@ for line in sys.stdin:
         g = req.get("grammar") or None
         text = run(audio, g + ["[unk]"]) if g else ""
         text = " ".join(text.replace("[unk]", " ").split())
-        free = "" if text else run(audio, None)
+        free_if = req.get("freeIf") or []
+        free = run(audio, None) if (not text or any(w.startswith(p) for w in text.split() for p in free_if)) else ""
         out = {"id": req["id"], "text": text, "free": free}
     except Exception as e:
         out = {"id": req.get("id") if isinstance(req, dict) else None, "error": str(e)}
@@ -138,7 +139,11 @@ export class SpeechRecognizer {
     this.idleTimer.unref?.();
   }
 
-  async recognize(pcm: Buffer, grammar: string[]): Promise<SttResult> {
+  /**
+   * `freeIf`: początki słów, przy których rozpoznanie swobodne też jest potrzebne (treść przypomnienia
+   * nie mieści się w słowniku poleceń).
+   */
+  async recognize(pcm: Buffer, grammar: string[], freeIf: string[] = []): Promise<SttResult> {
     if (!this.available()) throw new SttError('Brak rozpoznawania mowy na serwerze (Vosk i polski model w /opt/vosk).');
     if (pcm.length < SAMPLE_RATE / 5) throw new SttError('Nagranie jest za krótkie.');
     if (pcm.length > MAX_AUDIO_BYTES) throw new SttError('Nagranie jest za długie (maks. 15 s).');
@@ -151,7 +156,7 @@ export class SpeechRecognizer {
         reject(new SttError('Rozpoznawanie trwa za długo.'));
       }, 30_000);
       this.pending.set(id, { resolve, reject, timer });
-      this.proc!.stdin!.write(JSON.stringify({ id, audio: pcm.toString('base64'), grammar }) + '\n');
+      this.proc!.stdin!.write(JSON.stringify({ id, audio: pcm.toString('base64'), grammar, freeIf }) + '\n');
     });
   }
 

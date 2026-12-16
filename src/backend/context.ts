@@ -33,6 +33,7 @@ import { AccountStore } from './accounts';
 import { SpeechRecognizer } from './voice/stt';
 import { VoiceService } from './voice/service';
 import { fetchHomeForecast } from './voice/forecast';
+import type { VoiceTimer } from './voice/timers';
 import { applyTracking, trackingState } from './cctv/tracking-toggle';
 import { DEFAULT_PTZ_TIMINGS } from './cctv/ptz-control';
 
@@ -209,6 +210,34 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       const loc = rules.getLocation();
       return fetchHomeForecast(loc.lat, loc.lon);
     },
+    inverter: () => {
+      const st = inverter.status;
+      const d = new Date(Date.now() - 86400_000);
+      const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const yesterday = st.configured ? (inverter.store.daily(3).find((x) => x.day === day) ?? null) : null;
+      return { configured: st.configured && st.enabled, connected: st.connected, live: inverter.live, yesterday };
+    },
+    cameraNames: () => cctv.cameras().map((c) => c.name),
+    cameraEvents: (from, to) => {
+      const names = new Map(cctv.cameras().map((c) => [c.id, c.name]));
+      const rows = db.sql
+        .prepare('SELECT camera_id, kind, ts FROM cctv_events WHERE ts >= ? AND ts <= ? ORDER BY ts DESC LIMIT 5000')
+        .all(from, to) as { camera_id: string; kind: string; ts: number }[];
+      return rows.filter((r) => names.has(r.camera_id)).map((r) => ({ camera: names.get(r.camera_id)!, kind: r.kind, ts: r.ts }));
+    },
+    timerStore: {
+      load: () => db.getSetting<VoiceTimer[]>('voice_timers', []),
+      save: (list) => db.setSetting('voice_timers', list),
+    },
+    remind: (text) => {
+      // Komunikat na telewizorach z ustawień komunikatów + powiadomienie (lista, push, e-mail/Telegram)
+      notifier.system('voice_reminder', 'warning', 'Przypomnienie', text);
+      void announcer.say(text, { title: 'Przypomnienie' }).catch((err: unknown) => console.warn(`[GŁOS] Przypomnienie na telewizorze nieudane: ${err instanceof Error ? err.message : String(err)}`));
+    },
+    memory: {
+      get: <T,>(key: string, def: T) => db.getSetting<T>(key, def),
+      set: (key, value) => db.setSetting(key, value),
+    },
     ptz: {
       cameras: async () => {
         const cams = cctv.cameras().filter((c) => c.ptz && c.enabled !== false);
@@ -286,6 +315,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     stt,
     voice,
     start() {
+      voice.start();
       z2m.start();
       sonoff.start();
       tuya.start();
@@ -315,6 +345,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     },
     stop() {
       stt.stop();
+      voice.stop();
       if (maintenance) clearInterval(maintenance);
       if (scheduleTimer) clearInterval(scheduleTimer);
       castMedia.stop();

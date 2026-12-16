@@ -173,6 +173,19 @@ export class VoiceControl {
     'obróć kamerę trochę w lewo',
     'włącz trasę kamery',
     'gdzie patrzy kamera',
+    'włącz YouTube',
+    'kanał 5',
+    'co leci na telewizorze',
+    'ile produkują panele',
+    'ile dziś zużyliśmy prądu',
+    'czy ktoś był na tarasie',
+    'przypomnij mi za 20 minut o piekarniku',
+    'wyłącz światło w salonie za godzinę',
+    'minutnik na 10 minut',
+    'dobranoc',
+    'wychodzę',
+    'lumos maxima',
+    'nox',
   ];
 
   // --- nagrywanie ---

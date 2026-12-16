@@ -1,3 +1,5 @@
+import { durationAt, findTime, formatDuration } from './timers';
+
 /**
  * Polecenia głosowe po polsku: tekst z rozpoznawania mowy → zamiar (intencja) + słowa celu.
  * Czyste funkcje bez dostępu do urządzeń — dopasowanie do urządzeń robi VoiceService.
@@ -44,7 +46,7 @@ export function wordsToNumbers(tok: string[]): string[] {
     if (tok[i] !== 'piec') return true;
     const prev = tok[i - 1] ?? '';
     const next = tok[i + 1] ?? '';
-    return ['na', 'do', 'o', 'przez', 'i', 'przecinek'].includes(prev) || /^(stop|godzin|minut|procent)/.test(next);
+    return ['na', 'do', 'o', 'przez', 'i', 'przecinek', 'kanal', 'kanale', 'hdmi', 'za'].includes(prev) || /^(stop|godzin|minut|procent)/.test(next);
   };
   for (let i = 0; i < tok.length; i++) {
     const t = tok[i];
@@ -73,6 +75,10 @@ export function wordsToNumbers(tok: string[]): string[] {
       j = i + 1;
     }
     if (v === null) {
+      if ((t === 'poltorej' || t === 'poltora') && /^(godzin|minut)/.test(tok[i + 1] ?? '')) {
+        out.push('1.5');
+        continue;
+      }
       if (t === 'pol' && (tok[i + 1] ?? '').startsWith('godzin')) {
         out.push('0.5');
         continue;
@@ -182,6 +188,20 @@ export type Intent =
   | { kind: 'weather'; day: WeatherDay; aspect: 'general' | 'rain' | 'snow' | 'wind' | 'temp' }
   | { kind: 'query_thermostat'; target: string[]; aspect: 'all' | 'heating' | 'battery' | 'window' }
   | { kind: 'ptz'; op: PtzVoiceOp; target: string[]; pan: number; tilt: number; amount: 1 | 2 | 3 }
+  | { kind: 'lights_all'; on: boolean; magic: boolean }
+  | { kind: 'remind'; at: number | null; label: string; text: string }
+  | { kind: 'timer'; at: number | null; label: string }
+  | { kind: 'timers_list' }
+  | { kind: 'timers_cancel'; which: 'all' | 'remind' | 'timer' | 'command' }
+  | { kind: 'delayed'; at: number; label: string; command: string; inner: Intent['kind'] }
+  | { kind: 'inverter'; aspect: 'all' | 'pv' | 'load' | 'battery' | 'grid' | 'today' | 'yesterday' }
+  | { kind: 'camera_events'; target: string[]; human: boolean; period: 'recent' | 'today' | 'night' | 'yesterday' | 'last' }
+  | { kind: 'scene'; scene: 'goodnight' | 'leaving' | 'back' | 'morning' }
+  | { kind: 'tv_app'; app: string; target: string[] }
+  | { kind: 'tv_input'; input: string; target: string[] }
+  | { kind: 'tv_channel'; value: number | null; step: number; target: string[] }
+  | { kind: 'tv_media'; op: 'play' | 'pause'; target: string[] }
+  | { kind: 'tv_query'; target: string[] }
   | { kind: 'help' }
   | { kind: 'unknown' };
 
@@ -198,6 +218,7 @@ function parsePtz(t: string[], target: string[]): Intent | null {
   const patrol = has(t, /^patrol/);
   if (!cam && !turn && !track && !patrol) return null;
   if (has(t, /^(automatyzac|scen)/)) return null; // „uruchom automatyzację ruch kamera”
+  if (has(t, PAST_WORD)) return null; // „co wykryła kamera” → zdarzenia z kamer
   const off = has(t, /^(wylacz|wylaczyc|zatrzymaj|stop|zakoncz|przerwij|anuluj)$/);
   const words = target.filter((w) => !PTZ_WORD.test(w));
   const base = { kind: 'ptz' as const, target: words, pan: 0, tilt: 0, amount: 2 as 1 | 2 | 3 };
@@ -240,13 +261,143 @@ function numberIn(t: string[], after = 0): number | null {
   return null;
 }
 
-export function parseCommand(text: string): Intent {
+/** Aplikacje telewizora rozpoznawane po nazwie (klucz → słowa w mowie). */
+export const TV_APPS: { key: string; title: string; re: RegExp }[] = [
+  { key: 'youtube', title: 'YouTube', re: /^(youtub|jutub)/ },
+  { key: 'netflix', title: 'Netflix', re: /^netfli/ },
+  { key: 'spotify', title: 'Spotify', re: /^spotif/ },
+  { key: 'disney', title: 'Disney+', re: /^(disne|dysne)/ },
+  { key: 'prime', title: 'Prime Video', re: /^(prime|prajm|amazon)/ },
+  { key: 'max', title: 'Max', re: /^(max|hbo)$/ },
+  { key: 'plex', title: 'Plex', re: /^(plex|pleks)/ },
+  { key: 'kodi', title: 'Kodi', re: /^kodi/ },
+  { key: 'twitch', title: 'Twitch', re: /^(twitch|twicz)/ },
+];
+
+const PAST_WORD = /^(byl|byla|bylo|byli|przechodzil|przechodzila|wykryl|wykryla|wykryly|wykryto|nagral|nagrala|nagraly|dzialo|ostatnio|kiedy)$/;
+const EVENT_WORD = /^(kamer|monitoring|byl|byla|bylo|byli|ostatnio|kiedy|przechodzil|wykryl|wykryto|nagral|dzialo|sie|cos|ruch|osob|czlowiek|ludzi|ktos|przed|nocy|noc$|dzis|dzisiaj|wczoraj|twarz)/;
+/** Polecenia, które można odłożyć w czasie („wyłącz światło za godzinę”). */
+const DELAYABLE = new Set<Intent['kind']>(['power', 'set_temp', 'boost', 'heating_mode', 'fireplace', 'run_automation', 'tv_volume', 'tv_app', 'tv_input', 'tv_channel', 'tv_media', 'ptz', 'lights_all', 'scene']);
+
+/** Słowa treści przypomnienia bez „przypomnij mi”. */
+function reminderText(words: string[]): string {
+  const out = [...words];
+  while (out.length && /^(przypomnij|przypomnisz|mi|nam|prosze|ze|zeby|abym|bym)$/.test(norm(out[0]).replace(/[^a-z]/g, ''))) {
+    const w = norm(out[0]).replace(/[^a-z]/g, '');
+    if (/^(ze|zeby|abym|bym)$/.test(w)) break;
+    out.shift();
+  }
+  return out.join(' ').replace(/[.?!]+$/, '').trim();
+}
+
+/** Przypomnienia, minutnik, lista i odwołanie zaplanowanych. */
+function parseTimers(text: string, t: string[], now: Date): Intent | null {
+  const remindWord = has(t, /^(przypomnien|zaplanowan|minutnik|odliczan|timer)/);
+  if (has(t, /^(anuluj|usun|odwolaj|skasuj|wylacz|zatrzymaj|stop|kasuj)$/) && (remindWord || has(t, /^odlicz/))) {
+    const which = has(t, /^(minutnik|odlicz|timer)/) ? 'timer' : has(t, /^przypomnien/) ? 'remind' : 'all';
+    return { kind: 'timers_cancel', which };
+  }
+  if ((remindWord && has(t, /^(jakie|jaki|lista|liste|pokaz|ile|co|mam|sa)$/) && !has(t, /^przypomnij$/)) || (has(t, /^zostalo$/) && has(t, /^ile$/)))
+    return { kind: 'timers_list' };
+  if (has(t, /^(przypomnij|przypomnisz)$/)) {
+    const spec = findTime(text, now);
+    const body = reminderText(spec ? spec.rest : text.split(/\s+/));
+    return { kind: 'remind', at: spec?.at ?? null, label: spec?.label ?? '', text: body };
+  }
+  if (has(t, /^(minutnik|odlicz|timer|stoper)/)) {
+    const w = text.split(/\s+/).map((x) => norm(x).replace(/[^a-z0-9:.,]/g, ''));
+    for (let i = 0; i < w.length; i++) {
+      const d = durationAt(w, i);
+      if (d) return { kind: 'timer', at: now.getTime() + d.seconds * 1000, label: formatDuration(d.seconds) };
+    }
+    return { kind: 'timer', at: null, label: '' };
+  }
+  return null;
+}
+
+/**
+ * Zamiar z tekstu. `now` — do godzin w przypomnieniach i poleceniach odłożonych w czasie.
+ */
+export function parseCommand(text: string, now = new Date()): Intent {
+  const t = wordsToNumbers(tokens(text));
+  if (!t.length) return { kind: 'unknown' };
+  const timers = parseTimers(text, t, now);
+  if (timers) return timers;
+  // „wyłącz światło w salonie za godzinę”, „włącz kominek o osiemnastej”
+  const spec = findTime(text, now);
+  if (spec && spec.rest.length) {
+    const command = spec.rest.join(' ');
+    const inner = parseNow(command);
+    if (DELAYABLE.has(inner.kind) && !(inner.kind === 'ptz' && inner.op === 'where')) return { kind: 'delayed', at: spec.at, label: spec.label, command, inner: inner.kind };
+  }
+  return parseNow(text);
+}
+
+function parseNow(text: string): Intent {
   const t = wordsToNumbers(tokens(text));
   if (!t.length) return { kind: 'unknown' };
   const { target, types } = targetOf(t);
   const isQuestion = has(t, /^(czy|jaka|jaki|jakie|ile|jak)$/);
 
   if (has(t, /^(pomoc|pomocy)$/) || (t.includes('co') && has(t, /^(potrafisz|umiesz|mozesz)$/))) return { kind: 'help' };
+
+  // Easter eggi: „lumos maxima” zapala, „nox” gasi wszystkie światła
+  const joined = ` ${t.join(' ')} `;
+  if (has(t, /^lumos$/) || joined.includes(' lu mos') || (has(t, /^(lumen|luna)$/) && has(t, /^(maxim|maksim|maksym|maxi)/)))
+    return { kind: 'lights_all', on: true, magic: true };
+  if ((t.length <= 2 && /^(nox|noks|nok)$/.test(t[0])) || (t.length === 1 && t[0] === 'noc')) return { kind: 'lights_all', on: false, magic: true };
+
+  // Sceny (nie gdy to polecenie automatyzacji: „uruchom dobranoc”)
+  const sceneOk = !has(t, /^(automatyzac|scen)/) && !has(t, /^(uruchom|odpal|aktywuj|wykonaj)$/);
+  if (sceneOk && (has(t, /^dobranoc$/) || joined.includes(' dobra noc ') || (has(t, /^(ide|klade|idziemy|kladziemy)$/) && has(t, /^spac$/)))) return { kind: 'scene', scene: 'goodnight' };
+  if (sceneOk && has(t, /^(wychodze|wychodzimy|wyjezdzam|wyjezdzamy)$/)) return { kind: 'scene', scene: 'leaving' };
+  if (has(t, /^(wrocilem|wrocilam|wrocilismy|wrocilysmy)$/) || (has(t, /^(jestem|jestesmy)$/) && has(t, /^(domu|dom)$/) && t.length <= 4)) return { kind: 'scene', scene: 'back' };
+  if (joined.includes(' dzien dobry ')) return { kind: 'scene', scene: 'morning' };
+
+  // Wszystkie światła w domu
+  const allWord = has(t, /^(wszystko|wszystkie|wszystkich|cale|caly|calym)$/);
+  if (types.includes('light') && allWord && !target.length) {
+    if (has(t, /^(wlacz|wlaczyc|zapal|zapalic)$/)) return { kind: 'lights_all', on: true, magic: false };
+    if (has(t, /^(wylacz|wylaczyc|zgas|zgasic)$/)) return { kind: 'lights_all', on: false, magic: false };
+  }
+
+  // Zdarzenia z kamer: „czy ktoś był na tarasie”, „co wykryły kamery w nocy”, „kiedy ostatnio był ruch”
+  if ((has(t, /^kamer/) && has(t, PAST_WORD)) || (has(t, /^(ktos|ruch|osob|czlowiek|ludzi|twarz)/) && has(t, PAST_WORD)) || has(t, /^dzialo$/)) {
+    const period = has(t, /^(kiedy|ostatnio)$/) ? 'last' : has(t, /^(nocy|noc)$/) ? 'night' : has(t, /^wczoraj$/) ? 'yesterday' : has(t, /^(dzis|dzisiaj)$/) ? 'today' : 'recent';
+    return { kind: 'camera_events', target: target.filter((w) => !EVENT_WORD.test(w)), human: has(t, /^(ktos|osob|czlowiek|ludzi|twarz)/), period };
+  }
+
+  // Falownik i fotowoltaika
+  const energyQ = has(t, /^(falownik|fotowolt|panel|pv$|magazyn|akumulator|produkc|produkuj|wyprodukow|produkowal|oddaj|eksport|siec$|sieci$|energi|kilowat)/)
+    || (has(t, /^bateri/) && !types.includes('climate'))
+    || (has(t, /^(pobiera|zuzywa|zuzycie|zuzyl|pradu|prad)/) && !types.length && target.every((w) => /^(dzis|dzisiaj|wczoraj|zuzy|pobier|prad|energi|dom|cal|wszystk)/.test(w)));
+  if (energyQ && !types.includes('climate')) {
+    const aspect = has(t, /^wczoraj$/) ? 'yesterday'
+      : has(t, /^(dzis|dzisiaj)$/) ? 'today'
+      : has(t, /^(panel|fotowolt|produk|wyprodukow|pv$)/) ? 'pv'
+      : has(t, /^(bateri|magazyn|akumulator|naladowan)/) ? 'battery'
+      : has(t, /^(siec$|sieci$|oddaj|eksport|import)/) ? 'grid'
+      : has(t, /^(pobiera|zuzywa|zuzycie|pradu|prad)/) ? 'load'
+      : 'all';
+    return { kind: 'inverter', aspect };
+  }
+
+  // Telewizor: aplikacje, wejścia, kanały, odtwarzanie
+  const tvTarget = target.filter((w) => !TV_APPS.some((a) => a.re.test(w)) && !/^(aplikac|otworz|hdmi|kanal|nastepn|poprzedn|kolejn|gore|dol|wyzej|nizej|pauz|zapauzuj|wstrzymaj|odtwarzaj|odtworz|wznow|graj|leci|telewizj|wejsci|przelacz|film)/.test(w));
+  if (!has(t, /^przypomn/)) {
+    const app = TV_APPS.find((a) => has(t, a.re));
+    if (app) return { kind: 'tv_app', app: app.key, target: tvTarget };
+    if (has(t, /^aplikac/) && has(t, /^(otworz|uruchom|wlacz|odpal)$/)) return { kind: 'tv_app', app: '', target: tvTarget };
+  }
+  if (has(t, /^hdmi$/)) return { kind: 'tv_input', input: `HDMI_${numberIn(t) ?? 1}`, target: tvTarget };
+  if (has(t, /^telewizj/) && has(t, /^(przelacz|przelaczyc|zmien|wejscie)$/)) return { kind: 'tv_input', input: 'TV', target: tvTarget };
+  if (has(t, /^kanal/)) {
+    const step = has(t, /^(nastepn|kolejn|gore|wyzej|plus)/) ? 1 : has(t, /^(poprzedn|dol|nizej|minus|wczesniejsz)/) ? -1 : 0;
+    return { kind: 'tv_channel', value: step ? null : numberIn(t), step, target: tvTarget };
+  }
+  if (has(t, /^(pauza|pauze|zapauzuj|wstrzymaj)$/)) return { kind: 'tv_media', op: 'pause', target: tvTarget };
+  if (has(t, /^(odtwarzaj|odtworz|wznow|graj)$/)) return { kind: 'tv_media', op: 'play', target: tvTarget };
+  if (has(t, /^leci$/) || (t.includes('co') && types.includes('tv') && !has(t, /^(wlacz|wylacz|zgas)/))) return { kind: 'tv_query', target: tvTarget };
 
   // Kamery PTZ (przed pogodą i ustawianiem: „ustaw kamerę na schody dwa”)
   const ptz = parsePtz(t, target);
@@ -352,6 +503,16 @@ export const COMMAND_WORDS = (
   'zadana zadaną zadanej nastawa nastawę ustawiony ustawiona które który która grzeją bateria baterii baterie bateriach pokazuje pokazują wykryły wykrył wykryte otwarte stan termostaty termostatów głowice głowic kaloryfery ' +
   'kamera kamerę kamery kamerze kamerą kamer obróć obrót skieruj pokaż pozycja pozycję pozycji domowa domową domowej wyjściowa wyjściową wyjściowej środek ' +
   'lewo prawo górę góry dół dołu trochę lekko bardziej mocniej gdzie patrzy patrzą celuje trasa trasę trasy patrol patrolu śledzenie śledzenia śledź wznów przerwij start ' +
+  'lumos lu mos lumen luna maxima maksima nox ' +
+  'przypomnij przypomnisz przypomnienie przypomnienia przypomnień zaplanowane minutnik minutnika odlicz odliczanie anuluj usuń odwołaj zostało lista ' +
+  'za sekund sekundy sekundę minutę minuty półtorej że żeby ' +
+  'pierwszej drugiej trzeciej czwartej piątej szóstej siódmej ósmej dziewiątej dziesiątej jedenastej dwunastej trzynastej czternastej piętnastej szesnastej siedemnastej osiemnastej dziewiętnastej dwudziestej ' +
+  'pierwszą drugą trzecią czwartą piątą szóstą siódmą ósmą dziewiątą dziesiątą jedenastą dwunastą ' +
+  'falownik falownika fotowoltaika fotowoltaiki panele paneli produkują produkcja produkcji wyprodukowały wyprodukowaliśmy zużycie zużyliśmy zużywa energii energia ' +
+  'sieci sieć oddajemy pobieramy magazyn magazynu akumulator naładowana naładowany wczoraj kilowatów ' +
+  'był była było byli ktoś przechodził wykryła wykryły wykryto nagrała ostatnio kiedy działo się coś noc nocy przed osoba osobę człowieka twarz kamery kamerach ' +
+  'dobranoc dobra idę spać kładę wychodzę wychodzimy wróciłem wróciłam wróciliśmy jestem jesteśmy dzień dobry ' +
+  'youtube netflix spotify disney prime video max hbo plex kodi twitch aplikację aplikacja otwórz hdmi kanał kanału następny poprzedni pauza zapauzuj odtwarzaj leci telewizję ' +
   'godzin godziny godzinę godzina minut pół przecinek zakończ koniec anuluj stop pomoc co potrafisz umiesz ' +
   'zero jeden jedna dwa dwie trzy cztery pięć sześć siedem osiem dziewięć dziesięć jedenaście dwanaście trzynaście czternaście piętnaście ' +
   'szesnaście siedemnaście osiemnaście dziewiętnaście dwadzieścia trzydzieści czterdzieści pięćdziesiąt sześćdziesiąt siedemdziesiąt osiemdziesiąt dziewięćdziesiąt sto'

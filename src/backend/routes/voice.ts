@@ -1,3 +1,4 @@
+import { norm } from '../voice/parse';
 import express, { Router, type Response } from 'express';
 import type { Backend } from '../context';
 import { MAX_AUDIO_BYTES, SttError } from '../voice/stt';
@@ -38,9 +39,11 @@ export function voiceRouter(b: Backend): Router {
   r.post('/api/voice/listen', express.raw({ type: 'application/octet-stream', limit: MAX_AUDIO_BYTES + 1024 }), async (req, res) => {
     try {
       const pcm = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-      const stt = await b.stt.recognize(pcm, await b.voice.grammar());
-      // Rozpoznanie ze słownikiem jest dokładniejsze; swobodne tylko gdy słownik nic nie dał
-      const heard = stt.text.trim() || stt.free.trim();
+      const stt = await b.stt.recognize(pcm, await b.voice.grammar(), ['przypomn']);
+      // Rozpoznanie ze słownikiem jest dokładniejsze; swobodne gdy słownik nic nie dał
+      // albo przy przypomnieniu (jego treść to dowolne słowa)
+      const reminder = /przypomn/.test(norm(stt.free));
+      const heard = (reminder ? stt.free.trim() : '') || stt.text.trim() || stt.free.trim();
       await respond(res, heard, req.query['speak'] === '1', { free: stt.free });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

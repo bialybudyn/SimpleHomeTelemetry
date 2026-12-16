@@ -58,6 +58,16 @@ export const ATV_KEYS: Record<string, number> = {
   yellow: 185,
   blue: 186,
   exit: 4,
+  digit_0: 7,
+  digit_1: 8,
+  digit_2: 9,
+  digit_3: 10,
+  digit_4: 11,
+  digit_5: 12,
+  digit_6: 13,
+  digit_7: 14,
+  digit_8: 15,
+  digit_9: 16,
 };
 
 export interface AtvCredentials {
