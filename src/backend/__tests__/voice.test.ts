@@ -10,7 +10,7 @@ const dev = (id: string, name: string, category: Device['category'], extra: Reco
 
 const DEVICES: Device[] = [
   dev('salon', 'Salon', 'switch', { state: 'OFF', room: 'Salon' }),
-  dev('sled', 'Salon LED', 'switch', { state: 'ON', room: 'Salon' }),
+  dev('sled', 'Salon LED', 'switch', { state: 'OFF', room: 'Salon' }),
   dev('jadalnia', 'Jadalnia', 'switch', { state: 'ON' }),
   dev('lazienka', 'Łazienka Góra', 'switch', { state: 'OFF' }),
   dev('ganek', 'Ganek', 'switch', { state: 'OFF' }),
@@ -460,7 +460,7 @@ describe('VoiceService', () => {
     const r = await voice.handle('lumos maxima');
     expect(r.reply).toMatch(/^Lumos maxima! Zapalam: /);
     const on = send.mock.calls.map((c) => c[0].ieee_address).sort();
-    expect(on).toEqual(['ganek', 'lampki', 'lazienka', 'salon']); // Jadalnia już świeci; bez Pieca, Akwarium, Gniazdek
+    expect(on).toEqual(['ganek', 'lampki', 'lazienka', 'salon', 'sled']); // Jadalnia już świeci; bez Pieca, Akwarium, Gniazdek
     send.mockClear();
     expect((await voice.handle('nox')).reply).toMatch(/^Nox\. Gaszę: Jadalnia\.$/);
   });

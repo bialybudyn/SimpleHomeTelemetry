@@ -310,7 +310,11 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     sttAvailable: () => stt.available(),
     grammar: () => voice.grammar(),
     handle: (text) => voiceSource.run('camera', () => voice.handle(text)),
-    say: (text) => announcer.say(text, { title: 'Hej dom' }),
+    say: async (text, exclude) => {
+      // Bez telewizora, którego dotyczyło polecenie (komunikat włączyłby go z powrotem)
+      const targets = announcer.settings().targets.filter((id) => !exclude.includes(id));
+      if (targets.length) await announcer.say(text, { title: 'Hej dom', targets });
+    },
     python: config.voskPython,
     libDir: config.voskLib,
     modelDir: config.voskModel,

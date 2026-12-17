@@ -25,7 +25,7 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 function setup(over: Partial<CameraListenSettings> = {}, active = true) {
   let settings: CameraListenSettings = { ...DEFAULT_CAMERA_LISTEN, enabled: true, camera_id: 'c1', ...over };
   const procs: { cmd: string; args: string[]; p: FakeProc }[] = [];
-  const handle = vi.fn(async (text: string) => ({ ok: true, reply: `OK: ${text}`, intent: 'power', devices: [] }));
+  const handle = vi.fn(async (text: string) => ({ ok: true, reply: `OK: ${text}`, intent: 'power', devices: text.includes('telewizor') ? ['tv1'] : [] }));
   const say = vi.fn(async () => undefined);
   const cams = [{ id: 'c1', name: 'Sonoff PTZ', url: 'rtsp://u:tajne@10.0.0.9/av', sub_url: '', enabled: true } as CameraConfig];
   const l = new CameraListener({
@@ -93,7 +93,7 @@ describe('nasłuch „hej dom” w kamerze', () => {
     await flush();
     await flush();
     expect(handle).toHaveBeenCalledWith('zgaś światło w salonie');
-    expect(say).toHaveBeenCalledWith('OK: zgaś światło w salonie');
+    expect(say).toHaveBeenCalledWith('OK: zgaś światło w salonie', []);
     const info = l.info();
     expect(info.last_wake).not.toBeNull();
     expect(info.history[0]).toMatchObject({ heard: 'zgaś światło w salonie', ok: true });
@@ -112,6 +112,16 @@ describe('nasłuch „hej dom” w kamerze', () => {
     await flush();
     await flush();
     expect(handle).toHaveBeenCalledWith('przypomnij mi za godzinę o praniu');
+    l.stop();
+  });
+
+  it('odpowiedź nie idzie na telewizor, którego dotyczyło polecenie', async () => {
+    const { l, procs, say } = setup();
+    l.start();
+    procs[0].p.stdout.write('{"command": "hej dom wyłącz telewizor", "free": ""}\n');
+    await flush();
+    await flush();
+    expect(say).toHaveBeenCalledWith('OK: wyłącz telewizor', ['tv1']);
     l.stop();
   });
 

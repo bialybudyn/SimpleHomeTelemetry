@@ -179,7 +179,8 @@ export interface CameraListenerDeps {
   sttAvailable: () => boolean;
   grammar: () => Promise<string[]>;
   handle: (text: string) => Promise<VoiceReply>;
-  say: (text: string) => Promise<unknown>;
+  /** `exclude`: urządzenia, których dotyczyło polecenie — „wyłącz telewizor” nie może go budzić komunikatem. */
+  say: (text: string, exclude: string[]) => Promise<unknown>;
   python: string;
   libDir: string;
   modelDir: string;
@@ -384,7 +385,7 @@ export class CameraListener {
     );
     this.status.history = [{ at: this.now(), heard, reply: r.reply, ok: r.ok }, ...this.status.history].slice(0, HISTORY);
     if (this.settings().reply_tv && r.reply) {
-      await this.deps.say(r.reply).catch((e: unknown) => console.warn(`[GŁOS/KAMERA] Odpowiedź na telewizorze nieudana: ${e instanceof Error ? e.message : String(e)}`));
+      await this.deps.say(r.reply, r.devices ?? []).catch((e: unknown) => console.warn(`[GŁOS/KAMERA] Odpowiedź na telewizorze nieudana: ${e instanceof Error ? e.message : String(e)}`));
     }
   }
 
