@@ -1,3 +1,4 @@
+import { ConfirmDialog } from '../../services/confirm-dialog';
 import { Rooms } from '../../services/rooms';
 import { ChangeDetectionStrategy, Component, DestroyRef, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
@@ -104,6 +105,11 @@ function newDraft(): Automation {
           @if (ptzCameras().length) {
             <button (click)="startMotionPtz()" class="px-3 py-2 rounded-xl bg-sky-700 hover:bg-sky-600 text-white text-sm font-bold flex items-center gap-1.5 cursor-pointer" title="Szablon: czujnik ruchu obraca kamerę w wybraną pozycję">
               <mat-icon class="text-sm !w-4 !h-4">videocam</mat-icon>Ruch → kamera
+            </button>
+          }
+          @if (unassignedCount() > 0) {
+            <button (click)="assignRoomsByName()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 text-sm font-semibold flex items-center gap-1.5 cursor-pointer" title="Automatyzacje bez pomieszczenia: pomieszczenie z nazwy (np. „Światła Kanciapa” → Kanciapa)">
+              <mat-icon class="text-sm !w-4 !h-4">meeting_room</mat-icon>Przypisz pomieszczenia
             </button>
           }
           <button (click)="startNew()" class="px-3 py-2 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-sm font-bold flex items-center gap-1.5 cursor-pointer">
@@ -546,6 +552,36 @@ function newDraft(): Automation {
 export class AutomationsView {
   readonly telemetry = inject(Telemetry);
   private readonly http = inject(HttpClient);
+  private readonly confirmDlg = inject(ConfirmDialog);
+  readonly unassignedCount = computed(() => this.automations().filter((a) => !a.room).length);
+
+  /** Pomieszczenia z nazw automatyzacji: najpierw propozycje, po potwierdzeniu zapis. */
+  async assignRoomsByName(): Promise<void> {
+    type Res = { assigned: { id: string; name: string; room: string }[] };
+    try {
+      const preview = await firstValueFrom(this.http.post<Res>('/api/rooms/assign-automations', { apply: false }));
+      if (!preview.assigned.length) {
+        await this.confirmDlg.ask({
+          title: 'Brak propozycji',
+          message: 'Żadna nazwa automatyzacji bez pomieszczenia nie zawiera nazwy pomieszczenia z Ustawień. Przypisz je ręcznie w edytorze.',
+          confirmLabel: 'OK',
+          icon: 'meeting_room',
+        });
+        return;
+      }
+      const ok = await this.confirmDlg.ask({
+        title: `Przypisać pomieszczenia (${preview.assigned.length})?`,
+        message: preview.assigned.map((x) => `${x.name} → ${x.room}`).join('\n'),
+        confirmLabel: 'Przypisz',
+        icon: 'meeting_room',
+      });
+      if (!ok) return;
+      await firstValueFrom(this.http.post<Res>('/api/rooms/assign-automations', { apply: true }));
+      await this.load();
+    } catch {
+      this.error.set('Nie udało się przypisać pomieszczeń.');
+    }
+  }
   private readonly cctv = inject(CctvCameras);
   /** Kamery obrotowe do akcji „Obróć kamerę”. */
   readonly ptzCameras = computed(() => this.cctv.cameras().filter((c) => c.ptz));

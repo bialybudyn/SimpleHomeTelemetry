@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RoomsService, RoomError } from '../rooms';
+import { RoomsService, RoomError, matchRoom } from '../rooms';
 import type { Device } from '../../app/models/telemetry.models';
 import type { Automation } from '../../app/models/automation.models';
 
@@ -46,5 +46,23 @@ describe('pomieszczenia', () => {
     const { svc } = setup({});
     expect(() => svc.save(['Salon', 'salon'])).toThrow(RoomError);
     expect(() => svc.save(['x'.repeat(41)])).toThrow(RoomError);
+  });
+
+  it('pomieszczenie z nazwy automatyzacji', () => {
+    const rooms = ['Kanciapa', 'Pokój Alberta', 'Łazienka', 'Łazienka Góra', 'Salon'];
+    expect(matchRoom('Włączenie świateł Kanciapa', rooms)).toBe('Kanciapa');
+    expect(matchRoom('Wykrywanie Albert', rooms)).toBe('Pokój Alberta');
+    expect(matchRoom('Wentylator w łazience', rooms)).toBe('Łazienka');
+    expect(matchRoom('Grzanie łazienka góra', rooms)).toBe('Łazienka Góra');
+    expect(matchRoom('Wyłączenie świateł w domu', rooms)).toBeNull();
+    expect(matchRoom('Ostrzeżenie burza', rooms)).toBeNull();
+  });
+
+  it('assignByName: tylko automatyzacje bez pomieszczenia, apply zapisuje', () => {
+    const { svc, autos } = setup({ a: 'Salon', b: 'Kanciapa' }, { 'Światła Kanciapa': null, 'Salon wieczór': 'Kanciapa', akwarium: null });
+    expect(svc.assignByName(false)).toEqual([{ id: 'Światła Kanciapa', name: 'Światła Kanciapa', room: 'Kanciapa' }]);
+    expect(autos[0].room).toBeNull();
+    svc.assignByName(true);
+    expect(autos.map((a) => a.room)).toEqual(['Kanciapa', 'Kanciapa', null]);
   });
 });

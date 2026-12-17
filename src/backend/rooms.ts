@@ -1,6 +1,7 @@
 import type { Db } from './db';
 import type { DeviceRegistry } from './registry';
 import type { Automation } from '../app/models/automation.models';
+import { tokens, wordMatch } from './voice/parse';
 
 /**
  * Pomieszczenia domu: jedna lista (Ustawienia → Pomieszczenia), do której przypisuje się urządzenia,
@@ -106,4 +107,36 @@ export class RoomsService {
     this.db.setSetting(ROOMS_KEY, rooms);
     return { rooms, devices, automations };
   }
+
+  /**
+   * Pomieszczenie z nazwy automatyzacji („Włączenie świateł Kanciapa” → Kanciapa, „Wykrywanie Albert” → Pokój Alberta).
+   * Tylko automatyzacje bez pomieszczenia; `apply` zapisuje propozycje.
+   */
+  assignByName(apply: boolean): { id: string; name: string; room: string }[] {
+    const rooms = this.list();
+    const out: { id: string; name: string; room: string }[] = [];
+    for (const a of this.rules.list()) {
+      if (a.room) continue;
+      const room = matchRoom(a.name, rooms);
+      if (!room) continue;
+      out.push({ id: a.id, name: a.name, room });
+      if (apply) this.rules.update(a.id, { room });
+    }
+    return out;
+  }
+}
+
+/** Pomieszczenie, którego słowa występują w nazwie (najwięcej trafień, przy remisie najmniej brakujących słów). */
+export function matchRoom(name: string, rooms: string[]): string | null {
+  const words = tokens(name).filter((w) => w.length >= 3);
+  let best: { room: string; hit: number; miss: number } | null = null;
+  for (const room of rooms) {
+    const rt = tokens(room).filter((x) => !/^(pokoj|pokoju|pomieszczenie)$/.test(x));
+    if (!rt.length) continue;
+    const hit = rt.filter((r) => words.some((w) => wordMatch(w, r))).length;
+    if (!hit) continue;
+    const miss = rt.length - hit;
+    if (!best || hit > best.hit || (hit === best.hit && miss < best.miss)) best = { room, hit, miss };
+  }
+  return best?.room ?? null;
 }

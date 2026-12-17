@@ -4,8 +4,15 @@ import {
   computed,
   inject,
   output,
+  signal,
+  PLATFORM_ID,
 } from '@angular/core';
 import { Icon } from '../../utils/icon';
+import { HttpClient } from '@angular/common/http';
+import { isPlatformBrowser } from '@angular/common';
+import { firstValueFrom } from 'rxjs';
+import { Telemetry } from '../../services/telemetry';
+import type { Device } from '../../models/telemetry.models';
 import { Weather, WeatherLocation, warningInVoivodeship } from '../../services/weather';
 
 export interface WeatherWidgetCloudInfo {
@@ -115,7 +122,7 @@ export interface WeatherRainForecast {
         </div>
 
         <!-- Główna siatka wskaźników pogody: Zachmurzenie, Temperatura, Ciśnienie, Przewidywane Opady -->
-        <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 relative z-10">
+        <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5 relative z-10">
           
           <!-- 1. ZACHMURZENIE Z INTELIGENTNĄ IKONĄ -->
           <div class="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800/80 flex items-center gap-2.5">
@@ -223,7 +230,82 @@ export interface WeatherRainForecast {
             </div>
           </div>
 
+          <!-- 5. ŚREDNIA TEMPERATURA W DOMU (wybrane czujniki) -->
+          <button type="button" (click)="toggleSensorPicker()" class="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800/80 hover:border-emerald-600/60 flex items-center gap-2.5 text-left cursor-pointer transition-colors" title="Średnia z wybranych czujników w domu — kliknij, aby wybrać czujniki">
+            <div class="w-10 h-10 rounded-xl bg-emerald-950/40 border border-emerald-800/60 flex items-center justify-center text-emerald-400 shrink-0">
+              <mat-icon class="text-xl !w-5 !h-5">home</mat-icon>
+            </div>
+            <div class="min-w-0">
+              <span class="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-semibold block truncate">W domu</span>
+              <div class="flex items-baseline gap-1">
+                <span class="text-base font-black text-white tracking-tight">{{ indoor().avg ?? '--' }}</span>
+                <span class="text-[11px] font-bold text-emerald-400">°C</span>
+              </div>
+              <span class="text-[10px] text-slate-400 block truncate">
+                @if (indoor().count) {
+                  średnia z {{ indoor().count }} · {{ indoor().min }}–{{ indoor().max }}°
+                } @else {
+                  wybierz czujniki
+                }
+              </span>
+            </div>
+          </button>
+
+          <!-- 6. CZUJNIK NA ZEWNĄTRZ (własny pomiar) -->
+          <button type="button" (click)="toggleSensorPicker()" class="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800/80 hover:border-sky-600/60 flex items-center gap-2.5 text-left cursor-pointer transition-colors" [title]="outdoor() ? 'Czujnik: ' + outdoor()!.name + ' — kliknij, aby zmienić' : 'Wybierz czujnik na zewnątrz'">
+            <div class="w-10 h-10 rounded-xl bg-sky-950/40 border border-sky-800/60 flex items-center justify-center text-sky-400 shrink-0">
+              <mat-icon class="text-xl !w-5 !h-5">deck</mat-icon>
+            </div>
+            <div class="min-w-0">
+              <span class="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-semibold block truncate">Na zewnątrz (czujnik)</span>
+              <div class="flex items-baseline gap-1">
+                <span class="text-base font-black text-white tracking-tight">{{ outdoor()?.temp ?? '--' }}</span>
+                <span class="text-[11px] font-bold text-sky-400">°C</span>
+              </div>
+              <span class="text-[10px] text-slate-400 block truncate">
+                @if (outdoor(); as o) {
+                  {{ o.humidity !== null ? 'Wilg: ' + o.humidity + '% · ' : '' }}{{ o.stale ? 'brak odczytu' : o.name }}
+                } @else {
+                  wybierz czujnik
+                }
+              </span>
+            </div>
+          </button>
+
         </div>
+
+        @if (pickerOpen()) {
+          <!-- Wybór czujników do kafelków „W domu” i „Na zewnątrz” -->
+          <div class="mt-2.5 p-3 rounded-xl bg-slate-950/90 border border-slate-700 relative z-10 space-y-3 text-xs">
+            <div>
+              <div class="text-[11px] font-bold text-emerald-300 mb-1.5">Czujniki w domu (średnia)</div>
+              <div class="flex flex-wrap gap-1.5">
+                @for (c of candidates(); track c.id) {
+                  <button type="button" (click)="toggleIndoor(c.id)" class="px-2 py-1 rounded-lg cursor-pointer border"
+                    [class.bg-emerald-700]="draftIndoor().includes(c.id)" [class.border-emerald-500]="draftIndoor().includes(c.id)" [class.text-white]="draftIndoor().includes(c.id)"
+                    [class.bg-slate-800]="!draftIndoor().includes(c.id)" [class.border-slate-700]="!draftIndoor().includes(c.id)" [class.text-slate-300]="!draftIndoor().includes(c.id)">
+                    {{ c.label }} <span class="opacity-70">{{ c.temp }}°</span>
+                  </button>
+                } @empty {
+                  <span class="text-slate-500">Brak czujników z temperaturą.</span>
+                }
+              </div>
+            </div>
+            <label class="flex flex-wrap items-center gap-2">
+              <span class="text-[11px] font-bold text-sky-300">Czujnik na zewnątrz:</span>
+              <select class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 cursor-pointer" (change)="draftOutdoor.set($any($event.target).value || null)" aria-label="Czujnik na zewnątrz">
+                <option value="" [selected]="!draftOutdoor()">— brak —</option>
+                @for (c of candidates(); track c.id) {
+                  <option [value]="c.id" [selected]="c.id === draftOutdoor()">{{ c.label }} ({{ c.temp }}°)</option>
+                }
+              </select>
+            </label>
+            <div class="flex justify-end gap-2">
+              <button type="button" (click)="pickerOpen.set(false)" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer">Anuluj</button>
+              <button type="button" (click)="saveSensors()" class="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold cursor-pointer">Zapisz</button>
+            </div>
+          </div>
+        }
 
         <!-- Pasek powiadomień/alertów dla wybranej lokalizacji, jeśli IMGW wydało ostrzeżenie -->
         @if (locationWarnings().length > 0) {
@@ -266,6 +348,86 @@ export interface WeatherRainForecast {
 })
 export class WeatherWidget {
   readonly weather = inject(Weather);
+  private readonly telemetry = inject(Telemetry);
+  private readonly http = inject(HttpClient);
+
+  /** Wybór czujników (zapisany na serwerze, wspólny dla wszystkich przeglądarek). */
+  readonly sensorSel = signal<{ indoor: string[]; outdoor: string | null }>({ indoor: [], outdoor: null });
+  readonly pickerOpen = signal(false);
+  readonly draftIndoor = signal<string[]>([]);
+  readonly draftOutdoor = signal<string | null>(null);
+
+  private static tempOf(d: Device): number | null {
+    const v = d.last_temperature ?? d.local_temperature ?? null;
+    return typeof v === 'number' && Number.isFinite(v) ? v : null;
+  }
+  /** Odczyt starszy niż 3 h nie wchodzi do średniej (czujnik bez baterii, poza zasięgiem). */
+  private static fresh(d: Device): boolean {
+    return !d.last_seen || Date.now() - new Date(d.last_seen).getTime() < 3 * 3600_000;
+  }
+  private static r1(v: number): string {
+    return (Math.round(v * 10) / 10).toLocaleString('pl-PL', { maximumFractionDigits: 1 });
+  }
+
+  readonly candidates = computed(() =>
+    this.telemetry
+      .devices()
+      .filter((d) => !d.is_deleted && WeatherWidget.tempOf(d) !== null)
+      .map((d) => ({ id: d.ieee_address, label: d.room && !d.friendly_name.includes(d.room) ? `${d.friendly_name} · ${d.room}` : d.friendly_name, temp: WeatherWidget.r1(WeatherWidget.tempOf(d)!) }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'pl')),
+  );
+
+  readonly indoor = computed(() => {
+    const ids = new Set(this.sensorSel().indoor);
+    const temps = this.telemetry
+      .devices()
+      .filter((d) => ids.has(d.ieee_address) && WeatherWidget.fresh(d))
+      .map((d) => WeatherWidget.tempOf(d))
+      .filter((v): v is number => v !== null);
+    if (!temps.length) return { avg: null, count: 0, min: '', max: '' };
+    const avg = temps.reduce((a, b) => a + b, 0) / temps.length;
+    return { avg: WeatherWidget.r1(avg), count: temps.length, min: WeatherWidget.r1(Math.min(...temps)), max: WeatherWidget.r1(Math.max(...temps)) };
+  });
+
+  readonly outdoor = computed(() => {
+    const id = this.sensorSel().outdoor;
+    const d = id ? this.telemetry.devices().find((x) => x.ieee_address === id) : undefined;
+    if (!d) return null;
+    const t = WeatherWidget.tempOf(d);
+    const stale = !WeatherWidget.fresh(d);
+    return { name: d.friendly_name, temp: t !== null && !stale ? WeatherWidget.r1(t) : null, humidity: !stale && typeof d.last_humidity === 'number' ? Math.round(d.last_humidity) : null, stale };
+  });
+
+  constructor() {
+    if (isPlatformBrowser(inject(PLATFORM_ID))) {
+      firstValueFrom(this.http.get<{ indoor: string[]; outdoor: string | null }>('/api/home-temperature'))
+        .then((r) => this.sensorSel.set({ indoor: r.indoor ?? [], outdoor: r.outdoor ?? null }))
+        .catch(() => undefined);
+    }
+  }
+
+  toggleSensorPicker(): void {
+    if (!this.pickerOpen()) {
+      this.draftIndoor.set([...this.sensorSel().indoor]);
+      this.draftOutdoor.set(this.sensorSel().outdoor);
+    }
+    this.pickerOpen.update((v) => !v);
+  }
+
+  toggleIndoor(id: string): void {
+    this.draftIndoor.update((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]));
+  }
+
+  async saveSensors(): Promise<void> {
+    const body = { indoor: this.draftIndoor(), outdoor: this.draftOutdoor() };
+    try {
+      const r = await firstValueFrom(this.http.put<{ indoor: string[]; outdoor: string | null }>('/api/home-temperature', body));
+      this.sensorSel.set({ indoor: r.indoor, outdoor: r.outdoor });
+      this.pickerOpen.set(false);
+    } catch {
+      /* zostaje otwarte — można spróbować ponownie */
+    }
+  }
 
   // Zdarzenie przejścia do zakładki Pogoda IMGW
   readonly navigateToWeatherTab = output<void>();

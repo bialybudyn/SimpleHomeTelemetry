@@ -80,6 +80,33 @@ export function devicesRouter(b: Backend): Router {
     }
   });
 
+  /**
+   * Czujniki temperatury w belce pogody: średnia w domu i czujnik na zewnątrz.
+   * Bez zapisanego wyboru: czujniki z ustawień pieca.
+   */
+  const HOME_TEMP_KEY = 'weather_bar_sensors';
+  r.get('/api/home-temperature', (_req, res) => {
+    const saved = b.db.getSetting<{ indoor: string[]; outdoor: string | null } | null>(HOME_TEMP_KEY, null);
+    const fallback = b.heating.list().find((c) => c.enabled) ?? b.heating.list()[0];
+    res.json(saved ?? { indoor: fallback?.sensorIds ?? [], outdoor: null });
+  });
+  r.put('/api/home-temperature', (req, res) => {
+    const body = (req.body ?? {}) as { indoor?: unknown; outdoor?: unknown };
+    const ids = new Set(b.registry.all().map((d) => d.ieee_address));
+    const indoor = Array.isArray(body.indoor) ? [...new Set(body.indoor.filter((x): x is string => typeof x === 'string' && ids.has(x)))].slice(0, 50) : [];
+    const outdoor = typeof body.outdoor === 'string' && ids.has(body.outdoor) ? body.outdoor : null;
+    b.db.setSetting(HOME_TEMP_KEY, { indoor, outdoor });
+    res.json({ success: true, indoor, outdoor });
+  });
+
+  /** Automatyzacje bez pomieszczenia → pomieszczenie z nazwy. `apply: false` tylko pokazuje propozycje. */
+  r.post('/api/rooms/assign-automations', (req, res) => {
+    const apply = (req.body as { apply?: unknown } | undefined)?.apply === true;
+    const assigned = b.rooms.assignByName(apply);
+    if (apply && assigned.length) b.registry.audit('control', { ieee_address: 'rooms', friendly_name: 'Pomieszczenia' }, `Przypisano pomieszczenia ${assigned.length} automatyzacjom według nazw`);
+    res.json({ success: true, applied: apply, assigned });
+  });
+
   r.post('/api/devices/:id/set', async (req, res) => {
     const dev = b.registry.get(id(req));
     if (!dev) return void res.status(404).json({ status: 'error', detail: 'Nie znaleziono urządzenia.' });
