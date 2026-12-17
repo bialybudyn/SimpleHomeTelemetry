@@ -9,7 +9,8 @@ const dev = (id: string, name: string, category: Device['category'], extra: Reco
   ({ ieee_address: id, friendly_name: name, model: '', category, last_seen: null, battery: null, linkquality: null, ...extra }) as Device;
 
 const DEVICES: Device[] = [
-  dev('salon', 'Salon', 'switch', { state: 'OFF' }),
+  dev('salon', 'Salon', 'switch', { state: 'OFF', room: 'Salon' }),
+  dev('sled', 'Salon LED', 'switch', { state: 'ON', room: 'Salon' }),
   dev('jadalnia', 'Jadalnia', 'switch', { state: 'ON' }),
   dev('lazienka', 'Łazienka Góra', 'switch', { state: 'OFF' }),
   dev('ganek', 'Ganek', 'switch', { state: 'OFF' }),
@@ -295,6 +296,22 @@ describe('VoiceService', () => {
     const r = await voice.handle('włącz światło w salonie');
     expect(r.ok).toBe(true);
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ ieee_address: 'salon' }), { state: 'ON' });
+  });
+
+  it('kilka świateł w salonie: „wyłącz oświetlenie salon” gasi wszystkie, „wyłącz salon” tylko urządzenie Salon', async () => {
+    const { voice, send } = setup();
+    const r = await voice.handle('wyłącz oświetlenie salon');
+    expect(r.ok).toBe(true);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ ieee_address: 'salon' }), { state: 'OFF' });
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ ieee_address: 'sled' }), { state: 'OFF' });
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ ieee_address: 'tvs' }), expect.anything());
+    send.mockClear();
+    await voice.handle('wyłącz światło salonie');
+    expect(send).toHaveBeenCalledTimes(2);
+    send.mockClear();
+    await voice.handle('wyłącz salon');
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ ieee_address: 'salon' }), { state: 'OFF' });
   });
 
   it('odmiana: „zgaś w łazience na górze”, „wyłącz ganek”', async () => {

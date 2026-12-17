@@ -338,16 +338,20 @@ export class VoiceService {
         return done(false, 'Nie zrozumiałem polecenia. Powiedz na przykład: włącz światło w salonie.');
 
       case 'power': {
+        const switchAll = async (ds: Device[]) => {
+          const on = intent.on === 'toggle' ? !ds.some(isOn) : intent.on;
+          const res = await Promise.all(ds.map((d) => this.deps.send(d, { state: on ? 'ON' : 'OFF' }).then((x) => ({ d, x }))));
+          const okN = res.filter((x) => x.x.success).map((x) => x.d.friendly_name);
+          const bad = res.filter((x) => !x.x.success).map((x) => x.d.friendly_name);
+          const head = okN.length ? `${on ? 'Włączam' : 'Wyłączam'}: ${list(okN)}.` : '';
+          return done(bad.length === 0, [head, bad.length ? `Nie wykonano: ${list(bad)}.` : ''].filter(Boolean).join(' '), ds);
+        };
         const pool = all.filter((d) => CONTROLLABLE.has(d.category ?? '') && !boilerIds.has(d.ieee_address));
         if (intent.all) {
           if (!intent.target.length) return done(false, 'Powiedz, w którym pomieszczeniu, np. wyłącz wszystko w salonie.');
           const { best, unmatched } = this.resolve(pool, intent.target, intent.types);
           if (unmatched || !best.length) return notFound(intent.target);
-          const on = intent.on === 'toggle' ? !best.some(isOn) : intent.on;
-          const res = await Promise.all(best.map((d) => this.deps.send(d, { state: on ? 'ON' : 'OFF' }).then((x) => ({ d, x }))));
-          const okN = res.filter((x) => x.x.success).map((x) => x.d.friendly_name);
-          const bad = res.filter((x) => !x.x.success).map((x) => x.d.friendly_name);
-          return done(bad.length === 0, `${on ? 'Włączam' : 'Wyłączam'}: ${list(okN)}.${bad.length ? ` Nie odpowiada: ${list(bad)}.` : ''}`, best);
+          return switchAll(best);
         }
         if (!intent.target.length && !intent.types.length) return notFound([]);
         // „włącz kino w salonie”: słowa poza pomieszczeniem pasują do sceny, a do żadnego urządzenia
@@ -361,6 +365,15 @@ export class VoiceService {
         const { best, unmatched } = this.resolve(pool, intent.target, intent.types, nums);
         if (unmatched || !best.length) return notFound(intent.target);
         if (best.length > 1) {
+          // „wyłącz światło w salonie” przy kilku światłach w salonie: wszystkie
+          if (intent.types.length) {
+            const { room, rest } = this.splitRoom(intent.target, best.map((d) => d.room));
+            if (room && !rest.length) return switchAll(best);
+          }
+          // „wyłącz salon”: urządzenie nazwane dokładnie tak wygrywa z „Salon LED” i „Telewizor w salonie”
+          const said = norm(intent.target.join(' '));
+          const exact = best.filter((d) => norm(d.friendly_name) === said);
+          if (exact.length === 1) return this.power(exact[0], intent.on === 'toggle' ? !isOn(exact[0]) : intent.on, done);
           // „wyłącz telewizor” przy dwóch telewizorach: włącz/wyłącz tylko te, które tego potrzebują
           const want = intent.on;
           if (want !== 'toggle') {
