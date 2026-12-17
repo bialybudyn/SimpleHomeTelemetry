@@ -161,7 +161,7 @@ const ROOM_WORDS = [
                 </select>
               </div>
               <label class="flex items-center gap-2 cursor-pointer select-none text-xs text-slate-400">
-                <input type="checkbox" class="accent-cyan-500" [checked]="camForm().reply_tv" (change)="patchCam({ reply_tv: $any($event.target).checked })" /> Odpowiadaj głosem na telewizorze (z ustawień komunikatów)
+                <input type="checkbox" class="accent-cyan-500" [checked]="camForm().reply_tv" (change)="patchCam({ reply_tv: $any($event.target).checked })" /> Odpowiadaj głosem na telewizorze (z ustawień komunikatów; trwa kilka sekund i przerywa oglądanie)
               </label>
               <div class="flex justify-end">
                 <button type="button" (click)="saveCamera()" [disabled]="savingCam()" class="px-4 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white text-sm cursor-pointer">Zapisz</button>
@@ -468,7 +468,7 @@ export class VoiceControl {
 
   // ── Nasłuch „hej dom” w kamerze ──
   readonly cam = signal<CameraListenInfo | null>(null);
-  readonly camForm = signal<CameraListenSettings>({ enabled: false, camera_id: null, reply_tv: true, sensitivity: 'normal' });
+  readonly camForm = signal<CameraListenSettings>({ enabled: false, camera_id: null, reply_tv: false, sensitivity: 'normal' });
   readonly probing = signal(false);
   readonly savingCam = signal(false);
   private camPoll: ReturnType<typeof setInterval> | null = null;

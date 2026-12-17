@@ -23,7 +23,7 @@ class FakeProc extends EventEmitter {
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 function setup(over: Partial<CameraListenSettings> = {}, active = true) {
-  let settings: CameraListenSettings = { ...DEFAULT_CAMERA_LISTEN, enabled: true, camera_id: 'c1', ...over };
+  let settings: CameraListenSettings = { ...DEFAULT_CAMERA_LISTEN, enabled: true, camera_id: 'c1', reply_tv: true, ...over };
   const procs: { cmd: string; args: string[]; p: FakeProc }[] = [];
   const handle = vi.fn(async (text: string) => ({ ok: true, reply: `OK: ${text}`, intent: 'power', devices: text.includes('telewizor') ? ['tv1'] : [] }));
   const say = vi.fn(async () => undefined);
@@ -60,6 +60,7 @@ describe('nasłuch „hej dom” w kamerze', () => {
   it('ustawienia: tylko znane wartości', () => {
     const s = sanitizeCameraListen({ enabled: 'tak', camera_id: '  c1 ', sensitivity: 'max', reply_tv: false }, DEFAULT_CAMERA_LISTEN);
     expect(s).toEqual({ enabled: false, camera_id: 'c1', reply_tv: false, sensitivity: 'normal' });
+    expect(DEFAULT_CAMERA_LISTEN.reply_tv).toBe(false);
   });
 
   it('uruchamia Vosk, po gotowości słownik i ffmpeg tylko z dźwiękiem; polecenie → wykonanie i odpowiedź na TV', async () => {

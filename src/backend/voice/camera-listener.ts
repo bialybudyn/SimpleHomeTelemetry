@@ -25,7 +25,7 @@ export interface CameraListenSettings {
   sensitivity: Sensitivity;
 }
 
-export const DEFAULT_CAMERA_LISTEN: CameraListenSettings = { enabled: false, camera_id: null, reply_tv: true, sensitivity: 'normal' };
+export const DEFAULT_CAMERA_LISTEN: CameraListenSettings = { enabled: false, camera_id: null, reply_tv: false, sensitivity: 'normal' };
 
 /** Najmniejsza pewność modelu dla słów „hej” i „dom”. */
 export const WAKE_CONF: Record<Sensitivity, number> = { low: 0.9, normal: 0.75, high: 0.55 };
@@ -384,8 +384,9 @@ export class CameraListener {
       (e: unknown): VoiceReply => ({ ok: false, reply: `Nie udało się: ${e instanceof Error ? e.message : String(e)}`, intent: 'unknown', devices: [] }),
     );
     this.status.history = [{ at: this.now(), heard, reply: r.reply, ok: r.ok }, ...this.status.history].slice(0, HISTORY);
+    // Komunikat na telewizorze trwa kilka sekund — nie czekamy na niego z następnym poleceniem
     if (this.settings().reply_tv && r.reply) {
-      await this.deps.say(r.reply, r.devices ?? []).catch((e: unknown) => console.warn(`[GŁOS/KAMERA] Odpowiedź na telewizorze nieudana: ${e instanceof Error ? e.message : String(e)}`));
+      void this.deps.say(r.reply, r.devices ?? []).catch((e: unknown) => console.warn(`[GŁOS/KAMERA] Odpowiedź na telewizorze nieudana: ${e instanceof Error ? e.message : String(e)}`));
     }
   }
 
