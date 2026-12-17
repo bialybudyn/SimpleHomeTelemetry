@@ -2,7 +2,6 @@ import type { Device } from '../../app/models/telemetry.models';
 import type { HeatingController, HeatingStatus } from '../../app/models/heating.models';
 import type { Automation } from '../../app/models/automation.models';
 import type { CommandResult } from '../registry';
-import { sanitizeController } from '../heating/logic';
 import { weatherText, type DayForecast, type HomeForecast } from './forecast';
 import { buildGrammar, norm, parseCommand, tokens, TV_APPS, wordMatch, wordsToNumbers, type Intent, type SpokenType } from './parse';
 import type { InverterEnergy, InverterLive } from '../../app/models/inverter.models';
@@ -177,6 +176,12 @@ function tvNow(d: Device): string {
   return app || 'nie wiem, co jest włączone';
 }
 
+/** Przekaźnik na szynę DIN (Sonoff BASIC-ZB1GSP): odcina zasilanie obwodu — nie sterujemy nim głosem. */
+export const isDinRelay = (d: Pick<Device, 'model' | 'friendly_name'>) => /zb1gsp|basic-zb1/i.test(`${d.model ?? ''} ${d.friendly_name ?? ''}`);
+
+/** Odpowiedź, gdy polecenie dotyczy pieca, a głosem wolno tylko boost. */
+export const BOILER_LOCKED = 'Piecem steruję głosem tylko przez boost: powiedz „włącz boost” albo „wyłącz boost”. Tryb i temperaturę ogrzewania zmienisz w panelu.';
+
 const isOn = (d: Device) => String((d as unknown as Record<string, unknown>)['state'] ?? '').toUpperCase() === 'ON';
 
 export class VoiceService {
@@ -220,7 +225,7 @@ export class VoiceService {
       for (const act of (a as { actions?: { kind?: string; deviceId?: string }[] }).actions ?? []) if (act.kind === 'device_command' && act.deviceId) fromAutomations.add(act.deviceId);
     }
     return this.devices().filter((d) => {
-      if (boilers.has(d.ieee_address)) return false;
+      if (boilers.has(d.ieee_address) || isDinRelay(d)) return false;
       if (d.category === 'switch') return true;
       if (d.category !== 'plug') return false;
       return fromAutomations.has(d.ieee_address) || /(swiat|lamp|led|oswietl|zyrandol|kinkiet)/.test(norm(d.friendly_name));
@@ -261,6 +266,20 @@ export class VoiceService {
 
   private devices(): Device[] {
     return this.deps.devices().filter((d) => !d.is_deleted);
+  }
+
+  /** Dlaczego urządzenia nie wolno przełączać głosem (przekaźnik pieca, przekaźnik DIN); null = wolno. */
+  private lockReason(d: Device): string | null {
+    if (this.deps.heating.list().some((c) => c.boilerId === d.ieee_address)) return 'przekaźnika pieca nie przełączam głosem (tylko boost)';
+    if (isDinRelay(d)) return 'przekaźnika na szynie DIN nie przełączam głosem — zrób to w panelu';
+    return null;
+  }
+
+  /** Każde polecenie z głosu do urządzenia przechodzi tędy — zablokowane urządzenia odmawiają. */
+  private send(d: Device, command: Record<string, unknown>): Promise<CommandResult> {
+    const why = this.lockReason(d);
+    if (why) return Promise.resolve({ success: false, message: why });
+    return this.deps.send(d, command);
   }
 
   /**
@@ -332,7 +351,7 @@ export class VoiceService {
 
     switch (intent.kind) {
       case 'help':
-        return done(true, 'Możesz powiedzieć na przykład: włącz światło w salonie, cieplej w sypialni, która godzina, ustaw ogrzewanie na 21 stopni, jaka jest temperatura w sypialni, czy drzwi są zamknięte, jaka będzie pogoda jutro, czy będzie padać, co pokazuje termostat w sypialni, obróć kamerę na kuchnię, włącz YouTube, kanał 5, ile produkują panele, czy ktoś był na tarasie, przypomnij mi za 20 minut o piekarniku, wyłącz światło w salonie za godzinę, minutnik na 10 minut, dobranoc, wychodzę, lumos maxima, nox.');
+        return done(true, 'Możesz powiedzieć na przykład: włącz światło w salonie, cieplej w sypialni, która godzina, włącz boost, jaka jest temperatura w sypialni, czy drzwi są zamknięte, jaka będzie pogoda jutro, czy będzie padać, co pokazuje termostat w sypialni, obróć kamerę na kuchnię, włącz YouTube, kanał 5, ile produkują panele, czy ktoś był na tarasie, przypomnij mi za 20 minut o piekarniku, wyłącz światło w salonie za godzinę, minutnik na 10 minut, dobranoc, wychodzę, lumos maxima, nox.');
 
       case 'unknown':
         return done(false, 'Nie zrozumiałem polecenia. Powiedz na przykład: włącz światło w salonie.');
@@ -340,17 +359,24 @@ export class VoiceService {
       case 'power': {
         const switchAll = async (ds: Device[]) => {
           const on = intent.on === 'toggle' ? !ds.some(isOn) : intent.on;
-          const res = await Promise.all(ds.map((d) => this.deps.send(d, { state: on ? 'ON' : 'OFF' }).then((x) => ({ d, x }))));
+          const res = await Promise.all(ds.map((d) => this.send(d, { state: on ? 'ON' : 'OFF' }).then((x) => ({ d, x }))));
           const okN = res.filter((x) => x.x.success).map((x) => x.d.friendly_name);
           const bad = res.filter((x) => !x.x.success).map((x) => x.d.friendly_name);
           const head = okN.length ? `${on ? 'Włączam' : 'Wyłączam'}: ${list(okN)}.` : '';
           return done(bad.length === 0, [head, bad.length ? `Nie wykonano: ${list(bad)}.` : ''].filter(Boolean).join(' '), ds);
         };
-        const pool = all.filter((d) => CONTROLLABLE.has(d.category ?? '') && !boilerIds.has(d.ieee_address));
+        const pool = all.filter((d) => CONTROLLABLE.has(d.category ?? '') && !boilerIds.has(d.ieee_address) && !isDinRelay(d));
+        // Zablokowane (piec, DIN) biorą udział w dopasowaniu nazwy, żeby „wyłącz stycznik w kanciapie”
+        // odmówiło, a nie wyłączyło innego urządzenia z tego pomieszczenia
+        const locked = all.filter((d) => CONTROLLABLE.has(d.category ?? '') && this.lockReason(d));
+        const refuse = (ds: Device[]) => done(false, ds.map((d) => `${d.friendly_name}: ${this.lockReason(d)}`).join('. ') + '.', []);
         if (intent.all) {
           if (!intent.target.length) return done(false, 'Powiedz, w którym pomieszczeniu, np. wyłącz wszystko w salonie.');
           const { best, unmatched } = this.resolve(pool, intent.target, intent.types);
-          if (unmatched || !best.length) return notFound(intent.target);
+          if (unmatched || !best.length) {
+            const l = this.resolve(locked, intent.target, intent.types);
+            return !l.unmatched && l.best.length ? refuse(l.best) : notFound(intent.target);
+          }
           return switchAll(best);
         }
         if (!intent.target.length && !intent.types.length) return notFound([]);
@@ -372,8 +398,11 @@ export class VoiceService {
           const pool2 = autos.filter((a) => !room || VoiceService.sameRoom(a.room, room));
           if (words.length && VoiceService.byName(pool2, words).length && this.resolve(pool, words, []).unmatched) return this.runScene(intent.target, done);
         }
-        const { best, unmatched } = this.resolve(pool, intent.target, intent.types, nums);
-        if (unmatched || !best.length) return notFound(intent.target);
+        const { best: best0, unmatched } = this.resolve([...pool, ...locked], intent.target, intent.types, nums);
+        if (unmatched || !best0.length) return notFound(intent.target);
+        const lockedHit = best0.filter((d) => this.lockReason(d));
+        if (lockedHit.length && lockedHit.length === best0.length) return refuse(lockedHit);
+        const best = best0.filter((d) => !this.lockReason(d));
         if (best.length > 1) {
           // „wyłącz światło w salonie” przy kilku światłach w salonie: wszystkie
           if (intent.types.length) {
@@ -408,17 +437,14 @@ export class VoiceService {
           if (best.length === 1) {
             const d = best[0];
             const managed = c && c.trvIds.includes(d.ieee_address) && (c.syncTrvSetpoints || !!c.trvSchedules?.[d.ieee_address]);
-            if (managed) return done(false, `${d.friendly_name} jest sterowany harmonogramem „${c!.name}”. Powiedz: ustaw ogrzewanie na ${DEG(v)}, żeby zmienić temperaturę dla całego domu.`, [d]);
-            const res = await this.deps.send(d, { current_heating_setpoint: Math.round(v * 2) / 2 });
+            if (managed) return done(false, `${d.friendly_name} jest sterowany harmonogramem „${c!.name}”. Temperaturę dla całego domu zmienisz w panelu.`, [d]);
+            const res = await this.send(d, { current_heating_setpoint: Math.round(v * 2) / 2 });
             return done(res.success, res.success ? `Ustawiam ${d.friendly_name} na ${DEG(v)}.` : `${d.friendly_name}: ${res.message}`, [d]);
           }
           if (best.length > 1) return ambiguous(best);
         }
-        if (!c) return done(false, 'Nie ma skonfigurowanego sterowania piecem.');
-        const v2 = sanitizeController({ ...c, mode: 'manual', manualTemp: Math.round(v * 2) / 2, vacationUntil: null }, c);
-        if (!v2.ok) return done(false, v2.error);
-        await this.deps.heating.update(c.id, v2.value);
-        return done(true, `Ustawiam ogrzewanie na ${DEG(v)} w trybie ręcznym. Powiedz „tryb automatyczny”, żeby wrócić do harmonogramu.`);
+        // Ogrzewanie całego domu (piec): głosem tylko boost
+        return done(false, BOILER_LOCKED);
       }
 
       case 'adjust_temp': {
@@ -431,12 +457,8 @@ export class VoiceService {
           if (best.length === 1 && typeof best[0].current_heating_setpoint === 'number') base = best[0].current_heating_setpoint;
           if (!best.length) return notFound(intent.target);
         }
-        if (base === null) {
-          const c = this.heatingController();
-          const s = c && this.deps.heating.statuses().find((x) => x.id === c.id);
-          base = s?.targetTemp ?? (c?.mode === 'manual' ? c.manualTemp : null) ?? null;
-          if (base === null) return done(false, c ? 'Nie znam teraz zadanej temperatury. Powiedz np. ustaw ogrzewanie na 21 stopni.' : 'Nie ma skonfigurowanego sterowania piecem.');
-        }
+        // Bez pomieszczenia to ogrzewanie całego domu (piec): głosem tylko boost
+        if (base === null) return done(false, intent.delta > 0 ? `${BOILER_LOCKED.split(':')[0]}. Powiedz „włącz boost”, żeby na chwilę ogrzać dom.` : BOILER_LOCKED);
         const value = Math.min(30, Math.max(5, Math.round((base + intent.delta) * 2) / 2));
         return this.run({ kind: 'set_temp', value, target: intent.target, types: intent.types }, text);
       }
@@ -461,24 +483,12 @@ export class VoiceService {
         return done(true, intent.on ? `Włączam boost: plus ${DEG(c.boostDelta)} na ${c.boostMinutes} minut.` : 'Wyłączam boost.');
       }
 
-      case 'heating_mode': {
-        const c = this.heatingController();
-        if (!c) return done(false, 'Nie ma skonfigurowanego sterowania piecem.');
-        await this.deps.heating.update(c.id, { ...c, mode: intent.mode, vacationUntil: null });
-        return done(true, intent.mode === 'auto' ? 'Ogrzewanie wraca do harmonogramu.' : 'Wyłączam ogrzewanie. Ochrona przed zamarzaniem nadal działa.');
-      }
+      // Piec: głosem tylko boost — tryb ogrzewania i tryb kominka tylko w panelu
+      case 'heating_mode':
+        return done(false, BOILER_LOCKED);
 
-      case 'fireplace': {
-        if (!intent.on) {
-          if (!this.deps.heating.fireplaceActive()) return done(true, 'Tryb kominka nie jest włączony.');
-          await this.deps.heating.stopFireplace();
-          return done(true, 'Wyłączam tryb kominka, głowice wracają do poprzednich ustawień.');
-        }
-        const temp = intent.temp ?? 22;
-        const hours = Math.min(12, Math.max(0.5, intent.hours ?? 3));
-        await this.deps.heating.startFireplace({ temp, minutes: Math.round(hours * 60) });
-        return done(true, `Włączam tryb kominka: ${DEG(temp)} na ${String(hours).replace('.', ',')} ${hours === 1 ? 'godzinę' : hours < 5 && Number.isInteger(hours) ? 'godziny' : 'godzin'}.`);
-      }
+      case 'fireplace':
+        return done(false, 'Tryb kominka włączysz w panelu. ' + BOILER_LOCKED.split('. ')[0] + '.');
 
       case 'query_heating': {
         const c = this.heatingController();
@@ -560,7 +570,7 @@ export class VoiceService {
       case 'lights_all': {
         const lights = this.lights();
         const need = lights.filter((d) => isOn(d) !== intent.on);
-        const res = await Promise.all(need.map((d) => this.deps.send(d, { state: intent.on ? 'ON' : 'OFF' }).then((x) => ({ d, x }))));
+        const res = await Promise.all(need.map((d) => this.send(d, { state: intent.on ? 'ON' : 'OFF' }).then((x) => ({ d, x }))));
         const bad = res.filter((x) => !x.x.success).map((x) => x.d.friendly_name);
         const magic = intent.magic ? (intent.on ? 'Lumos maxima! ' : 'Nox. ') : '';
         if (!need.length) return done(true, `${magic}Wszystkie światła już są ${intent.on ? 'zapalone' : 'zgaszone'}.`, lights);
@@ -684,7 +694,7 @@ export class VoiceService {
           : intent.op === 'unmute' ? { tv_muted: false }
           : intent.op === 'set' ? { tv_volume: Math.max(0, Math.min(100, intent.value ?? 10)) }
           : { tv_volume_step: (intent.op === 'up' ? 1 : -1) * Math.min(10, intent.value ?? 3) };
-        const res = await this.deps.send(d, cmd);
+        const res = await this.send(d, cmd);
         return done(res.success, res.success ? `${d.friendly_name}: ${res.message}.` : `${d.friendly_name}: ${res.message}`, [d]);
       }
     }
@@ -1028,7 +1038,7 @@ export class VoiceService {
       }
       const inRoom = (d: Device) => VoiceService.sameRoom(d.room, room);
       const targets = [...this.lights(), ...all.filter((d) => d.category === 'tv')].filter((d) => inRoom(d) && isOn(d));
-      const res = await Promise.all(targets.map((d) => this.deps.send(d, { state: 'OFF' }).then((x) => ({ d, x }))));
+      const res = await Promise.all(targets.map((d) => this.send(d, { state: 'OFF' }).then((x) => ({ d, x }))));
       const okN = res.filter((x) => x.x.success).map((x) => x.d.friendly_name);
       const bad = res.filter((x) => !x.x.success).map((x) => x.d.friendly_name);
       const body = okN.length ? `Wyłączam w pomieszczeniu ${room}: ${list(okN)}.` : `W pomieszczeniu ${room} światła i telewizory już są wyłączone.`;
@@ -1049,7 +1059,7 @@ export class VoiceService {
     };
     const switchOff = async () => {
       const targets = [...this.lights(), ...all.filter((d) => d.category === 'tv')].filter(isOn);
-      const res = await Promise.all(targets.map((d) => this.deps.send(d, { state: 'OFF' }).then((x) => ({ d, x }))));
+      const res = await Promise.all(targets.map((d) => this.send(d, { state: 'OFF' }).then((x) => ({ d, x }))));
       const okN = res.filter((x) => x.x.success).map((x) => x.d.friendly_name);
       const bad = res.filter((x) => !x.x.success).map((x) => x.d.friendly_name);
       if (okN.length) parts.push(`Wyłączam: ${list(okN)}.`);
@@ -1139,7 +1149,7 @@ export class VoiceService {
     }
     const d = pick[0];
     const cmd: Record<string, unknown> = intent.op === 'open' ? { state: 'ON', ...(intent.seconds ? { on_time: Math.min(86400, intent.seconds) } : {}) } : { state: 'OFF' };
-    const r = await this.deps.send(d, cmd);
+    const r = await this.send(d, cmd);
     if (!r.success) return done(false, `${d.friendly_name}: ${r.message}`, [d]);
     return done(true, intent.op === 'open' ? `Otwieram ${d.friendly_name}${intent.seconds ? ` na ${formatDuration(intent.seconds)}` : ''}.` : `Zamykam ${d.friendly_name}.`, [d]);
   }
@@ -1203,7 +1213,7 @@ export class VoiceService {
     const d = cands[0];
 
     const send = async (cmd: Record<string, unknown>) => {
-      const r = await this.deps.send(d, cmd);
+      const r = await this.send(d, cmd);
       if (!r.success) throw new Error(`${d.friendly_name}: ${r.message}`);
       return r;
     };
@@ -1215,7 +1225,7 @@ export class VoiceService {
           await send({ state: 'ON' });
           // Telewizor potrzebuje chwili po włączeniu
           void new Promise((r) => setTimeout(r, this.deps.tvWakeMs ?? 6000))
-            .then(() => this.deps.send(d, { tv_app: app.id }))
+            .then(() => this.send(d, { tv_app: app.id }))
             .then((r) => (r.success ? undefined : this.deps.audit(`${d.friendly_name}: ${app.title} — ${r.message}`)))
             .catch(() => undefined);
           return done(true, `Włączam ${d.friendly_name} i uruchamiam ${app.title}.`, [d]);
@@ -1313,7 +1323,7 @@ export class VoiceService {
   }
 
   private async power(d: Device, on: boolean, done: (ok: boolean, reply: string, devices?: Device[]) => VoiceReply): Promise<VoiceReply> {
-    const res = await this.deps.send(d, { state: on ? 'ON' : 'OFF' });
+    const res = await this.send(d, { state: on ? 'ON' : 'OFF' });
     return done(res.success, res.success ? `${on ? 'Włączam' : 'Wyłączam'} ${d.friendly_name}.` : `${d.friendly_name}: ${res.message}`, [d]);
   }
 }

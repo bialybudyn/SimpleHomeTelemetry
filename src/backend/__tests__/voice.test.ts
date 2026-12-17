@@ -10,6 +10,8 @@ const dev = (id: string, name: string, category: Device['category'], extra: Reco
 
 const DEVICES: Device[] = [
   dev('salon', 'Salon', 'switch', { state: 'OFF', room: 'Salon' }),
+  dev('din', 'Kanciapa Stycznik', 'plug', { state: 'ON', room: 'Kanciapa', model: 'BASIC-ZB1GSP' }),
+  dev('gk', 'Gniazdko Kanciapa', 'plug', { state: 'ON', room: 'Kanciapa' }),
   dev('sled', 'Salon LED', 'switch', { state: 'OFF', room: 'Salon' }),
   dev('jadalnia', 'Jadalnia', 'switch', { state: 'ON' }),
   dev('lazienka', 'Łazienka Góra', 'switch', { state: 'OFF' }),
@@ -279,10 +281,12 @@ describe('VoiceService', () => {
     expect(r2.reply).toMatch(/harmonogramem/);
   });
 
-  it('„zimno mi” podnosi ogrzewanie domu o stopień (21 → 22)', async () => {
+  it('„zimno mi” nie zmienia ogrzewania domu (piec głosem tylko boost) — podpowiada boost', async () => {
     const { voice, update } = setup();
-    await voice.handle('zimno mi');
-    expect(update).toHaveBeenCalledWith('h1', expect.objectContaining({ mode: 'manual', manualTemp: 22 }));
+    const r = await voice.handle('zimno mi');
+    expect(r.ok).toBe(false);
+    expect(r.reply).toMatch(/boost/);
+    expect(update).not.toHaveBeenCalled();
   });
 
   it('która godzina', async () => {
@@ -358,18 +362,44 @@ describe('VoiceService', () => {
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ ieee_address: 'tvs' }), { state: 'OFF' });
   });
 
-  it('przekaźnik pieca nie jest przełączany jak światło', async () => {
+  it('piec: głosem tylko boost — bez wyłączania, trybów i przełączania przekaźnika', async () => {
     const { voice, send, update } = setup();
-    await voice.handle('wyłącz piec');
+    for (const said of ['wyłącz piec', 'zgaś piec', 'włącz ogrzewanie', 'tryb automatyczny', 'wyłącz ogrzewanie']) {
+      const r = await voice.handle(said);
+      expect(r.ok, said).toBe(false);
+      expect(r.reply, said).toMatch(/tylko przez boost/);
+    }
     expect(send).not.toHaveBeenCalled();
-    expect(update).toHaveBeenCalledWith('h1', expect.objectContaining({ mode: 'off' }));
+    expect(update).not.toHaveBeenCalled();
+    expect((await voice.handle('włącz boost')).ok).toBe(true);
+    expect(update).toHaveBeenLastCalledWith('h1', expect.objectContaining({ boostUntil: expect.any(String) }));
+    expect((await voice.handle('wyłącz boost')).ok).toBe(true);
+    expect(update).toHaveBeenLastCalledWith('h1', expect.objectContaining({ boostUntil: null }));
   });
 
-  it('ogrzewanie na 21,5 → tryb ręczny; głowica z harmonogramem odmawia', async () => {
+  it('przekaźnik DIN: głos go nie przełącza i nie myli z innym urządzeniem w pomieszczeniu', async () => {
+    const { voice, send } = setup();
+    for (const said of ['wyłącz stycznik w kanciapie', 'wyłącz stycznik', 'włącz kanciapa stycznik']) {
+      const r = await voice.handle(said);
+      expect(r.ok, said).toBe(false);
+      expect(r.reply, said).toMatch(/szynie DIN/);
+    }
+    expect(send).not.toHaveBeenCalled();
+    // „wyłącz wszystko w kanciapie” pomija stycznik
+    await voice.handle('wyłącz wszystko w kanciapie');
+    expect(send.mock.calls.map((c) => c[0].ieee_address)).toEqual(['gk']);
+    // nawet lumos / nox go nie ruszają
+    send.mockClear();
+    await voice.handle('nox');
+    expect(send.mock.calls.map((c) => c[0].ieee_address)).not.toContain('din');
+  });
+
+  it('ogrzewanie domu na 21,5 → odmowa (tylko boost); głowica z harmonogramem odmawia', async () => {
     const { voice, update, send } = setup();
     const r = await voice.handle('ustaw ogrzewanie na dwadzieścia jeden i pół');
-    expect(r.ok).toBe(true);
-    expect(update).toHaveBeenCalledWith('h1', expect.objectContaining({ mode: 'manual', manualTemp: 21.5 }));
+    expect(r.ok).toBe(false);
+    expect(r.reply).toMatch(/tylko przez boost/);
+    expect(update).not.toHaveBeenCalled();
     const r2 = await voice.handle('ustaw temperaturę w sypialni na dwadzieścia');
     expect(r2.ok).toBe(false);
     expect(r2.reply).toContain('Ferro');
@@ -387,8 +417,9 @@ describe('VoiceService', () => {
 
   it('kominek i automatyzacja', async () => {
     const { voice, startFireplace, runAutomation } = setup();
-    await voice.handle('włącz kominek na dwie godziny');
-    expect(startFireplace).toHaveBeenCalledWith({ temp: 22, minutes: 120 });
+    const r = await voice.handle('włącz kominek na dwie godziny');
+    expect(r.ok).toBe(false);
+    expect(startFireplace).not.toHaveBeenCalled();
     await voice.handle('uruchom automatyzację dobranoc');
     expect(runAutomation).toHaveBeenCalledWith('a1');
   });
