@@ -20,9 +20,11 @@ interface VoiceResponse {
 
 type State = 'idle' | 'listening' | 'thinking';
 
+type ListenState = 'off' | 'starting' | 'listening' | 'error';
+
 interface CameraListenSettings {
   enabled: boolean;
-  camera_id: string | null;
+  camera_ids: string[];
   reply_tv: boolean;
   sensitivity: 'low' | 'normal' | 'high';
 }
@@ -30,11 +32,11 @@ interface CameraListenSettings {
 interface CameraListenInfo {
   settings: CameraListenSettings;
   status: {
-    state: 'off' | 'starting' | 'listening' | 'error';
-    camera: string | null;
+    state: ListenState;
     message: string | null;
+    cameras: { id: string; name: string; state: ListenState; message: string | null; last_wake: number | null }[];
     last_wake: number | null;
-    history: { at: number; heard: string; reply: string; ok: boolean }[];
+    history: { at: number; camera?: string; heard: string; reply: string; ok: boolean }[];
   };
   cameras: { id: string; name: string; enabled: boolean; audio?: boolean | null }[];
 }
@@ -134,23 +136,32 @@ const ROOM_WORDS = [
               <div class="flex items-start gap-2 rounded-lg px-3 py-2 border"
                 [class]="c.status.state === 'listening' ? 'border-emerald-700/60 bg-emerald-950/40 text-emerald-200' : c.status.state === 'error' ? 'border-rose-700/60 bg-rose-950/40 text-rose-200' : 'border-slate-700 bg-slate-950/60 text-slate-300'">
                 <mat-icon class="!text-lg !w-5 !h-5 shrink-0">{{ c.status.state === 'listening' ? 'hearing' : c.status.state === 'error' ? 'error' : c.status.state === 'starting' ? 'hourglass_top' : 'hearing_disabled' }}</mat-icon>
-                <div class="text-xs">
-                  <div class="font-semibold">{{ c.status.state === 'listening' ? 'Słucham w kamerze ' + c.status.camera : c.status.state === 'starting' ? 'Uruchamiam…' : c.status.state === 'error' ? 'Problem z nasłuchem' : 'Nasłuch wyłączony' }}</div>
+                <div class="text-xs space-y-0.5 min-w-0">
+                  <div class="font-semibold">{{ c.status.state === 'listening' ? 'Słucham' : c.status.state === 'starting' ? 'Uruchamiam…' : c.status.state === 'error' ? 'Problem z nasłuchem' : 'Nasłuch wyłączony' }}</div>
                   @if (c.status.message) { <div class="opacity-80">{{ c.status.message }}</div> }
+                  @for (k of c.status.cameras; track k.id) {
+                    <div class="flex items-baseline gap-1.5">
+                      <span class="inline-block w-2 h-2 rounded-full shrink-0" [class]="k.state === 'listening' ? 'bg-emerald-400' : k.state === 'error' ? 'bg-rose-400' : k.state === 'starting' ? 'bg-amber-400' : 'bg-slate-500'"></span>
+                      <span><b>{{ k.name }}</b>: {{ k.state === 'listening' ? 'słucha' : k.state === 'starting' ? 'uruchamiam' : k.state === 'error' ? 'błąd' : 'nie słucha' }}@if (k.message) { — {{ k.message }} }</span>
+                    </div>
+                  }
                   @if (c.status.last_wake) { <div class="opacity-70">Ostatnie „hej dom”: {{ timeOf(c.status.last_wake) }}</div> }
                 </div>
               </div>
               <label class="flex items-center gap-2 cursor-pointer select-none text-slate-200">
                 <input type="checkbox" class="accent-cyan-500" [checked]="camForm().enabled" (change)="patchCam({ enabled: $any($event.target).checked })" /> Słuchaj „hej dom”
               </label>
-              <div class="flex items-center gap-2">
-                <select class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-slate-200" (change)="patchCam({ camera_id: $any($event.target).value || null })" aria-label="Kamera">
-                  <option value="" [selected]="!camForm().camera_id">— wybierz kamerę —</option>
-                  @for (k of c.cameras; track k.id) {
-                    <option [value]="k.id" [selected]="k.id === camForm().camera_id">{{ k.name }}{{ k.audio === true ? ' · mikrofon' : k.audio === false ? ' · bez dźwięku' : '' }}</option>
-                  }
-                </select>
-                <button type="button" (click)="loadCamera(true)" [disabled]="probing()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs cursor-pointer whitespace-nowrap">{{ probing() ? 'Sprawdzam…' : 'Sprawdź mikrofony' }}</button>
+              <div class="space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs text-slate-400">Kamery, które słuchają</span>
+                  <button type="button" (click)="loadCamera(true)" [disabled]="probing()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs cursor-pointer whitespace-nowrap">{{ probing() ? 'Sprawdzam…' : 'Sprawdź mikrofony' }}</button>
+                </div>
+                @for (k of c.cameras; track k.id) {
+                  <label class="flex items-center gap-2 cursor-pointer select-none text-slate-200 pl-1">
+                    <input type="checkbox" class="accent-cyan-500" [checked]="camForm().camera_ids.includes(k.id)" (change)="toggleCam(k.id, $any($event.target).checked)" />
+                    {{ k.name }}<span class="text-xs" [class]="k.audio === true ? 'text-emerald-400/80' : 'text-slate-500'">{{ k.audio === true ? '· mikrofon' : k.audio === false ? '· bez dźwięku' : '' }}</span>
+                  </label>
+                }
               </div>
               <div class="flex items-center gap-2 text-xs text-slate-400">
                 <span>Czułość</span>
@@ -171,13 +182,13 @@ const ROOM_WORDS = [
                   <div class="text-[11px] uppercase tracking-wide text-slate-500">Ostatnie polecenia</div>
                   @for (h of c.status.history; track h.at) {
                     <div class="text-xs">
-                      <span class="text-slate-500">{{ timeOf(h.at) }}</span> <span class="text-slate-200">„{{ h.heard }}”</span>
+                      <span class="text-slate-500">{{ timeOf(h.at) }}@if (h.camera && c.status.cameras.length > 1) { · {{ h.camera }} }</span> <span class="text-slate-200">„{{ h.heard }}”</span>
                       <div [class]="h.ok ? 'text-emerald-300/90' : 'text-amber-300/90'">{{ h.reply }}</div>
                     </div>
                   }
                 </div>
               }
-              <p class="text-[11px] text-slate-500">Z kamery nie wyłączam przekaźników na szynie DIN. Jeśli kamera jest przy drzwiach lub na zewnątrz, pamiętaj, że polecenie może wydać każdy, kogo słyszy.</p>
+              <p class="text-[11px] text-slate-500">Głosem nie przełączam przekaźników na szynie DIN ani pieca (tylko boost). Gdy obie kamery usłyszą to samo polecenie, wykonuję je raz. Jeśli kamera jest przy drzwiach lub na zewnątrz, pamiętaj, że polecenie może wydać każdy, kogo słyszy.</p>
             } @else {
               <p class="text-xs text-slate-500">Wczytuję…</p>
             }
@@ -468,7 +479,7 @@ export class VoiceControl {
 
   // ── Nasłuch „hej dom” w kamerze ──
   readonly cam = signal<CameraListenInfo | null>(null);
-  readonly camForm = signal<CameraListenSettings>({ enabled: false, camera_id: null, reply_tv: false, sensitivity: 'normal' });
+  readonly camForm = signal<CameraListenSettings>({ enabled: false, camera_ids: [], reply_tv: false, sensitivity: 'normal' });
   readonly probing = signal(false);
   readonly savingCam = signal(false);
   private camPoll: ReturnType<typeof setInterval> | null = null;
@@ -496,12 +507,16 @@ export class VoiceControl {
       // Wynik sprawdzenia mikrofonów zostaje przy odświeżaniu stanu
       if (prev && !probe) r.cameras = r.cameras.map((k) => ({ ...k, audio: k.audio ?? prev.cameras.find((p) => p.id === k.id)?.audio }));
       this.cam.set(r);
-      if (resetForm || !prev) this.camForm.set({ ...r.settings });
+      if (resetForm || !prev) this.camForm.set({ ...r.settings, camera_ids: [...(r.settings.camera_ids ?? [])] });
     } catch (e) {
       this.error.set(e instanceof HttpErrorResponse ? (e.error?.message ?? e.message) : String(e));
     } finally {
       this.probing.set(false);
     }
+  }
+
+  toggleCam(id: string, on: boolean): void {
+    this.camForm.update((f) => ({ ...f, camera_ids: on ? [...new Set([...f.camera_ids, id])] : f.camera_ids.filter((x) => x !== id) }));
   }
 
   patchCam(p: Partial<CameraListenSettings>): void {

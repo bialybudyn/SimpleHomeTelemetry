@@ -31,7 +31,7 @@ import { StormWatch } from './weather/storm';
 import { join } from 'node:path';
 import { AccountStore } from './accounts';
 import { SpeechRecognizer } from './voice/stt';
-import { CAMERA_LISTEN_KEY, CameraListener, DEFAULT_CAMERA_LISTEN, type CameraListenSettings } from './voice/camera-listener';
+import { CAMERA_LISTEN_KEY, CameraListener, loadCameraListen } from './voice/camera-listener';
 import { VoiceService } from './voice/service';
 import { fetchHomeForecast } from './voice/forecast';
 import type { VoiceTimer } from './voice/timers';
@@ -292,7 +292,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
 
   // Nasłuch „hej dom” przez mikrofon kamery
   const cameraListener = new CameraListener({
-    getSettings: () => ({ ...DEFAULT_CAMERA_LISTEN, ...db.getSetting<Partial<CameraListenSettings>>(CAMERA_LISTEN_KEY, {}) }),
+    getSettings: () => loadCameraListen(db.getSetting<unknown>(CAMERA_LISTEN_KEY, {})),
     saveSettings: (s) => db.setSetting(CAMERA_LISTEN_KEY, s),
     cameras: () => cctv.configsWithSecrets(),
     isActive: (cam) => cctv.isActive(cam),

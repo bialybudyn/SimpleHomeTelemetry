@@ -19,28 +19,44 @@ export type Sensitivity = 'low' | 'normal' | 'high';
 
 export interface CameraListenSettings {
   enabled: boolean;
-  camera_id: string | null;
+  /** Kamery z mikrofonem — każda słucha osobno. */
+  camera_ids: string[];
   /** Odpowiedź głosem na telewizorach z ustawień komunikatów. */
   reply_tv: boolean;
   sensitivity: Sensitivity;
 }
 
-export const DEFAULT_CAMERA_LISTEN: CameraListenSettings = { enabled: false, camera_id: null, reply_tv: false, sensitivity: 'normal' };
+export const DEFAULT_CAMERA_LISTEN: CameraListenSettings = { enabled: false, camera_ids: [], reply_tv: false, sensitivity: 'normal' };
+
+/** Najwięcej kamer naraz — każda to osobny model mowy w pamięci (~220 MB). */
+export const MAX_LISTEN_CAMERAS = 4;
 
 /** Najmniejsza pewność modelu dla słów „hej” i „dom”. */
 export const WAKE_CONF: Record<Sensitivity, number> = { low: 0.9, normal: 0.75, high: 0.55 };
 
+function cameraIds(v: unknown): string[] {
+  const list = Array.isArray(v) ? v : typeof v === 'string' ? [v] : [];
+  const ids = list.filter((x): x is string => typeof x === 'string').map((x) => x.trim().slice(0, 64)).filter(Boolean);
+  return [...new Set(ids)].slice(0, MAX_LISTEN_CAMERAS);
+}
+
 export function sanitizeCameraListen(input: unknown, cur: CameraListenSettings): CameraListenSettings {
   const o = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
-  const out = { ...cur };
+  const out = { ...cur, camera_ids: [...cur.camera_ids] };
   if ('enabled' in o) out.enabled = o['enabled'] === true;
-  if ('camera_id' in o) out.camera_id = typeof o['camera_id'] === 'string' && o['camera_id'].trim() ? o['camera_id'].trim().slice(0, 64) : null;
+  if ('camera_ids' in o) out.camera_ids = cameraIds(o['camera_ids']);
+  else if ('camera_id' in o) out.camera_ids = cameraIds(o['camera_id']); // stary zapis: jedna kamera
   if ('reply_tv' in o) out.reply_tv = o['reply_tv'] === true;
   if ('sensitivity' in o) {
     const s = o['sensitivity'];
     if (s === 'low' || s === 'normal' || s === 'high') out.sensitivity = s;
   }
   return out;
+}
+
+/** Ustawienia z bazy, także w starym kształcie `{camera_id}`. */
+export function loadCameraListen(stored: unknown): CameraListenSettings {
+  return sanitizeCameraListen(stored, DEFAULT_CAMERA_LISTEN);
 }
 
 /** Usuwa „hej dom” (i wszystko przed nim) z początku rozpoznania. */
@@ -52,6 +68,8 @@ export function stripWake(text: string): string {
 
 export interface HeardEntry {
   at: number;
+  /** Kamera, która usłyszała polecenie. */
+  camera: string;
   heard: string;
   reply: string;
   ok: boolean;
@@ -59,13 +77,38 @@ export interface HeardEntry {
 
 export type ListenState = 'off' | 'starting' | 'listening' | 'error';
 
-export interface ListenStatus {
+export interface CameraListenStatus {
+  id: string;
+  name: string;
   state: ListenState;
-  camera: string | null;
   message: string | null;
-  /** Ostatnie „hej dom” (ms), nawet bez polecenia. */
+  last_wake: number | null;
+}
+
+export interface ListenStatus {
+  /** Podsumowanie: listening, gdy słucha choć jedna kamera. */
+  state: ListenState;
+  /** Komunikat wspólny (np. brak Vosk, brak wybranej kamery). */
+  message: string | null;
+  cameras: CameraListenStatus[];
+  /** Ostatnie „hej dom” (ms) w dowolnej kamerze, nawet bez polecenia. */
   last_wake: number | null;
   history: HeardEntry[];
+}
+
+/** Słowa polecenia bez „hej dom” — do porównania, czy dwie kamery usłyszały to samo. */
+function wordsOf(text: string): Set<string> {
+  return new Set(text.toLowerCase().split(/\s+/).filter((w) => w.length > 1));
+}
+
+/** Podobne polecenia (połowa wspólnych słów) — ta sama wypowiedź usłyszana przez dwie kamery. */
+export function samePhrase(a: string, b: string): boolean {
+  const x = wordsOf(a);
+  const y = wordsOf(b);
+  if (!x.size || !y.size) return a.trim() === b.trim();
+  let common = 0;
+  for (const w of x) if (y.has(w)) common++;
+  return common / new Set([...x, ...y]).size >= 0.5;
 }
 
 /**
@@ -192,25 +235,201 @@ export interface CameraListenerDeps {
 const HISTORY = 15;
 const STALL_MS = 30_000;
 const GRAMMAR_REFRESH_MS = 5 * 60_000;
+/** To samo polecenie z innej kamery w tym czasie = ta sama wypowiedź, nie wykonujemy drugi raz. */
+export const DUPLICATE_MS = 5_000;
 
-export class CameraListener {
+interface ChannelHost {
+  deps: CameraListenerDeps;
+  spawnFn: (cmd: string, args: string[]) => ChildProcess;
+  now: () => number;
+  sensitivity: () => Sensitivity;
+  onWake: (ch: Channel) => void;
+  onCommand: (ch: Channel, text: string, free: string) => void;
+}
+
+/** Nasłuch jednej kamery: własny ffmpeg i własny proces Vosk. */
+class Channel {
   private ffmpeg: ChildProcess | null = null;
   private worker: ChildProcess | null = null;
-  private runningFor: string | null = null;
-  private status: ListenStatus = { state: 'off', camera: null, message: null, last_wake: null, history: [] };
-  private tick: ReturnType<typeof setInterval> | null = null;
   private lastAudio = 0;
   private lastGrammar = '';
   private grammarAt = 0;
   private retryAt = 0;
   private failures = 0;
+  status: CameraListenStatus;
+
+  constructor(
+    private readonly host: ChannelHost,
+    readonly id: string,
+    name: string,
+  ) {
+    this.status = { id, name, state: 'off', message: null, last_wake: null };
+  }
+
+  /** Co 15 s: start, zawieszenie, odświeżenie słownika. */
+  check(cam: CameraConfig): void {
+    this.status.name = cam.name;
+    const now = this.host.now();
+    if (this.worker) {
+      if (now - this.lastAudio > (this.status.state === 'listening' ? STALL_MS : 3 * STALL_MS)) {
+        this.fail('Kamera przestała przysyłać dźwięk — łączę ponownie.');
+        return;
+      }
+      if (now - this.grammarAt > GRAMMAR_REFRESH_MS) void this.pushGrammar();
+      return;
+    }
+    if (now < this.retryAt) return;
+    this.launch(cam);
+  }
+
+  off(message: string | null, state: ListenState = 'off'): void {
+    this.stop();
+    this.setState(state, message);
+  }
+
+  /** Od zera (np. po zmianie ustawień). */
+  reset(): void {
+    this.stop();
+    this.failures = 0;
+    this.retryAt = 0;
+  }
+
+  stop(): void {
+    const ff = this.ffmpeg;
+    const w = this.worker;
+    this.ffmpeg = null;
+    this.worker = null;
+    ff?.kill('SIGKILL');
+    w?.kill();
+  }
+
+  private setState(state: ListenState, message: string | null): void {
+    this.status = { ...this.status, state, message };
+  }
+
+  private fail(message: string): void {
+    this.stop();
+    this.failures++;
+    this.retryAt = this.host.now() + Math.min(300_000, 10_000 * 2 ** Math.min(this.failures - 1, 5));
+    this.setState('error', message);
+  }
+
+  private launch(cam: CameraConfig): void {
+    const { deps } = this.host;
+    if (!existsSync(deps.modelDir)) {
+      this.setState('error', 'Brak modelu mowy na serwerze.');
+      return;
+    }
+    const url = cam.url;
+    this.lastAudio = this.host.now();
+    this.lastGrammar = '';
+    this.setState('starting', 'Ładuję model mowy i łączę z kamerą…');
+
+    const worker = this.host.spawnFn(deps.python, ['-I', '-c', WORKER, deps.modelDir, deps.libDir, String(WAKE_CONF[this.host.sensitivity()])]);
+    this.worker = worker;
+    let werr = '';
+    worker.stderr?.on('data', (d: Buffer) => (werr = (werr + d.toString()).slice(-500)));
+    worker.stdin?.on('error', () => undefined);
+    worker.on('error', (e) => this.worker === worker && this.fail(`Nie mogę uruchomić rozpoznawania mowy: ${e.message}`));
+    worker.on('close', (code) => {
+      if (this.worker !== worker) return;
+      this.fail(`Rozpoznawanie mowy zakończyło się (kod ${code}). ${werr.trim().split('\n').pop() ?? ''}`.trim());
+    });
+    createInterface({ input: worker.stdout! }).on('line', (line) => {
+      let msg: { ready?: boolean; wake?: boolean; command?: string; free?: string };
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (this.worker !== worker) return;
+      if (msg.ready) {
+        void this.pushGrammar().then(() => this.startAudio(url, worker));
+      } else if (msg.wake) {
+        this.status.last_wake = this.host.now();
+        this.host.onWake(this);
+      } else if (typeof msg.command === 'string') {
+        this.host.onCommand(this, msg.command, msg.free ?? '');
+      }
+    });
+  }
+
+  private startAudio(url: string, worker: ChildProcess): void {
+    if (this.worker !== worker) return;
+    const args = [
+      '-hide_banner', '-loglevel', 'error', '-nostdin',
+      ...(url.toLowerCase().startsWith('rtsp://') ? ['-rtsp_transport', 'tcp'] : []),
+      '-timeout', '10000000',
+      '-i', url,
+      '-vn', '-sn', '-dn',
+      '-ac', '1', '-ar', String(SAMPLE_RATE),
+      '-f', 's16le', 'pipe:1',
+    ];
+    const ff = this.host.spawnFn(this.host.deps.ffmpegPath || 'ffmpeg', args);
+    this.ffmpeg = ff;
+    let ferr = '';
+    ff.stderr?.on('data', (d: Buffer) => (ferr = (ferr + d.toString()).slice(-500)));
+    ff.stdin?.on('error', () => undefined);
+    ff.on('error', (e) => this.ffmpeg === ff && this.fail(`Nie mogę uruchomić ffmpeg: ${e.message}`));
+    ff.on('close', (code) => {
+      if (this.ffmpeg !== ff) return;
+      const tail = ferr.trim().split('\n').pop() ?? '';
+      const noAudio = /does not contain any stream|matches no streams|output file.*no.*stream/i.test(ferr);
+      console.warn(`[GŁOS/KAMERA] ${maskUrl(url)}: ffmpeg zakończony (kod ${code ?? 'sygnał'})${tail ? `: ${maskUrl(tail)}` : ''}`);
+      this.fail(noAudio ? 'Kamera nie przysyła dźwięku (włącz mikrofon w ustawieniach kamery).' : 'Połączenie z kamerą przerwane — łączę ponownie.');
+    });
+    ff.stdout!.on('data', (chunk: Buffer) => {
+      if (this.worker !== worker || !worker.stdin?.writable) return;
+      this.lastAudio = this.host.now();
+      if (this.status.state !== 'listening') {
+        this.failures = 0;
+        this.setState('listening', null);
+      }
+      const head = Buffer.alloc(5);
+      head.write('A', 0, 'latin1');
+      head.writeUInt32LE(chunk.length, 1);
+      worker.stdin.write(Buffer.concat([head, chunk]));
+    });
+  }
+
+  private async pushGrammar(): Promise<void> {
+    const w = this.worker;
+    if (!w?.stdin?.writable) return;
+    this.grammarAt = this.host.now();
+    const words = await this.host.deps.grammar().catch(() => [] as string[]);
+    const g = JSON.stringify([...new Set([...words, 'hej', 'dom'])]);
+    if (g === this.lastGrammar || this.worker !== w || !w.stdin?.writable) return;
+    this.lastGrammar = g;
+    const data = Buffer.from(g, 'utf8');
+    const head = Buffer.alloc(5);
+    head.write('G', 0, 'latin1');
+    head.writeUInt32LE(data.length, 1);
+    w.stdin.write(Buffer.concat([head, data]));
+  }
+}
+
+export class CameraListener {
+  private readonly channels = new Map<string, Channel>();
+  private message: string | null = null;
+  private lastWake: number | null = null;
+  private history: HeardEntry[] = [];
+  /** Ostatnio przyjęte polecenia — do wykrycia tej samej wypowiedzi z drugiej kamery. */
+  private recent: { at: number; camera: string; heard: string }[] = [];
+  private tick: ReturnType<typeof setInterval> | null = null;
   private busy = Promise.resolve();
-  private readonly spawnFn: (cmd: string, args: string[]) => ChildProcess;
+  private readonly host: ChannelHost;
   private readonly now: () => number;
 
   constructor(private readonly deps: CameraListenerDeps) {
-    this.spawnFn = deps.spawn ?? ((cmd, args) => spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env['PATH'] ?? '/usr/bin:/bin', PYTHONIOENCODING: 'utf-8' } }));
     this.now = deps.now ?? Date.now;
+    this.host = {
+      deps,
+      spawnFn: deps.spawn ?? ((cmd, args) => spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env['PATH'] ?? '/usr/bin:/bin', PYTHONIOENCODING: 'utf-8' } })),
+      now: this.now,
+      sensitivity: () => this.settings().sensitivity,
+      onWake: () => (this.lastWake = this.now()),
+      onCommand: (ch, text, free) => this.queueCommand(ch, text, free),
+    };
   }
 
   settings(): CameraListenSettings {
@@ -219,18 +438,25 @@ export class CameraListener {
 
   setSettings(input: unknown): CameraListenSettings {
     const s = sanitizeCameraListen(input, this.settings());
-    if (s.enabled && !s.camera_id) throw new Error('Wybierz kamerę z mikrofonem.');
-    if (s.camera_id && !this.deps.cameras().some((c) => c.id === s.camera_id)) throw new Error('Nie ma takiej kamery.');
+    if (s.enabled && !s.camera_ids.length) throw new Error('Wybierz kamerę z mikrofonem.');
+    if (s.camera_ids.some((id) => !this.deps.cameras().some((c) => c.id === id))) throw new Error('Nie ma takiej kamery.');
     this.deps.saveSettings(s);
-    this.stopProcesses();
-    this.failures = 0;
-    this.retryAt = 0;
+    for (const ch of this.channels.values()) ch.reset();
     this.check();
     return s;
   }
 
   info(): ListenStatus {
-    return { ...this.status, history: [...this.status.history] };
+    const cams = [...this.channels.values()].map((c) => ({ ...c.status }));
+    const states = cams.map((c) => c.state);
+    const state: ListenState = states.includes('listening')
+      ? 'listening'
+      : states.includes('error') || (this.message && this.settings().enabled)
+        ? 'error'
+        : states.includes('starting')
+          ? 'starting'
+          : 'off';
+    return { state, message: this.message, cameras: cams, last_wake: this.lastWake, history: [...this.history] };
   }
 
   start(): void {
@@ -243,161 +469,59 @@ export class CameraListener {
   stop(): void {
     if (this.tick) clearInterval(this.tick);
     this.tick = null;
-    this.stopProcesses();
+    for (const ch of this.channels.values()) ch.stop();
   }
 
-  /** Co 15 s: czy nasłuch ma działać (włączony, kamera włączona i w harmonogramie), zawieszenia, słownik. */
+  /** Co 15 s: które kamery mają słuchać (włączone i w harmonogramie), zawieszenia, słownik. */
   check(): void {
     const s = this.settings();
-    const cam = s.enabled && s.camera_id ? this.deps.cameras().find((c) => c.id === s.camera_id) : undefined;
-    const want = !!cam && cam.enabled !== false && this.deps.isActive(cam);
-    if (!want) {
-      this.stopProcesses();
-      this.setState('off', cam?.name ?? null, s.enabled ? (cam ? 'Kamera jest wyłączona albo poza harmonogramem.' : 'Nie ma wybranej kamery.') : null);
-      return;
-    }
-    if (!this.deps.sttAvailable()) {
-      this.stopProcesses();
-      this.setState('error', cam.name, 'Brak rozpoznawania mowy na serwerze (Vosk).');
-      return;
-    }
-    if (this.worker && this.runningFor === cam.id) {
-      if (this.now() - this.lastAudio > (this.status.state === 'listening' ? STALL_MS : 3 * STALL_MS)) {
-        this.fail(cam.name, 'Kamera przestała przysyłać dźwięk — łączę ponownie.');
-        return;
+    const ids = s.enabled ? s.camera_ids : [];
+    for (const [id, ch] of this.channels) {
+      if (!ids.includes(id)) {
+        ch.stop();
+        this.channels.delete(id);
       }
-      if (this.now() - this.grammarAt > GRAMMAR_REFRESH_MS) void this.pushGrammar();
-      return;
     }
-    if (this.now() < this.retryAt) return;
-    this.launch(cam);
-  }
-
-  private setState(state: ListenState, camera: string | null, message: string | null): void {
-    this.status = { ...this.status, state, camera, message };
-  }
-
-  private fail(camera: string, message: string): void {
-    this.stopProcesses();
-    this.failures++;
-    this.retryAt = this.now() + Math.min(300_000, 10_000 * 2 ** Math.min(this.failures - 1, 5));
-    this.setState('error', camera, message);
-  }
-
-  private launch(cam: CameraConfig): void {
-    if (!existsSync(this.deps.modelDir)) {
-      this.setState('error', cam.name, 'Brak modelu mowy na serwerze.');
-      return;
+    this.message = s.enabled && !ids.length ? 'Nie ma wybranej kamery.' : null;
+    const stt = this.deps.sttAvailable();
+    if (s.enabled && !stt) this.message = 'Brak rozpoznawania mowy na serwerze (Vosk).';
+    const all = this.deps.cameras();
+    for (const id of ids) {
+      const cam = all.find((c) => c.id === id);
+      let ch = this.channels.get(id);
+      if (!ch) {
+        ch = new Channel(this.host, id, cam?.name ?? 'usunięta kamera');
+        this.channels.set(id, ch);
+      }
+      if (!cam) ch.off('Tej kamery nie ma już w panelu.', 'error');
+      else if (cam.enabled === false || !this.deps.isActive(cam)) ch.off('Kamera jest wyłączona albo poza harmonogramem.');
+      else if (!stt) ch.off(null);
+      else ch.check(cam);
     }
-    const url = cam.url;
-    this.runningFor = cam.id;
-    this.lastAudio = this.now();
-    this.lastGrammar = '';
-    this.setState('starting', cam.name, 'Ładuję model mowy i łączę z kamerą…');
-
-    const worker = this.spawnFn(this.deps.python, ['-I', '-c', WORKER, this.deps.modelDir, this.deps.libDir, String(WAKE_CONF[this.settings().sensitivity])]);
-    this.worker = worker;
-    let werr = '';
-    worker.stderr?.on('data', (d: Buffer) => (werr = (werr + d.toString()).slice(-500)));
-    worker.stdin?.on('error', () => undefined);
-    worker.on('error', (e) => this.worker === worker && this.fail(cam.name, `Nie mogę uruchomić rozpoznawania mowy: ${e.message}`));
-    worker.on('close', (code) => {
-      if (this.worker !== worker) return;
-      this.fail(cam.name, `Rozpoznawanie mowy zakończyło się (kod ${code}). ${werr.trim().split('\n').pop() ?? ''}`.trim());
-    });
-    createInterface({ input: worker.stdout! }).on('line', (line) => {
-      let msg: { ready?: boolean; wake?: boolean; command?: string; free?: string };
-      try {
-        msg = JSON.parse(line);
-      } catch {
-        return;
-      }
-      if (this.worker !== worker) return;
-      if (msg.ready) {
-        void this.pushGrammar().then(() => this.startAudio(cam, url, worker));
-      } else if (msg.wake) {
-        this.status.last_wake = this.now();
-      } else if (typeof msg.command === 'string') {
-        this.busy = this.busy.then(() => this.onCommand(msg.command ?? '', msg.free ?? '')).catch(() => undefined);
-      }
-    });
   }
 
-  private startAudio(cam: CameraConfig, url: string, worker: ChildProcess): void {
-    if (this.worker !== worker) return;
-    const args = [
-      '-hide_banner', '-loglevel', 'error', '-nostdin',
-      ...(url.toLowerCase().startsWith('rtsp://') ? ['-rtsp_transport', 'tcp'] : []),
-      '-timeout', '10000000',
-      '-i', url,
-      '-vn', '-sn', '-dn',
-      '-ac', '1', '-ar', String(SAMPLE_RATE),
-      '-f', 's16le', 'pipe:1',
-    ];
-    const ff = this.spawnFn(this.deps.ffmpegPath || 'ffmpeg', args);
-    this.ffmpeg = ff;
-    let ferr = '';
-    ff.stderr?.on('data', (d: Buffer) => (ferr = (ferr + d.toString()).slice(-500)));
-    ff.stdin?.on('error', () => undefined);
-    ff.on('error', (e) => this.ffmpeg === ff && this.fail(cam.name, `Nie mogę uruchomić ffmpeg: ${e.message}`));
-    ff.on('close', (code) => {
-      if (this.ffmpeg !== ff) return;
-      const tail = ferr.trim().split('\n').pop() ?? '';
-      const noAudio = /does not contain any stream|matches no streams|output file.*no.*stream/i.test(ferr);
-      console.warn(`[GŁOS/KAMERA] ${maskUrl(url)}: ffmpeg zakończony (kod ${code ?? 'sygnał'})${tail ? `: ${maskUrl(tail)}` : ''}`);
-      this.fail(cam.name, noAudio ? 'Kamera nie przysyła dźwięku (włącz mikrofon w ustawieniach kamery).' : 'Połączenie z kamerą przerwane — łączę ponownie.');
-    });
-    ff.stdout!.on('data', (chunk: Buffer) => {
-      if (this.worker !== worker || !worker.stdin?.writable) return;
-      this.lastAudio = this.now();
-      if (this.status.state !== 'listening') {
-        this.failures = 0;
-        this.setState('listening', cam.name, null);
-      }
-      const head = Buffer.alloc(5);
-      head.write('A', 0, 'latin1');
-      head.writeUInt32LE(chunk.length, 1);
-      worker.stdin.write(Buffer.concat([head, chunk]));
-    });
-  }
-
-  private async pushGrammar(): Promise<void> {
-    const w = this.worker;
-    if (!w?.stdin?.writable) return;
-    this.grammarAt = this.now();
-    const words = await this.deps.grammar().catch(() => [] as string[]);
-    const g = JSON.stringify([...new Set([...words, 'hej', 'dom'])]);
-    if (g === this.lastGrammar || this.worker !== w || !w.stdin?.writable) return;
-    this.lastGrammar = g;
-    const data = Buffer.from(g, 'utf8');
-    const head = Buffer.alloc(5);
-    head.write('G', 0, 'latin1');
-    head.writeUInt32LE(data.length, 1);
-    w.stdin.write(Buffer.concat([head, data]));
-  }
-
-  private async onCommand(text: string, free: string): Promise<void> {
+  private queueCommand(ch: Channel, text: string, free: string): void {
     const reminder = /przypomn/.test(free);
     const heard = stripWake((reminder ? free : '') || text || free);
     if (!heard) return;
+    const now = this.now();
+    this.recent = this.recent.filter((r) => now - r.at < DUPLICATE_MS);
+    // Obie kamery słyszały tę samą wypowiedź — wykonujemy tylko raz
+    if (this.recent.some((r) => r.camera !== ch.id && samePhrase(r.heard, heard))) return;
+    this.recent.push({ at: now, camera: ch.id, heard });
+    const camera = ch.status.name;
+    this.busy = this.busy.then(() => this.onCommand(camera, heard)).catch(() => undefined);
+  }
+
+  private async onCommand(camera: string, heard: string): Promise<void> {
     const r = await this.deps.handle(heard.slice(0, 300)).catch(
       (e: unknown): VoiceReply => ({ ok: false, reply: `Nie udało się: ${e instanceof Error ? e.message : String(e)}`, intent: 'unknown', devices: [] }),
     );
-    this.status.history = [{ at: this.now(), heard, reply: r.reply, ok: r.ok }, ...this.status.history].slice(0, HISTORY);
+    this.history = [{ at: this.now(), camera, heard, reply: r.reply, ok: r.ok }, ...this.history].slice(0, HISTORY);
     // Komunikat na telewizorze trwa kilka sekund — nie czekamy na niego z następnym poleceniem
     if (this.settings().reply_tv && r.reply) {
       void this.deps.say(r.reply, r.devices ?? []).catch((e: unknown) => console.warn(`[GŁOS/KAMERA] Odpowiedź na telewizorze nieudana: ${e instanceof Error ? e.message : String(e)}`));
     }
-  }
-
-  private stopProcesses(): void {
-    const ff = this.ffmpeg;
-    const w = this.worker;
-    this.ffmpeg = null;
-    this.worker = null;
-    this.runningFor = null;
-    ff?.kill('SIGKILL');
-    w?.kill();
   }
 }
 

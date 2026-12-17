@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
-import { CameraListener, DEFAULT_CAMERA_LISTEN, sanitizeCameraListen, stripWake, type CameraListenSettings } from '../voice/camera-listener';
+import { CameraListener, DEFAULT_CAMERA_LISTEN, loadCameraListen, samePhrase, sanitizeCameraListen, stripWake, type CameraListenSettings } from '../voice/camera-listener';
 import type { CameraConfig } from '../cctv/service';
 
 class FakeProc extends EventEmitter {
@@ -23,16 +23,21 @@ class FakeProc extends EventEmitter {
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 function setup(over: Partial<CameraListenSettings> = {}, active = true) {
-  let settings: CameraListenSettings = { ...DEFAULT_CAMERA_LISTEN, enabled: true, camera_id: 'c1', reply_tv: true, ...over };
+  let settings: CameraListenSettings = { ...DEFAULT_CAMERA_LISTEN, enabled: true, camera_ids: ['c1'], reply_tv: true, ...over };
   const procs: { cmd: string; args: string[]; p: FakeProc }[] = [];
+  const clock = { t: 1_000_000 };
   const handle = vi.fn(async (text: string) => ({ ok: true, reply: `OK: ${text}`, intent: 'power', devices: text.includes('telewizor') ? ['tv1'] : [] }));
   const say = vi.fn(async () => undefined);
-  const cams = [{ id: 'c1', name: 'Sonoff PTZ', url: 'rtsp://u:tajne@10.0.0.9/av', sub_url: '', enabled: true } as CameraConfig];
+  const cams = [
+    { id: 'c1', name: 'Sonoff PTZ', url: 'rtsp://u:tajne@10.0.0.9/av', sub_url: '', enabled: true } as CameraConfig,
+    { id: 'c2', name: 'Tele', url: 'rtsp://u:tajne@10.0.0.10/profile2', sub_url: '', enabled: true } as CameraConfig,
+  ];
   const l = new CameraListener({
     getSettings: () => settings,
     saveSettings: (s) => (settings = s),
     cameras: () => cams,
     isActive: () => active,
+    now: () => clock.t,
     sttAvailable: () => true,
     grammar: async () => ['zgaś', 'światło', 'salonie'],
     handle,
@@ -46,7 +51,7 @@ function setup(over: Partial<CameraListenSettings> = {}, active = true) {
       return p as never;
     },
   });
-  return { l, procs, handle, say, get settings() { return settings; } };
+  return { l, procs, handle, say, clock, get settings() { return settings; } };
 }
 
 describe('nasłuch „hej dom” w kamerze', () => {
@@ -58,8 +63,11 @@ describe('nasłuch „hej dom” w kamerze', () => {
   });
 
   it('ustawienia: tylko znane wartości', () => {
-    const s = sanitizeCameraListen({ enabled: 'tak', camera_id: '  c1 ', sensitivity: 'max', reply_tv: false }, DEFAULT_CAMERA_LISTEN);
-    expect(s).toEqual({ enabled: false, camera_id: 'c1', reply_tv: false, sensitivity: 'normal' });
+    const s = sanitizeCameraListen({ enabled: 'tak', camera_ids: ['  c1 ', 'c1', 5, 'c2'], sensitivity: 'max', reply_tv: false }, DEFAULT_CAMERA_LISTEN);
+    expect(s).toEqual({ enabled: false, camera_ids: ['c1', 'c2'], reply_tv: false, sensitivity: 'normal' });
+    // stary zapis z jedną kamerą
+    expect(loadCameraListen({ enabled: true, camera_id: 'c1', reply_tv: false, sensitivity: 'high' })).toEqual({ enabled: true, camera_ids: ['c1'], reply_tv: false, sensitivity: 'high' });
+    expect(loadCameraListen({ enabled: true, camera_id: null })).toEqual({ ...DEFAULT_CAMERA_LISTEN, enabled: true });
     expect(DEFAULT_CAMERA_LISTEN.reply_tv).toBe(false);
   });
 
@@ -97,7 +105,8 @@ describe('nasłuch „hej dom” w kamerze', () => {
     expect(say).toHaveBeenCalledWith('OK: zgaś światło w salonie', []);
     const info = l.info();
     expect(info.last_wake).not.toBeNull();
-    expect(info.history[0]).toMatchObject({ heard: 'zgaś światło w salonie', ok: true });
+    expect(info.history[0]).toMatchObject({ camera: 'Sonoff PTZ', heard: 'zgaś światło w salonie', ok: true });
+    expect(info.cameras).toEqual([expect.objectContaining({ id: 'c1', name: 'Sonoff PTZ', state: 'listening' })]);
     l.stop();
     expect(worker.killed && ff.p.killed).toBe(true);
   });
@@ -140,9 +149,9 @@ describe('nasłuch „hej dom” w kamerze', () => {
 
   it('włączenie bez kamery jest odrzucane; po zapisie nasłuch startuje od nowa', () => {
     const t = setup({ enabled: false });
-    expect(() => t.l.setSettings({ enabled: true, camera_id: null })).toThrow(/kamerę/);
-    expect(() => t.l.setSettings({ enabled: true, camera_id: 'nie-ma' })).toThrow(/Nie ma/);
-    t.l.setSettings({ enabled: true, camera_id: 'c1', sensitivity: 'high' });
+    expect(() => t.l.setSettings({ enabled: true, camera_ids: [] })).toThrow(/kamerę/);
+    expect(() => t.l.setSettings({ enabled: true, camera_ids: ['c1', 'nie-ma'] })).toThrow(/Nie ma/);
+    t.l.setSettings({ enabled: true, camera_ids: ['c1'], sensitivity: 'high' });
     expect(t.procs).toHaveLength(1);
     expect(t.procs[0].args).toContain('0.55');
     t.l.stop();
@@ -158,11 +167,73 @@ describe('nasłuch „hej dom” w kamerze', () => {
     procs[1].p.emit('close', 1);
     const info = l.info();
     expect(info.state).toBe('error');
-    expect(info.message).toMatch(/nie przysyła dźwięku/);
+    expect(info.cameras[0].message).toMatch(/nie przysyła dźwięku/);
     expect(JSON.stringify(info)).not.toContain('tajne');
     expect(procs[0].p.killed).toBe(true);
     l.check();
     expect(procs).toHaveLength(2); // jeszcze nie ponawia
     l.stop();
+  });
+
+  it('dwie kamery: każda ma własny Vosk i ffmpeg; ta sama wypowiedź z obu wykonuje się raz', async () => {
+    const { l, procs, handle, clock } = setup({ camera_ids: ['c1', 'c2'], reply_tv: false });
+    l.start();
+    expect(procs).toHaveLength(2);
+    const [w1, w2] = [procs[0].p, procs[1].p];
+    w1.stdout.write('{"ready": true}\n');
+    w2.stdout.write('{"ready": true}\n');
+    await flush();
+    await flush();
+    const ffs = procs.slice(2);
+    expect(ffs.map((f) => f.args.find((a) => a.startsWith('rtsp')))).toEqual(['rtsp://u:tajne@10.0.0.9/av', 'rtsp://u:tajne@10.0.0.10/profile2']);
+    // dźwięk z Tele idzie tylko do jej procesu
+    w1.written = [];
+    w2.written = [];
+    ffs[1].p.stdout.write(Buffer.alloc(320));
+    await flush();
+    expect(w1.written).toHaveLength(0);
+    expect(Buffer.concat(w2.written).readUInt32LE(1)).toBe(320);
+    expect(l.info().cameras.map((c) => c.state)).toEqual(['starting', 'listening']);
+    expect(l.info().state).toBe('listening');
+
+    w1.stdout.write('{"command": "hej dom zgaś światło w salonie", "free": ""}\n');
+    w2.stdout.write('{"command": "hej dom zgaś światło salonie", "free": ""}\n');
+    await flush();
+    await flush();
+    expect(handle).toHaveBeenCalledTimes(1);
+    // inne polecenie z drugiej kamery — wykonuje się
+    w2.stdout.write('{"command": "hej dom włącz telewizor", "free": ""}\n');
+    await flush();
+    await flush();
+    expect(handle).toHaveBeenCalledTimes(2);
+    expect(l.info().history[0]).toMatchObject({ camera: 'Tele', heard: 'włącz telewizor' });
+    // powtórzone przy tej samej kamerze — wykonuje się znowu (kamera nie blokuje sama siebie)
+    w1.stdout.write('{"command": "hej dom zgaś światło w salonie", "free": ""}\n');
+    await flush();
+    await flush();
+    expect(handle).toHaveBeenCalledTimes(3);
+    // z drugiej kamery po upływie 5 s — też się wykonuje
+    clock.t += 6000;
+    w2.stdout.write('{"command": "hej dom zgaś światło w salonie", "free": ""}\n');
+    await flush();
+    await flush();
+    expect(handle).toHaveBeenCalledTimes(4);
+    l.stop();
+    expect(procs.every((p) => p.p.killed)).toBe(true);
+  });
+
+  it('odznaczenie kamery zatrzymuje tylko jej nasłuch', () => {
+    const { l, procs } = setup({ camera_ids: ['c1', 'c2'] });
+    l.start();
+    expect(procs).toHaveLength(2);
+    l.setSettings({ camera_ids: ['c2'] });
+    expect(procs[0].p.killed).toBe(true);
+    expect(l.info().cameras.map((c) => c.id)).toEqual(['c2']);
+    l.stop();
+  });
+
+  it('samePhrase: drobne różnice rozpoznania to ta sama wypowiedź', () => {
+    expect(samePhrase('zgaś światło w salonie', 'zgaś światło salonie')).toBe(true);
+    expect(samePhrase('zgaś światło w salonie', 'włącz telewizor')).toBe(false);
   });
 });
