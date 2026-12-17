@@ -35,7 +35,7 @@ import { TvSection } from './components/tv-section/tv-section';
 import { AlarmBanner } from './components/alarm-banner/alarm-banner';
 
 /** Klucze podzakładek (typów) Pulpitu Zigbee. */
-type ZigbeeGroupKey = 'all' | 'climate' | 'sensor' | 'occupancy' | 'contact' | 'water_leak' | 'plug' | 'switch' | 'button' | 'other';
+type ZigbeeGroupKey = 'all' | 'climate' | 'sensor' | 'occupancy' | 'contact' | 'water_leak' | 'valve' | 'plug' | 'switch' | 'button' | 'other';
 
 /** Metadane podgrupy Zigbee (etykieta, ikona, kolor identyfikujący). */
 interface ZigbeeGroupDef {
@@ -111,6 +111,7 @@ export class App {
     { key: 'occupancy', label: 'Ruch / Obecność', icon: 'directions_run', color: '#a78bfa' },
     { key: 'contact', label: 'Okno / Drzwi', icon: 'sensor_door', color: '#fbbf24' },
     { key: 'water_leak', label: 'Zalanie', icon: 'water_drop', color: '#22d3ee' },
+    { key: 'valve', label: 'Zawory wody', icon: 'shower', color: '#0ea5e9' },
     { key: 'plug', label: 'Gniazdka', icon: 'power', color: '#34d399' },
     { key: 'switch', label: 'Przekaźniki / Wyłączniki', icon: 'toggle_on', color: '#38bdf8' },
     { key: 'button', label: 'Przyciski / Piloty', icon: 'radio_button_checked', color: '#f472b6' },
@@ -171,6 +172,8 @@ export class App {
       case 'contact':
       case 'water_leak':
         return d.battery ?? null;
+      case 'valve':
+        return d.daily_irrigation_volume ?? d.flow ?? null;
       default:
         return d.battery ?? d.linkquality ?? null;
     }
@@ -394,6 +397,8 @@ export class App {
         return 'contact';
       case 'water_leak':
         return 'water_leak';
+      case 'valve':
+        return 'valve';
       case 'plug':
         return 'plug';
       case 'switch':
@@ -509,6 +514,7 @@ export class App {
     const f = (d.friendly_name || '').toLowerCase();
     if (f.includes('czujnik c') || f.includes('czujnik temp') || f.includes('temperatura') || f.includes('wilgotn') || m.includes('snzb-02d') || m.includes('snzb-02')) return 'sensor';
     if (m.includes('trv') || m.includes('thermostat') || m.includes('termostat') || m.includes('sonoff trvzb') || f.includes('termostat') || f.includes('glowica') || f.includes('głowica') || d.occupied_heating_setpoint !== undefined) return 'climate';
+    if (m.startsWith('swv') || d.flow !== undefined || d.current_device_status !== undefined) return 'valve';
     if (m.includes('plug') || m.includes('s26') || m.includes('s40') || m.includes('s31') || m.includes('ts011f') || f.includes('gniazdko') || d.power !== undefined) return 'plug';
     if (m.includes('mini') || m.includes('zbmini') || m.includes('switch') || m.includes('relay') || f.includes('przekaźnik') || f.includes('włącznik') || (d.state !== undefined && d.power === undefined)) return 'switch';
     if (m.includes('gow') || m.includes('fan') || f.includes('wentylator') || d.fan_speed !== undefined) return 'fan';

@@ -26,6 +26,10 @@ const DIRECT_KEYS = new Set<string>([
   'tv_power', 'tv_volume', 'tv_volume_max', 'tv_muted', 'tv_app', 'tv_app_title', 'tv_input', 'tv_channel', 'tv_channel_name',
   'tv_program', 'tv_sound_output', 'tv_ambilight', 'tv_inputs', 'tv_apps', 'tv_caps',
   'smoke_status', 'smoke_alarm', 'tamper_alarm',
+  // SONOFF SWV / SWV-BSP (elektrozawór wody)
+  'flow', 'current_device_status', 'auto_close_when_water_shortage', 'valve_work_state', 'real_time_irrigation_duration',
+  'real_time_irrigation_volume', 'irrigation_start_time', 'irrigation_end_time', 'daily_irrigation_volume',
+  'cyclic_timed_irrigation', 'cyclic_quantitative_irrigation',
 ]);
 
 /** Aliasy: atrybut źródłowy -> pole w modelu Device. */
@@ -130,6 +134,8 @@ export function categoryFromExposes(exposes: Z2mExpose[] | undefined): DeviceCat
   if (top.has('fan')) return 'fan';
   if (props.has('smoke')) return 'smoke';
   if (props.has('water_leak')) return 'water_leak';
+  // Elektrozawór wody (SONOFF SWV / SWV-BSP): ma „state”, ale to nie przekaźnik ani światło
+  if (props.has('flow') || props.has('current_device_status') || props.has('cyclic_timed_irrigation') || props.has('valve_work_state')) return 'valve';
   if (top.has('switch') || props.has('state')) {
     return props.has('power') || props.has('energy') ? 'plug' : 'switch';
   }

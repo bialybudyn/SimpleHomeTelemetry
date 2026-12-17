@@ -186,6 +186,8 @@ export class VoiceControl {
     'wychodzę',
     'lumos maxima',
     'nox',
+    'podlej ogród przez 15 minut',
+    'zakręć wodę',
   ];
 
   // --- nagrywanie ---

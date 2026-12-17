@@ -30,6 +30,7 @@ const DEVICES: Device[] = [
   dev('dw', 'Drzwi Wejściowe', 'contact', { contact: true }),
   dev('dt', 'Drzwi Taras', 'contact', { contact: false }),
   dev('rk', 'Czujnik Ruchu Korytarz', 'occupancy', { occupancy: true }),
+  dev('zaw', 'Zawór Ogród', 'valve', { state: 'OFF', room: 'Ogród', flow: 0, daily_irrigation_volume: 42, real_time_irrigation_volume: 18, current_device_status: 'normal_state' }),
 ];
 
 function setup() {
@@ -409,6 +410,26 @@ describe('VoiceService', () => {
     await voice.handle('pauza');
     expect(send).toHaveBeenLastCalledWith(expect.anything(), { tv_media: 'pause' });
     expect((await voice.handle('co leci na telewizorze')).reply).toBe('Telewizor w salonie: YouTube.');
+  });
+
+  it('elektrozawór: otwórz, podlej na czas, zakręć, stan, zużycie; nie jest światłem', async () => {
+    const { voice, send } = setup();
+    expect(parseCommand('podlej ogród przez 15 minut')).toMatchObject({ kind: 'valve', op: 'open', seconds: 900, target: ['ogrod'] });
+    expect(parseCommand('podlej ogród')).toMatchObject({ kind: 'valve', op: 'open', seconds: 600 });
+    expect(parseCommand('otwórz zawór')).toMatchObject({ kind: 'valve', op: 'open', seconds: null });
+    expect(parseCommand('otwórz zawór za godzinę')).toMatchObject({ kind: 'delayed', inner: 'valve' });
+    expect(parseCommand('czy zawór jest otwarty')).toMatchObject({ kind: 'valve', op: 'status' });
+    expect((await voice.handle('otwórz zawór na pół godziny')).reply).toBe('Otwieram Zawór Ogród na pół godziny.');
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ ieee_address: 'zaw' }), { state: 'ON', on_time: 1800 });
+    expect((await voice.handle('zakręć wodę')).reply).toBe('Zamykam Zawór Ogród.');
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ ieee_address: 'zaw' }), { state: 'OFF' });
+    expect((await voice.handle('czy zawór jest otwarty')).reply).toBe('Zawór Ogród: zamknięty.');
+    expect((await voice.handle('ile wody dziś poleciało')).reply).toBe('Zawór Ogród: dziś 42 litry, ostatnio 18 litrów.');
+    send.mockClear();
+    await voice.handle('nox');
+    await voice.handle('lumos maxima');
+    await voice.handle('wychodzę');
+    expect(send.mock.calls.some((c) => c[0].ieee_address === 'zaw')).toBe(false);
   });
 });
 

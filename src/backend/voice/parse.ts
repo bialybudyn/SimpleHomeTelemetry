@@ -202,6 +202,7 @@ export type Intent =
   | { kind: 'tv_channel'; value: number | null; step: number; target: string[] }
   | { kind: 'tv_media'; op: 'play' | 'pause'; target: string[] }
   | { kind: 'tv_query'; target: string[] }
+  | { kind: 'valve'; op: 'open' | 'close' | 'status' | 'usage'; seconds: number | null; target: string[] }
   | { kind: 'help' }
   | { kind: 'unknown' };
 
@@ -277,7 +278,7 @@ export const TV_APPS: { key: string; title: string; re: RegExp }[] = [
 const PAST_WORD = /^(byl|byla|bylo|byli|przechodzil|przechodzila|wykryl|wykryla|wykryly|wykryto|nagral|nagrala|nagraly|dzialo|ostatnio|kiedy)$/;
 const EVENT_WORD = /^(kamer|monitoring|byl|byla|bylo|byli|ostatnio|kiedy|przechodzil|wykryl|wykryto|nagral|dzialo|sie|cos|ruch|osob|czlowiek|ludzi|ktos|przed|nocy|noc$|dzis|dzisiaj|wczoraj|twarz)/;
 /** Polecenia, które można odłożyć w czasie („wyłącz światło za godzinę”). */
-const DELAYABLE = new Set<Intent['kind']>(['power', 'set_temp', 'boost', 'heating_mode', 'fireplace', 'run_automation', 'tv_volume', 'tv_app', 'tv_input', 'tv_channel', 'tv_media', 'ptz', 'lights_all', 'scene']);
+const DELAYABLE = new Set<Intent['kind']>(['valve', 'power', 'set_temp', 'boost', 'heating_mode', 'fireplace', 'run_automation', 'tv_volume', 'tv_app', 'tv_input', 'tv_channel', 'tv_media', 'ptz', 'lights_all', 'scene']);
 
 /** Słowa treści przypomnienia bez „przypomnij mi”. */
 function reminderText(words: string[]): string {
@@ -359,6 +360,24 @@ function parseNow(text: string): Intent {
   if (types.includes('light') && allWord && !target.length) {
     if (has(t, /^(wlacz|wlaczyc|zapal|zapalic)$/)) return { kind: 'lights_all', on: true, magic: false };
     if (has(t, /^(wylacz|wylaczyc|zgas|zgasic)$/)) return { kind: 'lights_all', on: false, magic: false };
+  }
+
+  // Elektrozawór wody: „otwórz zawór”, „podlej ogród przez 10 minut”, „zakręć wodę”, „ile wody dziś”
+  const valveWord = has(t, /^(zawor|elektrozawor|podlej|podlac|podlewa|nawadn|zraszacz|odkrec|zakrec)/) || has(t, /^(woda|wode|wody|woda)$/);
+  if (valveWord && !has(t, /^(temperatur|stopni|cieplo|zimno)/)) {
+    const vTarget = target.filter((w) => !/^(zawor|elektrozawor|podlej|podlac|podlewa|nawadn|zraszacz|odkrec|zakrec|woda|wode|wody|otworz|zamknij|pusc|przez|minut|godzin|sekund|pol|poltorej|litr|przeplyw|leci|zuzyl|zuzycie|otwart|zamkniet|dzis|dzisiaj)/.test(w));
+    if (has(t, /^ile$/) || has(t, /^(zuzyl|zuzycie|litr|przeplyw)/)) return { kind: 'valve', op: 'usage', seconds: null, target: vTarget };
+    if (has(t, /^(zamknij|zakrec|zakrecic|wylacz|zatrzymaj|stop|przestan)/)) return { kind: 'valve', op: 'close', seconds: null, target: vTarget };
+    const opening = has(t, /^(otworz|otworzyc|odkrec|wlacz|podlej|podlac|uruchom|pusc)/);
+    if (opening && !isQuestion) {
+      const w = text.split(/\s+/).map((x) => norm(x).replace(/[^a-z0-9:.,]/g, ''));
+      let seconds: number | null = null;
+      for (let i = 0; i < w.length && seconds === null; i++) seconds = durationAt(w, i)?.seconds ?? null;
+      // „podlej” bez czasu: 10 minut (woda nie leci bez końca)
+      if (seconds === null && has(t, /^(podlej|podlac)$/)) seconds = 600;
+      return { kind: 'valve', op: 'open', seconds, target: vTarget };
+    }
+    return { kind: 'valve', op: 'status', seconds: null, target: vTarget };
   }
 
   // Zdarzenia z kamer: „czy ktoś był na tarasie”, „co wykryły kamery w nocy”, „kiedy ostatnio był ruch”
@@ -512,6 +531,7 @@ export const COMMAND_WORDS = (
   'sieci sieć oddajemy pobieramy magazyn magazynu akumulator naładowana naładowany wczoraj kilowatów ' +
   'był była było byli ktoś przechodził wykryła wykryły wykryto nagrała ostatnio kiedy działo się coś noc nocy przed osoba osobę człowieka twarz kamery kamerach ' +
   'dobranoc dobra idę spać kładę wychodzę wychodzimy wróciłem wróciłam wróciliśmy jestem jesteśmy dzień dobry ' +
+  'zawór zaworu zawory woda wodę wody podlać podlewanie nawadnianie odkręcić zakręcić kran kranu trawnik ogród litrów litry przepływ puść ' +
   'youtube netflix spotify disney prime video max hbo plex kodi twitch aplikację aplikacja otwórz hdmi kanał kanału następny poprzedni pauza zapauzuj odtwarzaj leci telewizję ' +
   'godzin godziny godzinę godzina minut pół przecinek zakończ koniec anuluj stop pomoc co potrafisz umiesz ' +
   'zero jeden jedna dwa dwie trzy cztery pięć sześć siedem osiem dziewięć dziesięć jedenaście dwanaście trzynaście czternaście piętnaście ' +

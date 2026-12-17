@@ -44,6 +44,9 @@ const ATTR_DEFS: AttrDef[] = [
   { v: 'contact', label: 'Drzwi / okno', category: 'contact', states: [{ value: false, label: 'otwarte' }, { value: true, label: 'zamknięte' }] },
   { v: 'water_leak', label: 'Zalanie', category: 'water_leak', states: [{ value: true, label: 'zalanie' }, { value: false, label: 'sucho' }] },
   { v: 'state', label: 'Włączenie', states: [{ value: 'ON', label: 'włączone' }, { value: 'OFF', label: 'wyłączone' }] },
+  { v: 'current_device_status', label: 'Stan zaworu', category: 'valve', states: [{ value: 'water_leakage', label: 'wyciek' }, { value: 'normal_state', label: 'normalny' }] },
+  { v: 'flow', label: 'Przepływ (m³/h)', category: 'valve' },
+  { v: 'daily_irrigation_volume', label: 'Woda dziś (L)', category: 'valve' },
   { v: 'last_temperature', label: 'Temperatura (°C)' },
   { v: 'last_humidity', label: 'Wilgotność (%)' },
   { v: 'illuminance', label: 'Natężenie światła (lx)' },
@@ -429,12 +432,21 @@ function newDraft(): Automation {
                     }
                   } @else if (act.kind === 'device_command') {
                     <select class="field !w-auto" [value]="anyA(act).deviceId" (change)="patchAct($index, { deviceId: val($event) })"><option value="">— urządzenie —</option>@for (dev of telemetry.devices(); track dev.ieee_address) { <option [value]="dev.ieee_address">{{ dev.friendly_name }}</option> }</select>
-                    <select class="field !w-auto" [value]="cmdMode(act)" (change)="setCmd($index, val($event))">
-                      <option value="on">Włącz</option>
-                      <option value="off">Wyłącz</option>
-                      <option value="setpoint">Nastawa °C</option>
-                    </select>
-                    @if (cmdMode(act) === 'setpoint') { <input type="number" class="field !w-20" [value]="setpointVal(act)" (input)="setSetpoint($index, num($event))" /> }
+                    @if (isValve(anyA(act).deviceId)) {
+                      <select class="field !w-auto" [value]="cmdMode(act)" (change)="setCmd($index, val($event))">
+                        <option value="on">Otwórz</option>
+                        <option value="off">Zamknij</option>
+                        <option value="timed">Otwórz na (min)</option>
+                      </select>
+                      @if (cmdMode(act) === 'timed') { <input type="number" min="1" max="1440" class="field !w-20" [value]="timedVal(act)" (input)="setTimed($index, num($event))" aria-label="Minuty" /> }
+                    } @else {
+                      <select class="field !w-auto" [value]="cmdMode(act)" (change)="setCmd($index, val($event))">
+                        <option value="on">Włącz</option>
+                        <option value="off">Wyłącz</option>
+                        <option value="setpoint">Nastawa °C</option>
+                      </select>
+                      @if (cmdMode(act) === 'setpoint') { <input type="number" class="field !w-20" [value]="setpointVal(act)" (input)="setSetpoint($index, num($event))" /> }
+                    }
                   } @else {
                     <select class="field !w-auto" [value]="anyA(act).level" (change)="patchAct($index, { level: val($event) })"><option value="info">Info</option><option value="warning">Ostrzeżenie</option><option value="critical">Krytyczne</option></select>
                     <input class="field !w-auto flex-1" [value]="anyA(act).subject" (input)="patchAct($index, { subject: val($event) })" placeholder="Tytuł" />
@@ -810,6 +822,7 @@ export class AutomationsView {
   cmdMode(a: AutomationAction): string {
     if (a.kind !== 'device_command') return 'on';
     if ('current_heating_setpoint' in a.command) return 'setpoint';
+    if ('on_time' in a.command) return 'timed';
     return a.command['state'] === 'OFF' ? 'off' : 'on';
   }
   setpointVal(a: AutomationAction): number { return a.kind === 'device_command' ? Number(a.command['current_heating_setpoint'] ?? 21) : 21; }
@@ -817,7 +830,18 @@ export class AutomationsView {
     this.set((d) => {
       const act = d.actions[i];
       if (act.kind !== 'device_command') return;
-      act.command = mode === 'off' ? { state: 'OFF' } : mode === 'setpoint' ? { current_heating_setpoint: 21 } : { state: 'ON' };
+      act.command = mode === 'off' ? { state: 'OFF' } : mode === 'setpoint' ? { current_heating_setpoint: 21 } : mode === 'timed' ? { state: 'ON', on_time: 600 } : { state: 'ON' };
+    });
+  }
+  /** Elektrozawór wody: akcje „otwórz / zamknij / otwórz na czas” zamiast „włącz / wyłącz”. */
+  isValve(id: string): boolean {
+    return this.telemetry.devices().find((d) => d.ieee_address === id)?.category === 'valve';
+  }
+  timedVal(a: AutomationAction): number { return a.kind === 'device_command' ? Math.round(Number(a.command['on_time'] ?? 600) / 60) : 10; }
+  setTimed(i: number, min: number): void {
+    this.set((d) => {
+      const a = d.actions[i];
+      if (a.kind === 'device_command') a.command = { state: 'ON', on_time: Math.max(1, Math.min(1440, Math.round(min || 1))) * 60 };
     });
   }
   setSetpoint(i: number, v: number): void { this.set((d) => { const a = d.actions[i]; if (a.kind === 'device_command') a.command = { current_heating_setpoint: v }; }); }

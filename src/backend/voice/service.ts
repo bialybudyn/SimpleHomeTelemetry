@@ -150,6 +150,14 @@ function kwh(v: number | null | undefined): string {
   const k = Math.round((v ?? 0) * 10) / 10;
   return Number.isInteger(k) ? `${k} ${plural(k, 'kilowatogodzina', 'kilowatogodziny', 'kilowatogodzin')}` : `${dec(k)} kilowatogodziny`;
 }
+/** Litry słownie: „1 litr”, „3 litry”, „40 litrów”, „2,5 litra”. */
+function liters(v: number): string {
+  const k = Math.round(v * 10) / 10;
+  return Number.isInteger(k) ? `${k} ${plural(k, 'litr', 'litry', 'litrów')}` : `${dec(k)} litra`;
+}
+/** Przepływ m³/h → „12 litrów na minutę”. */
+const litersPerMin = (m3h: number) => `${liters(Math.round(((m3h * 1000) / 60) * 10) / 10)} na minutę`;
+
 /** Aplikacje bez listy w telewizorze (LG zgłasza listę tylko po połączeniu). */
 const LG_APP_IDS: Record<string, string> = { youtube: 'youtube.leanback.v4', netflix: 'netflix', spotify: 'spotify-beehive', disney: 'com.disney.disneyplus-prod', prime: 'amazon' };
 const ATV_APP_IDS: Record<string, string> = {
@@ -546,6 +554,9 @@ export class VoiceService {
       case 'scene':
         return this.scene(intent.scene, done);
 
+      case 'valve':
+        return this.valve(intent, all, done, ambiguous);
+
       case 'tv_app':
       case 'tv_input':
       case 'tv_channel':
@@ -886,6 +897,58 @@ export class VoiceService {
         return done(true, ['Dzień dobry.', ...parts, w.ok ? w.reply : '', inside, pending.length ? `Przypomnienia na dziś: ${list(pending.map((t) => t.text || 'bez treści'))}.` : ''].filter(Boolean).join(' '));
       }
     }
+  }
+
+  // --- elektrozawór wody ---
+
+  private async valve(
+    intent: Extract<Intent, { kind: 'valve' }>,
+    all: Device[],
+    done: (ok: boolean, reply: string, devices?: Device[]) => VoiceReply,
+    ambiguous: (ds: Device[]) => VoiceReply,
+  ): Promise<VoiceReply> {
+    const valves = all.filter((d) => d.category === 'valve');
+    if (!valves.length) return done(false, 'Nie ma elektrozaworu wody.');
+    let pick = valves;
+    if (intent.target.length) {
+      const { best } = this.resolve(valves, intent.target, []);
+      if (best.length) pick = best;
+    }
+    const isOpen = (d: Device) => isOn(d);
+    const status = (d: Device) => {
+      const parts = [`${d.friendly_name}: ${isOpen(d) ? 'otwarty' : 'zamknięty'}`];
+      if (isOpen(d) && typeof d.flow === 'number') parts.push(`przepływ ${litersPerMin(d.flow)}`);
+      const st = d.current_device_status ?? '';
+      if (st.includes('water_leakage')) parts.push('uwaga, wykrył wyciek');
+      if (st.includes('water_shortage')) parts.push('brak wody na wejściu');
+      return parts.join(', ');
+    };
+    if (intent.op === 'status') return done(true, pick.map(status).join('. ') + '.', pick);
+    if (intent.op === 'usage') {
+      return done(
+        true,
+        pick
+          .map((d) => {
+            const today = typeof d.daily_irrigation_volume === 'number' ? `dziś ${liters(d.daily_irrigation_volume)}` : 'brak danych o dzisiejszym zużyciu';
+            const last = typeof d.real_time_irrigation_volume === 'number' ? `, ostatnio ${liters(d.real_time_irrigation_volume)}` : '';
+            return `${d.friendly_name}: ${today}${last}`;
+          })
+          .join('. ') + '.',
+        pick,
+      );
+    }
+    if (pick.length > 1) {
+      const want = intent.op === 'open';
+      const need = pick.filter((d) => isOpen(d) !== want);
+      if (need.length === 1) pick = need;
+      else if (!need.length) return done(true, `${list(pick.map((d) => d.friendly_name))} już ${want ? 'są otwarte' : 'są zamknięte'}.`, pick);
+      else return ambiguous(pick);
+    }
+    const d = pick[0];
+    const cmd: Record<string, unknown> = intent.op === 'open' ? { state: 'ON', ...(intent.seconds ? { on_time: Math.min(86400, intent.seconds) } : {}) } : { state: 'OFF' };
+    const r = await this.deps.send(d, cmd);
+    if (!r.success) return done(false, `${d.friendly_name}: ${r.message}`, [d]);
+    return done(true, intent.op === 'open' ? `Otwieram ${d.friendly_name}${intent.seconds ? ` na ${formatDuration(intent.seconds)}` : ''}.` : `Zamykam ${d.friendly_name}.`, [d]);
   }
 
   // --- telewizor ---

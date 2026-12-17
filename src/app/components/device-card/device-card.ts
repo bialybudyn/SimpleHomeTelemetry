@@ -1209,6 +1209,99 @@ import {
         </div>
       }
 
+      <!-- 6a. ELEKTROZAWÓR WODY (SONOFF SWV / SWV-BSP): ON = otwarty -->
+      @else if (category() === 'valve') {
+        <div class="space-y-3 mb-4">
+          <div class="p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" [class.bg-sky-950]="isStateOn()" [class.text-sky-400]="isStateOn()" [class.bg-slate-900]="!isStateOn()" [class.text-slate-500]="!isStateOn()">
+                <mat-icon class="text-xl">{{ isStateOn() ? 'water' : 'water_drop' }}</mat-icon>
+              </div>
+              <div class="min-w-0">
+                <div class="text-[11px] font-medium text-slate-400">Zawór wody</div>
+                <div class="text-base font-bold font-mono tracking-tight" [class.text-sky-400]="isStateOn()" [class.text-slate-400]="!isStateOn()">
+                  {{ isStateUnknown() ? 'STAN NIEZNANY' : isStateOn() ? 'OTWARTY' : 'ZAMKNIĘTY' }}
+                </div>
+                @if (valveProgramRunning()) {
+                  <div class="text-[10px] text-amber-300">Program podlewania w toku</div>
+                }
+              </div>
+            </div>
+            <button
+              (click)="valveCommand(isStateOn() ? { state: 'OFF' } : { state: 'ON' }, $event)"
+              [disabled]="toggleCooldown()"
+              class="px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-md cursor-pointer disabled:opacity-40 shrink-0"
+              [class.bg-sky-600]="!isStateOn()"
+              [class.hover:bg-sky-500]="!isStateOn()"
+              [class.text-white]="!isStateOn()"
+              [class.bg-slate-800]="isStateOn()"
+              [class.hover:bg-slate-700]="isStateOn()"
+              [class.text-slate-200]="isStateOn()"
+            >
+              <mat-icon class="text-sm !w-4 !h-4">{{ isStateOn() ? 'block' : 'water' }}</mat-icon>
+              <span>{{ isStateOn() ? 'ZAMKNIJ' : 'OTWÓRZ' }}</span>
+            </button>
+          </div>
+
+          @if (valveAlarm(); as alarm) {
+            <div class="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs flex items-center gap-2">
+              <mat-icon class="text-rose-400 text-base shrink-0">warning</mat-icon>
+              <span>{{ alarm }}</span>
+            </div>
+          }
+
+          <!-- Otwarcie na czas: zawór sam się zamknie -->
+          <div class="flex items-center gap-1.5 flex-wrap text-xs">
+            <span class="text-slate-400 mr-1">Otwórz na:</span>
+            @for (m of valveDurations; track m) {
+              <button (click)="valveCommand({ state: 'ON', on_time: m * 60 }, $event)" [disabled]="toggleCooldown()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-sky-700 text-slate-200 font-semibold cursor-pointer disabled:opacity-40">{{ m < 60 ? m + ' min' : m / 60 + ' h' }}</button>
+            }
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 text-xs font-mono">
+            <div class="p-2.5 rounded-lg bg-slate-950/60 border border-slate-800/80">
+              <div class="text-slate-400 text-[10px]">Przepływ</div>
+              <div class="text-sky-300 font-bold text-sm mt-0.5">{{ valveFlowText() }}</div>
+            </div>
+            <div class="p-2.5 rounded-lg bg-slate-950/60 border border-slate-800/80">
+              <div class="text-slate-400 text-[10px]">Dziś</div>
+              <div class="text-white font-bold text-sm mt-0.5">{{ device().daily_irrigation_volume != null ? device().daily_irrigation_volume + ' L' : '—' }}</div>
+            </div>
+            <div class="p-2.5 rounded-lg bg-slate-950/60 border border-slate-800/80">
+              <div class="text-slate-400 text-[10px]">Ostatnio</div>
+              <div class="text-white font-bold text-sm mt-0.5">{{ valveLastText() }}</div>
+            </div>
+          </div>
+
+          <details class="rounded-lg bg-slate-950/40 border border-slate-800/80 text-xs" (click)="$event.stopPropagation()">
+            <summary class="px-3 py-2 cursor-pointer text-slate-300 font-semibold">Program podlewania i ustawienia</summary>
+            <div class="p-3 pt-1 space-y-2.5">
+              <label class="flex items-center gap-2 text-slate-300 cursor-pointer">
+                <input type="checkbox" [checked]="device().auto_close_when_water_shortage === 'ENABLE'" (change)="valveCommand({ auto_close_when_water_shortage: $any($event.target).checked ? 'ENABLE' : 'DISABLE' }, $event)" />
+                Zamknij po 30 min braku wody
+              </label>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <select class="bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-slate-200" [value]="valveProgram().mode" (change)="patchValveProgram({ mode: $any($event.target).value })" aria-label="Rodzaj programu">
+                  <option value="time">na czas</option>
+                  <option value="volume">na litry</option>
+                </select>
+                <input type="number" min="1" max="100" class="w-14 bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-slate-200" [value]="valveProgram().count" (input)="patchValveProgram({ count: +$any($event.target).value })" aria-label="Ile razy" />
+                <span class="text-slate-400">× po</span>
+                <input type="number" min="1" class="w-16 bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-slate-200" [value]="valveProgram().amount" (input)="patchValveProgram({ amount: +$any($event.target).value })" aria-label="Ilość" />
+                <span class="text-slate-400">{{ valveProgram().mode === 'time' ? 'min' : 'L' }}, co</span>
+                <input type="number" min="1" class="w-16 bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-slate-200" [value]="valveProgram().interval" (input)="patchValveProgram({ interval: +$any($event.target).value })" aria-label="Przerwa" />
+                <span class="text-slate-400">min</span>
+              </div>
+              <div class="flex gap-2">
+                <button (click)="startValveProgram($event)" class="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white font-semibold cursor-pointer">Uruchom program</button>
+                <button (click)="valveCommand({ state: 'OFF' }, $event)" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer">Zatrzymaj i zamknij</button>
+              </div>
+              <div class="text-[10px] text-slate-500">Program działa w samym zaworze, także bez serwera. Przerwa liczy się od końca podlewania.</div>
+            </div>
+          </details>
+        </div>
+      }
+
       <!-- 6b. CZUJKA DYMU / SENSOR POŻAROWY (Tuya Wi-Fi Smoke Detector - TinyTuya) -->
       @else if (category() === 'smoke') {
         <div class="space-y-3 mb-4">
@@ -1753,6 +1846,7 @@ export class DeviceCard {
     // Z2M klasyfikuje BASIC-ZB1GSP jako 'plug' (ma pomiar mocy), a to przekaźnik DIN z własnym widokiem.
     if (this.isBasicZb1gsp()) return 'switch';
     if (d.category) return d.category;
+    if ((d.model || '').toLowerCase().startsWith('swv') || d.flow !== undefined || d.current_device_status !== undefined) return 'valve';
     const m = (d.model || '').toLowerCase();
     const f = (d.friendly_name || '').toLowerCase();
 
@@ -1911,6 +2005,8 @@ export class DeviceCard {
         return 'Czujnik ruchu';
       case 'water_leak':
         return 'Czujnik zalania';
+      case 'valve':
+        return 'Zawór wody';
       case 'button':
         return 'Przycisk';
       default:
@@ -1937,12 +2033,74 @@ export class DeviceCard {
         return 'bg-purple-500/10 text-purple-400 border-purple-500/20';
       case 'water_leak':
         return 'bg-blue-500/10 text-blue-400 border-blue-500/20';
+      case 'valve':
+        return 'bg-sky-500/10 text-sky-300 border-sky-500/30';
       case 'button':
         return 'bg-pink-500/10 text-pink-400 border-pink-500/20';
       default:
         return 'bg-slate-800 text-slate-300 border-slate-700';
     }
   });
+
+  // --- elektrozawór wody ---
+
+  readonly valveDurations = [5, 15, 30, 60];
+
+  valveCommand(command: Record<string, unknown>, event?: Event): void {
+    event?.stopPropagation();
+    this.commandRequested.emit({ device: this.device(), command });
+  }
+
+  readonly valveProgramRunning = computed(() => {
+    const w = this.device().valve_work_state;
+    return w === 'working' || w === true || w === 'ON';
+  });
+
+  readonly valveAlarm = computed<string | null>(() => {
+    const s = this.device().current_device_status ?? '';
+    const leak = s.includes('water_leakage');
+    const short = s.includes('water_shortage');
+    if (leak && short) return 'Wyciek wody i brak wody na wejściu!';
+    if (leak) return 'Wyciek wody za zaworem!';
+    if (short) return 'Brak wody na wejściu zaworu.';
+    return null;
+  });
+
+  readonly valveFlowText = computed(() => {
+    const f = this.device().flow;
+    if (f == null) return '—';
+    const lpm = (f * 1000) / 60;
+    return `${lpm >= 10 ? Math.round(lpm) : Math.round(lpm * 10) / 10} L/min`;
+  });
+
+  readonly valveLastText = computed(() => {
+    const d = this.device();
+    const v = d.real_time_irrigation_volume;
+    const sec = d.real_time_irrigation_duration;
+    if (v == null && sec == null) return '—';
+    const parts: string[] = [];
+    if (v != null) parts.push(`${v} L`);
+    if (sec != null) parts.push(sec >= 60 ? `${Math.round(sec / 60)} min` : `${sec} s`);
+    return parts.join(' / ');
+  });
+
+  readonly valveProgram = signal<{ mode: 'time' | 'volume'; count: number; amount: number; interval: number }>({ mode: 'time', count: 1, amount: 10, interval: 60 });
+
+  patchValveProgram(patch: Partial<{ mode: 'time' | 'volume'; count: number; amount: number; interval: number }>): void {
+    this.valveProgram.update((p) => ({ ...p, ...patch }));
+  }
+
+  /** Program cykliczny w zaworze: N razy po X min (albo X litrów), co Y min. */
+  startValveProgram(event: Event): void {
+    const p = this.valveProgram();
+    const count = Math.max(1, Math.min(100, Math.round(p.count || 1)));
+    const interval = Math.max(0, Math.min(86400, Math.round((p.interval || 0) * 60)));
+    const command =
+      p.mode === 'time'
+        ? { cyclic_timed_irrigation: { current_count: 0, total_number: count, irrigation_duration: Math.max(1, Math.min(86400, Math.round((p.amount || 1) * 60))), irrigation_interval: interval } }
+        : { cyclic_quantitative_irrigation: { current_count: 0, total_number: count, irrigation_capacity: Math.max(1, Math.min(6500, Math.round(p.amount || 1))), irrigation_interval: interval } };
+    this.valveCommand(command, event);
+  }
 
   readonly isStateUnknown = computed(() => {
     const s = this.device().state;

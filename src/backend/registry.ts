@@ -401,5 +401,9 @@ export class DeviceRegistry {
     if (state['smoke'] === true || state['smoke_alarm'] === true) {
       this.notifier.alarm(dev, 'smoke', 'Wykryto dym!');
     }
+    // Elektrozawór wody: wyciek za zaworem i brak wody na wejściu
+    const valveStatus = typeof state['current_device_status'] === 'string' ? state['current_device_status'] : '';
+    if (valveStatus.includes('water_leakage')) this.notifier.alarm(dev, 'valve_leak', 'Zawór wykrył wyciek wody!');
+    if (valveStatus.includes('water_shortage')) this.notifier.alarm(dev, 'valve_water_shortage', 'Brak wody na zaworze.');
   }
 }

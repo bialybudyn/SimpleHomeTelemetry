@@ -43,6 +43,15 @@ describe('state-mapper', () => {
     expect(categoryFromExposes([{ type: 'binary', property: 'contact', access: 1 }])).toBe('contact');
     expect(categoryFromExposes([{ type: 'numeric', property: 'temperature', access: 1 }])).toBe('sensor');
     expect(categoryFromExposes([{ type: 'enum', property: 'action', access: 1 }, { type: 'numeric', property: 'battery', access: 1 }])).toBe('button');
+    // SONOFF SWV / SWV-BSP: ma „state”, ale to zawór wody, nie przekaźnik (nie może się łapać pod „zgaś światła”)
+    const swv = [
+      { type: 'numeric', property: 'flow', access: 1 },
+      { type: 'numeric', property: 'battery', access: 5 },
+      { type: 'switch', features: [{ type: 'binary', property: 'state', access: 7 }] },
+      { type: 'enum', property: 'current_device_status', access: 1 },
+      { type: 'composite', property: 'cyclic_timed_irrigation', access: 7, features: [] },
+    ];
+    expect(categoryFromExposes(swv as never)).toBe('valve');
   });
 
   it('mapuje stan na płaskie pola i próbki', () => {

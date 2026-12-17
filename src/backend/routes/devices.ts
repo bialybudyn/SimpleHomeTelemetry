@@ -5,7 +5,7 @@ import type { Device, DeviceCategory, TuyaDpSpec } from '../../app/models/teleme
 
 const id = (req: Request) => String(req.params['id'] ?? '');
 
-const CATEGORIES: DeviceCategory[] = ['climate', 'fan', 'plug', 'switch', 'sensor', 'smoke', 'contact', 'occupancy', 'water_leak', 'tv'];
+const CATEGORIES: DeviceCategory[] = ['climate', 'fan', 'plug', 'switch', 'sensor', 'smoke', 'contact', 'occupancy', 'water_leak', 'tv', 'valve'];
 
 export function devicesRouter(b: Backend): Router {
   const r = Router();

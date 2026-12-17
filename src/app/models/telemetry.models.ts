@@ -1,4 +1,4 @@
-export type DeviceCategory = 'climate' | 'fan' | 'plug' | 'switch' | 'sensor' | 'smoke' | 'contact' | 'occupancy' | 'water_leak' | 'button' | 'tv';
+export type DeviceCategory = 'climate' | 'fan' | 'plug' | 'switch' | 'sensor' | 'smoke' | 'contact' | 'occupancy' | 'water_leak' | 'button' | 'tv' | 'valve';
 
 export type DeviceDriver = 'zigbee2mqtt' | 'sonoff' | 'tuya' | 'tv';
 
@@ -220,6 +220,22 @@ export interface Device {
   contact?: boolean | null;       // true = zamknięte, false = otwarte
   occupancy?: boolean | null;     // true = ruch/obecność wykryta
   water_leak?: boolean | null;    // true = alarm zalania
+
+  // Elektrozawór wody (SONOFF SWV / SWV-BSP): state ON = otwarty
+  /** Przepływ, m³/h. */
+  flow?: number | null;
+  current_device_status?: 'normal_state' | 'water_shortage' | 'water_leakage' | 'water_shortage & water_leakage' | string | null;
+  /** Zamknięcie po 30 min braku wody: 'ENABLE' / 'DISABLE'. */
+  auto_close_when_water_shortage?: 'ENABLE' | 'DISABLE' | string | null;
+  /** Program cykliczny w toku: 'working' / 'idle' (albo ON/OFF). */
+  valve_work_state?: string | boolean | null;
+  real_time_irrigation_duration?: number | null;
+  real_time_irrigation_volume?: number | null;
+  irrigation_start_time?: number | null;
+  irrigation_end_time?: number | null;
+  daily_irrigation_volume?: number | null;
+  cyclic_timed_irrigation?: { current_count?: number; total_number?: number; irrigation_duration?: number; irrigation_interval?: number } | null;
+  cyclic_quantitative_irrigation?: { current_count?: number; total_number?: number; irrigation_capacity?: number; irrigation_interval?: number } | null;
   illuminance?: number | null;    // lux
 
   // Alarmy lokalne z poziomu przeglądarki i powiadomienia
