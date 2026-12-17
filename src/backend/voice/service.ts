@@ -350,6 +350,14 @@ export class VoiceService {
           return done(bad.length === 0, `${on ? 'Włączam' : 'Wyłączam'}: ${list(okN)}.${bad.length ? ` Nie odpowiada: ${list(bad)}.` : ''}`, best);
         }
         if (!intent.target.length && !intent.types.length) return notFound([]);
+        // „włącz kino w salonie”: słowa poza pomieszczeniem pasują do sceny, a do żadnego urządzenia
+        if (intent.on === true && !intent.types.length) {
+          const autos = this.deps.automations();
+          const { room, rest } = this.splitRoom(intent.target, autos.map((a) => a.room));
+          const words = room ? rest : intent.target;
+          const pool2 = autos.filter((a) => !room || VoiceService.sameRoom(a.room, room));
+          if (words.length && VoiceService.byName(pool2, words).length && this.resolve(pool, words, []).unmatched) return this.runScene(intent.target, done);
+        }
         const { best, unmatched } = this.resolve(pool, intent.target, intent.types, nums);
         if (unmatched || !best.length) return notFound(intent.target);
         if (best.length > 1) {
@@ -517,18 +525,11 @@ export class VoiceService {
         return done(true, best.slice(0, 5).map((d) => `${d.friendly_name}: ${isOn(d) ? 'włączone' : 'wyłączone'}`).join(', ') + '.', best);
       }
 
-      case 'run_automation': {
-        const autos = this.deps.automations();
-        const scored = autos
-          .map((a) => ({ a, s: intent.target.filter((w) => tokens(a.name).some((n) => wordMatch(w, n))).length }))
-          .filter((x) => x.s > 0);
-        if (!scored.length) return done(false, `Nie znalazłem automatyzacji „${intent.target.join(' ')}”.`);
-        const top = Math.max(...scored.map((x) => x.s));
-        const best = scored.filter((x) => x.s === top);
-        if (best.length > 1) return done(false, `Pasuje kilka automatyzacji: ${list(best.map((x) => x.a.name))}.`);
-        const res = await this.deps.runAutomation(best[0].a.id);
-        return done(res.success, res.success ? `Uruchamiam „${best[0].a.name}”.` : res.result);
-      }
+      case 'run_automation':
+        return this.runScene(intent.target, done);
+
+      case 'list_scenes':
+        return this.listScenes(intent.target, done);
 
       case 'weather':
         return this.weather(intent, done);
@@ -588,7 +589,7 @@ export class VoiceService {
         return done(...this.cameraEventsReply(intent));
 
       case 'scene':
-        return this.scene(intent.scene, done);
+        return this.scene(intent.scene, done, intent.target);
 
       case 'valve':
         return this.valve(intent, all, done, ambiguous);
@@ -872,11 +873,117 @@ export class VoiceService {
 
   // --- sceny ---
 
-  private async scene(scene: Extract<Intent, { kind: 'scene' }>['scene'], done: (ok: boolean, reply: string, devices?: Device[]) => VoiceReply): Promise<VoiceReply> {
+  /**
+   * Pomieszczenie wymienione w słowach polecenia („w salonie”, „w pokoju alberta”) i pozostałe słowa.
+   * Przy remisie wygrywa pomieszczenie z najmniejszą liczbą niedopasowanych słów („Łazienka” przed „Łazienka Góra”).
+   */
+  private splitRoom(words: string[], extra: (string | null | undefined)[] = []): { room: string | null; rest: string[] } {
+    const rooms = [...new Set([...this.rooms(), ...extra.filter((r): r is string => !!r)])];
+    let best: { room: string; hit: Set<string>; miss: number } | null = null;
+    for (const room of rooms) {
+      const rt = tokens(room).filter((x) => !/^(pokoj|pokoju|pomieszczenie)$/.test(x));
+      if (!rt.length) continue;
+      const hit = new Set(words.filter((w) => rt.some((r) => wordMatch(w, r))));
+      if (!hit.size) continue;
+      const miss = rt.filter((r) => !words.some((w) => wordMatch(w, r))).length;
+      if (!best || hit.size > best.hit.size || (hit.size === best.hit.size && miss < best.miss)) best = { room, hit, miss };
+    }
+    if (!best) return { room: null, rest: words };
+    return { room: best.room, rest: words.filter((w) => !best!.hit.has(w)) };
+  }
+
+  private static sameRoom(a: string | null | undefined, b: string | null | undefined): boolean {
+    return !!a && !!b && a.toLocaleLowerCase('pl-PL') === b.toLocaleLowerCase('pl-PL');
+  }
+
+  /** Automatyzacje pasujące do słów nazwy (najwyższy wynik). */
+  private static byName(autos: Automation[], words: string[]): Automation[] {
+    const scored = autos.map((a) => ({ a, s: words.filter((w) => tokens(a.name).some((n) => wordMatch(w, n))).length })).filter((x) => x.s > 0);
+    if (!scored.length) return [];
+    const top = Math.max(...scored.map((x) => x.s));
+    return scored.filter((x) => x.s === top).map((x) => x.a);
+  }
+
+  /** „uruchom scenę kino w salonie”, „włącz scenę w kuchni”, „uruchom dobranoc”. */
+  private async runScene(words: string[], done: (ok: boolean, reply: string, devices?: Device[]) => VoiceReply): Promise<VoiceReply> {
+    const autos = this.deps.automations();
+    const label = (a: Automation) => (a.room ? `${a.name} (${a.room})` : a.name);
+    const run = async (a: Automation) => {
+      const res = await this.deps.runAutomation(a.id);
+      return done(res.success, res.success ? `Uruchamiam „${a.name}”${a.room ? ` w pomieszczeniu ${a.room}` : ''}.` : res.result);
+    };
+    const { room, rest } = this.splitRoom(words, autos.map((a) => a.room));
+    if (room) {
+      const inRoom = autos.filter((a) => VoiceService.sameRoom(a.room, room));
+      if (!rest.length) {
+        if (inRoom.length === 1) return run(inRoom[0]);
+        if (inRoom.length > 1) return done(false, `${room}: ${list(inRoom.map((a) => a.name))}. Którą scenę uruchomić?`);
+        return done(false, `W pomieszczeniu ${room} nie ma scen ani automatyzacji. Przypisz je w edytorze automatyzacji.`);
+      }
+      const hits = VoiceService.byName(inRoom, rest);
+      if (hits.length === 1) return run(hits[0]);
+      if (hits.length > 1) return done(false, `Pasuje kilka: ${list(hits.map(label))}.`);
+    }
+    if (!words.length) {
+      if (!autos.length) return done(false, 'Nie ma jeszcze żadnych scen ani automatyzacji.');
+      return done(false, `Którą scenę uruchomić? Na przykład: ${list(autos.slice(0, 5).map(label))}.`);
+    }
+    // Bez pomieszczenia (albo nazwa zawiera słowo pomieszczenia, np. „Salon wieczór”): po nazwie
+    const hits = VoiceService.byName(autos, words);
+    if (hits.length === 1) return run(hits[0]);
+    // „uruchom dobranoc”: scena całego domu przed scenami pomieszczeń o tej samej nazwie
+    const whole = hits.filter((a) => !a.room);
+    if (hits.length > 1 && whole.length === 1) return run(whole[0]);
+    if (hits.length > 1) {
+      // „uruchom kino” — kilka scen o tej nazwie w różnych pomieszczeniach
+      return done(false, `Pasuje kilka: ${list(hits.map(label))}. Powiedz, w którym pomieszczeniu.`);
+    }
+    return done(false, room ? `W pomieszczeniu ${room} nie ma sceny „${rest.join(' ')}”.` : `Nie znalazłem automatyzacji „${words.join(' ')}”.`);
+  }
+
+  /** „jakie są sceny w salonie”, „jakie mam sceny”. */
+  private listScenes(words: string[], done: (ok: boolean, reply: string, devices?: Device[]) => VoiceReply): VoiceReply {
+    const autos = this.deps.automations();
+    if (!autos.length) return done(true, 'Nie ma jeszcze żadnych scen ani automatyzacji.');
+    const name = (a: Automation) => (a.enabled === false ? `${a.name} (wyłączona)` : a.name);
+    if (words.length) {
+      const { room } = this.splitRoom(words, autos.map((a) => a.room));
+      if (!room) return done(false, `Nie znam pomieszczenia „${words.join(' ')}”.`);
+      const inRoom = autos.filter((a) => VoiceService.sameRoom(a.room, room));
+      return done(true, inRoom.length ? `${room}: ${list(inRoom.map(name))}.` : `W pomieszczeniu ${room} nie ma scen ani automatyzacji.`);
+    }
+    const groups = new Map<string, Automation[]>();
+    for (const a of autos) groups.set(a.room || 'Cały dom', [...(groups.get(a.room || 'Cały dom') ?? []), a]);
+    return done(true, [...groups.entries()].map(([r, as]) => `${r}: ${list(as.map(name))}`).join('. ') + '.');
+  }
+
+  private async scene(
+    scene: Extract<Intent, { kind: 'scene' }>['scene'],
+    done: (ok: boolean, reply: string, devices?: Device[]) => VoiceReply,
+    words: string[] = [],
+  ): Promise<VoiceReply> {
     const all = this.devices();
-    // Automatyzacja użytkownika o tej nazwie ma pierwszeństwo („Dobranoc”)
     const sceneName: Record<typeof scene, RegExp> = { goodnight: /dobranoc|dobra noc/, leaving: /wychodz|wyjscie z domu/, back: /powrot|wrocil/, morning: /dzien dobry|poranek/ };
-    const own = this.deps.automations().find((a) => sceneName[scene].test(norm(a.name ?? '')));
+    const autos = this.deps.automations();
+    const { room } = words.length ? this.splitRoom(words, autos.map((a) => a.room)) : { room: null };
+    // Automatyzacja użytkownika o tej nazwie ma pierwszeństwo („Dobranoc”); z pomieszczeniem — ta z tego pomieszczenia
+    const named = autos.filter((a) => sceneName[scene].test(norm(a.name ?? '')));
+    const own = room ? named.find((a) => VoiceService.sameRoom(a.room, room)) : (named.find((a) => !a.room) ?? named[0]);
+    if (room && (scene === 'goodnight' || scene === 'leaving')) {
+      // „dobranoc w sypialni”: scena pomieszczenia albo wyłączenie świateł i telewizorów tylko tam
+      const head = scene === 'goodnight' ? 'Dobranoc.' : 'Do zobaczenia.';
+      if (own) {
+        const r = await this.deps.runAutomation(own.id);
+        return done(r.success, `${head} ${r.success ? `Uruchamiam „${own.name}”.` : `Automatyzacja „${own.name}”: ${r.result}`}`);
+      }
+      const inRoom = (d: Device) => VoiceService.sameRoom(d.room, room);
+      const targets = [...this.lights(), ...all.filter((d) => d.category === 'tv')].filter((d) => inRoom(d) && isOn(d));
+      const res = await Promise.all(targets.map((d) => this.deps.send(d, { state: 'OFF' }).then((x) => ({ d, x }))));
+      const okN = res.filter((x) => x.x.success).map((x) => x.d.friendly_name);
+      const bad = res.filter((x) => !x.x.success).map((x) => x.d.friendly_name);
+      const body = okN.length ? `Wyłączam w pomieszczeniu ${room}: ${list(okN)}.` : `W pomieszczeniu ${room} światła i telewizory już są wyłączone.`;
+      return done(bad.length === 0, `${head} ${body}${bad.length ? ` Nie odpowiada: ${list(bad)}.` : ''}`, targets);
+    }
     const parts: string[] = [];
     if (own) {
       const r = await this.deps.runAutomation(own.id);

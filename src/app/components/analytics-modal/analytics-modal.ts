@@ -747,12 +747,13 @@ export class AnalyticsModal {
     return cat === 'contact' || cat === 'occupancy' || cat === 'water_leak';
   });
 
-  /** Przełącznik, przekaźnik, gniazdko lub wentylator: historia stanu wł./wył., a nie temperatury. */
+  /** Przełącznik, przekaźnik, gniazdko, wentylator, telewizor, zawór: historia stanu wł./wył., a nie temperatury. */
   readonly isSwitch = computed(() => {
     const d = this.device();
     if (!d || this.isEventSensor()) return false;
     const cat = this.category();
-    if (cat === 'switch' || cat === 'plug' || cat === 'fan') return true;
+    // Telewizor i elektrozawór też: nie mierzą temperatury, a karty „Średnia temp.” były puste
+    if (cat === 'switch' || cat === 'plug' || cat === 'fan' || cat === 'tv' || cat === 'valve') return true;
     // Urządzenie bez kategorii, ze stanem i bez czujnika temperatury
     return cat === 'sensor' && d.state != null && d.last_temperature == null;
   });

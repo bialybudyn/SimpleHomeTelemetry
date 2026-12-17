@@ -197,7 +197,8 @@ export type Intent =
   | { kind: 'delayed'; at: number; label: string; command: string; inner: Intent['kind'] }
   | { kind: 'inverter'; aspect: 'all' | 'pv' | 'load' | 'battery' | 'grid' | 'today' | 'yesterday' }
   | { kind: 'camera_events'; target: string[]; human: boolean; period: 'recent' | 'today' | 'night' | 'yesterday' | 'last' }
-  | { kind: 'scene'; scene: 'goodnight' | 'leaving' | 'back' | 'morning' }
+  | { kind: 'scene'; scene: 'goodnight' | 'leaving' | 'back' | 'morning'; target: string[] }
+  | { kind: 'list_scenes'; target: string[] }
   | { kind: 'tv_app'; app: string; target: string[] }
   | { kind: 'tv_input'; input: string; target: string[] }
   | { kind: 'tv_channel'; value: number | null; step: number; target: string[] }
@@ -401,10 +402,12 @@ function parseNow(text: string): Intent {
 
   // Sceny (nie gdy to polecenie automatyzacji: „uruchom dobranoc”)
   const sceneOk = !has(t, /^(automatyzac|scen)/) && !has(t, /^(uruchom|odpal|aktywuj|wykonaj)$/);
-  if (sceneOk && (has(t, /^dobranoc$/) || joined.includes(' dobra noc ') || (has(t, /^(ide|klade|idziemy|kladziemy)$/) && has(t, /^spac$/)))) return { kind: 'scene', scene: 'goodnight' };
-  if (sceneOk && has(t, /^(wychodze|wychodzimy|wyjezdzam|wyjezdzamy)$/)) return { kind: 'scene', scene: 'leaving' };
-  if (has(t, /^(wrocilem|wrocilam|wrocilismy|wrocilysmy)$/) || (has(t, /^(jestem|jestesmy)$/) && has(t, /^(domu|dom)$/) && t.length <= 4)) return { kind: 'scene', scene: 'back' };
-  if (joined.includes(' dzien dobry ')) return { kind: 'scene', scene: 'morning' };
+  // Pomieszczenie przy scenie: „dobranoc w sypialni” (słowa sceny i wtrącenia odfiltrowane)
+  const sceneTarget = () => target.filter((w) => !/^(dobranoc|dobra|noc|ide|klade|idziemy|kladziemy|spac|wychodze|wychodzimy|wyjezdzam|wyjezdzamy|wrocilem|wrocilam|wrocilismy|wrocilysmy|jestem|jestesmy|dzien|dobry)$/.test(w));
+  if (sceneOk && (has(t, /^dobranoc$/) || joined.includes(' dobra noc ') || (has(t, /^(ide|klade|idziemy|kladziemy)$/) && has(t, /^spac$/)))) return { kind: 'scene', scene: 'goodnight', target: sceneTarget() };
+  if (sceneOk && has(t, /^(wychodze|wychodzimy|wyjezdzam|wyjezdzamy)$/)) return { kind: 'scene', scene: 'leaving', target: sceneTarget() };
+  if (has(t, /^(wrocilem|wrocilam|wrocilismy|wrocilysmy)$/) || (has(t, /^(jestem|jestesmy)$/) && has(t, /^(domu|dom)$/) && t.length <= 4)) return { kind: 'scene', scene: 'back', target: [] };
+  if (joined.includes(' dzien dobry ')) return { kind: 'scene', scene: 'morning', target: sceneTarget() };
 
   // Wszystkie światła w domu
   const allWord = has(t, /^(wszystko|wszystkie|wszystkich|cale|caly|calym)$/);
@@ -548,9 +551,12 @@ function parseNow(text: string): Intent {
     if (has(t, /^(wlacz|wlaczyc|uruchom)$/)) return { kind: 'heating_mode', mode: 'auto' };
   }
 
-  // Automatyzacje i sceny
+  // Automatyzacje i sceny: „jakie są sceny w salonie”, „uruchom scenę kino w salonie”, „włącz scenę w kuchni”
+  if (types.includes('automation') && (isQuestion || has(t, /^(lista|liste|pokaz|wymien|podaj|powiedz)$/))) {
+    return { kind: 'list_scenes', target: target.filter((w) => !/^(lista|liste|pokaz|wymien|mamy|mam|sa)$/.test(w)) };
+  }
   if (types.includes('automation') || (has(t, /^(uruchom|odpal|aktywuj|wykonaj)$/) && !types.some((x) => x !== 'automation'))) {
-    if (target.length) return { kind: 'run_automation', target };
+    if (target.length || types.includes('automation')) return { kind: 'run_automation', target };
   }
 
   // Pytania
@@ -592,7 +598,7 @@ export const COMMAND_WORDS = (
   'światło światła światło lampa lampę lampy lampka lampkę lampki oświetlenie żyrandol gniazdko gniazdka gniazdku wtyczkę ' +
   'telewizor telewizora telewizorze telewizję wentylator wentylatora wiatrak termostat termostatu głowicę głowica kaloryfer grzejnik czujnik termometr ' +
   'drzwi okno okna oknie brama bramy furtka piec pieca piecu ogrzewanie ogrzewania kominek kominka kominku boost dogrzej podgrzej ' +
-  'automatyzację automatyzacja scenę scena tryb trybie automatyczny harmonogram ręczny ' +
+  'automatyzację automatyzacja automatyzacje automatyzacji scenę scena sceny scen scenie wymień tryb trybie automatyczny harmonogram ręczny ' +
   'w we na do u z ze i o przez czy jaka jaki jakie ile jak jest są mi proszę teraz podaj powiedz sprawdź ' +
   'temperatura temperaturę temperatury stopni stopnia stopnie stopień wilgotność wilgotności ciepło zimno ' +
   'otwarte otwarta otwarty zamknięte zamknięta zamknięty włączone włączony włączona wyłączone wyłączony wyłączona zapalone zapalony zapalona świeci ' +

@@ -50,7 +50,14 @@ function setup() {
       stopFireplace: async () => undefined,
       fireplaceActive: () => false,
     },
-    automations: () => [{ id: 'a1', name: 'Dobranoc' } as never, { id: 'a2', name: 'Ruch kamera' } as never],
+    automations: () => [
+      { id: 'a1', name: 'Dobranoc' } as never,
+      { id: 'a2', name: 'Ruch kamera' } as never,
+      { id: 'k1', name: 'Kino', room: 'Salon' } as never,
+      { id: 'k2', name: 'Kino', room: 'Sypialnia' } as never,
+      { id: 'w1', name: 'Wieczór', room: 'Salon' } as never,
+      { id: 'j1', name: 'Kolacja', room: 'Jadalnia' } as never,
+    ],
     runAutomation,
     audit: () => undefined,
     forecast: async () => ({
@@ -200,6 +207,63 @@ describe('warianty wypowiedzi', () => {
     expect(parseCommand('jak jest na dworze')).toMatchObject({ kind: 'weather', aspect: 'general' });
     expect(parseCommand('kto był w nocy')).toMatchObject({ kind: 'camera_events', target: [], human: true, period: 'night' });
     expect(parseCommand('co możesz')).toMatchObject({ kind: 'help' });
+  });
+});
+
+describe('sceny w pomieszczeniach', () => {
+  it('parser: uruchomienie, lista, dobranoc w pomieszczeniu', () => {
+    expect(parseCommand('uruchom scenę kino w salonie')).toMatchObject({ kind: 'run_automation', target: ['kino', 'salonie'] });
+    expect(parseCommand('włącz scenę w kuchni')).toMatchObject({ kind: 'run_automation', target: ['kuchni'] });
+    expect(parseCommand('jakie są sceny w salonie')).toMatchObject({ kind: 'list_scenes', target: ['salonie'] });
+    expect(parseCommand('jakie mam sceny')).toMatchObject({ kind: 'list_scenes', target: [] });
+    expect(parseCommand('dobranoc w sypialni')).toMatchObject({ kind: 'scene', scene: 'goodnight', target: ['sypialni'] });
+  });
+
+  it('„uruchom scenę kino w salonie” wybiera scenę z tego pomieszczenia', async () => {
+    const { voice, runAutomation } = setup();
+    const r = await voice.handle('uruchom scenę kino w salonie');
+    expect(r.ok).toBe(true);
+    expect(runAutomation).toHaveBeenLastCalledWith('k1');
+    await voice.handle('włącz scenę kino w sypialni');
+    expect(runAutomation).toHaveBeenLastCalledWith('k2');
+  });
+
+  it('sama nazwa pomieszczenia: jedna scena → uruchamia, kilka → pyta', async () => {
+    const { voice, runAutomation } = setup();
+    await voice.handle('włącz scenę w jadalni');
+    expect(runAutomation).toHaveBeenLastCalledWith('j1');
+    const r = await voice.handle('uruchom scenę w salonie');
+    expect(r.ok).toBe(false);
+    expect(r.reply).toBe('Salon: Kino i Wieczór. Którą scenę uruchomić?');
+  });
+
+  it('„uruchom kino” bez pomieszczenia przy dwóch scenach — pyta, gdzie', async () => {
+    const { voice, runAutomation } = setup();
+    const r = await voice.handle('uruchom kino');
+    expect(r.reply).toMatch(/Kino \(Salon\) i Kino \(Sypialnia\)\. Powiedz, w którym pomieszczeniu/);
+    expect(runAutomation).not.toHaveBeenCalled();
+  });
+
+  it('„włącz wieczór w salonie” — nie ma takiego urządzenia, jest scena', async () => {
+    const { voice, runAutomation, send } = setup();
+    const r = await voice.handle('włącz wieczór w salonie');
+    expect(r.ok).toBe(true);
+    expect(runAutomation).toHaveBeenLastCalledWith('w1');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('lista scen: w pomieszczeniu i całego domu', async () => {
+    const { voice } = setup();
+    expect((await voice.handle('jakie są sceny w salonie')).reply).toBe('Salon: Kino i Wieczór.');
+    expect((await voice.handle('jakie mam sceny')).reply).toMatch(/^Cały dom: Dobranoc i Ruch kamera\. Salon: Kino i Wieczór\. Sypialnia: Kino\. Jadalnia: Kolacja\.$/);
+  });
+
+  it('„dobranoc w sypialni” wyłącza tylko telewizor w sypialni (bez sceny pomieszczenia)', async () => {
+    const { voice, send, runAutomation } = setup();
+    const r = await voice.handle('dobranoc w sypialni');
+    expect(runAutomation).not.toHaveBeenCalled();
+    expect(r.reply).toMatch(/^Dobranoc\. /);
+    for (const [d] of send.mock.calls) expect((d as Device).room).toBe('Sypialnia');
   });
 });
 
