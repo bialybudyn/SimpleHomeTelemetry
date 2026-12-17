@@ -20,6 +20,25 @@ interface VoiceResponse {
 
 type State = 'idle' | 'listening' | 'thinking';
 
+interface CameraListenSettings {
+  enabled: boolean;
+  camera_id: string | null;
+  reply_tv: boolean;
+  sensitivity: 'low' | 'normal' | 'high';
+}
+
+interface CameraListenInfo {
+  settings: CameraListenSettings;
+  status: {
+    state: 'off' | 'starting' | 'listening' | 'error';
+    camera: string | null;
+    message: string | null;
+    last_wake: number | null;
+    history: { at: number; heard: string; reply: string; ok: boolean }[];
+  };
+  cameras: { id: string; name: string; enabled: boolean; audio?: boolean | null }[];
+}
+
 const TARGET_RATE = 16_000;
 const MAX_SEC = 8;
 const SILENCE_MS = 1100;
@@ -58,6 +77,7 @@ const ROOM_WORDS = [
           <div class="flex gap-1">
             <button type="button" (click)="tab.set('voice')" class="px-3 py-1 rounded-lg text-sm cursor-pointer" [class]="tab() === 'voice' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'">Głos</button>
             <button type="button" (click)="openRooms()" class="px-3 py-1 rounded-lg text-sm cursor-pointer" [class]="tab() === 'rooms' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'">Pomieszczenia</button>
+            <button type="button" (click)="openCamera()" class="px-3 py-1 rounded-lg text-sm cursor-pointer" [class]="tab() === 'camera' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'">Kamera</button>
           </div>
           <button type="button" (click)="close()" class="text-slate-400 hover:text-white cursor-pointer" title="Zamknij"><mat-icon>close</mat-icon></button>
         </div>
@@ -107,6 +127,61 @@ const ROOM_WORDS = [
               <p class="mt-2 text-slate-500">Rozpoznawanie mowy działa na serwerze, nagranie nie wychodzi z domu. Urządzenia rozpoznaję po nazwie i pomieszczeniu.</p>
             </details>
           </div>
+        } @else if (tab() === 'camera') {
+          <div class="p-4 space-y-3 overflow-y-auto text-sm">
+            <p class="text-xs text-slate-400">Powiedz <b class="text-slate-200">„hej dom”</b> przy kamerze z mikrofonem, a potem polecenie — jednym tchem („hej dom, zgaś światło w salonie”) albo po chwili. Dźwięk rozpoznaje serwer; nic nie jest nagrywane ani wysyłane poza dom.</p>
+            @if (cam(); as c) {
+              <div class="flex items-start gap-2 rounded-lg px-3 py-2 border"
+                [class]="c.status.state === 'listening' ? 'border-emerald-700/60 bg-emerald-950/40 text-emerald-200' : c.status.state === 'error' ? 'border-rose-700/60 bg-rose-950/40 text-rose-200' : 'border-slate-700 bg-slate-950/60 text-slate-300'">
+                <mat-icon class="!text-lg !w-5 !h-5 shrink-0">{{ c.status.state === 'listening' ? 'hearing' : c.status.state === 'error' ? 'error' : c.status.state === 'starting' ? 'hourglass_top' : 'hearing_disabled' }}</mat-icon>
+                <div class="text-xs">
+                  <div class="font-semibold">{{ c.status.state === 'listening' ? 'Słucham w kamerze ' + c.status.camera : c.status.state === 'starting' ? 'Uruchamiam…' : c.status.state === 'error' ? 'Problem z nasłuchem' : 'Nasłuch wyłączony' }}</div>
+                  @if (c.status.message) { <div class="opacity-80">{{ c.status.message }}</div> }
+                  @if (c.status.last_wake) { <div class="opacity-70">Ostatnie „hej dom”: {{ timeOf(c.status.last_wake) }}</div> }
+                </div>
+              </div>
+              <label class="flex items-center gap-2 cursor-pointer select-none text-slate-200">
+                <input type="checkbox" class="accent-cyan-500" [checked]="camForm().enabled" (change)="patchCam({ enabled: $any($event.target).checked })" /> Słuchaj „hej dom”
+              </label>
+              <div class="flex items-center gap-2">
+                <select class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-slate-200" (change)="patchCam({ camera_id: $any($event.target).value || null })" aria-label="Kamera">
+                  <option value="" [selected]="!camForm().camera_id">— wybierz kamerę —</option>
+                  @for (k of c.cameras; track k.id) {
+                    <option [value]="k.id" [selected]="k.id === camForm().camera_id">{{ k.name }}{{ k.audio === true ? ' · mikrofon' : k.audio === false ? ' · bez dźwięku' : '' }}</option>
+                  }
+                </select>
+                <button type="button" (click)="loadCamera(true)" [disabled]="probing()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs cursor-pointer whitespace-nowrap">{{ probing() ? 'Sprawdzam…' : 'Sprawdź mikrofony' }}</button>
+              </div>
+              <div class="flex items-center gap-2 text-xs text-slate-400">
+                <span>Czułość</span>
+                <select class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-200" (change)="patchCam({ sensitivity: $any($event.target).value })" aria-label="Czułość">
+                  <option value="low" [selected]="camForm().sensitivity === 'low'">mniejsza (mniej pomyłek)</option>
+                  <option value="normal" [selected]="camForm().sensitivity === 'normal'">normalna</option>
+                  <option value="high" [selected]="camForm().sensitivity === 'high'">większa (z daleka)</option>
+                </select>
+              </div>
+              <label class="flex items-center gap-2 cursor-pointer select-none text-xs text-slate-400">
+                <input type="checkbox" class="accent-cyan-500" [checked]="camForm().reply_tv" (change)="patchCam({ reply_tv: $any($event.target).checked })" /> Odpowiadaj głosem na telewizorze (z ustawień komunikatów)
+              </label>
+              <div class="flex justify-end">
+                <button type="button" (click)="saveCamera()" [disabled]="savingCam()" class="px-4 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white text-sm cursor-pointer">Zapisz</button>
+              </div>
+              @if (c.status.history.length) {
+                <div class="border-t border-slate-800 pt-2 space-y-1.5">
+                  <div class="text-[11px] uppercase tracking-wide text-slate-500">Ostatnie polecenia</div>
+                  @for (h of c.status.history; track h.at) {
+                    <div class="text-xs">
+                      <span class="text-slate-500">{{ timeOf(h.at) }}</span> <span class="text-slate-200">„{{ h.heard }}”</span>
+                      <div [class]="h.ok ? 'text-emerald-300/90' : 'text-amber-300/90'">{{ h.reply }}</div>
+                    </div>
+                  }
+                </div>
+              }
+              <p class="text-[11px] text-slate-500">Z kamery nie wyłączam przekaźników na szynie DIN. Jeśli kamera jest przy drzwiach lub na zewnątrz, pamiętaj, że polecenie może wydać każdy, kogo słyszy.</p>
+            } @else {
+              <p class="text-xs text-slate-500">Wczytuję…</p>
+            }
+          </div>
         } @else {
           <div class="flex flex-col min-h-0">
             <div class="px-4 pt-3 pb-2 text-xs text-slate-400 space-y-2">
@@ -145,7 +220,7 @@ export class VoiceControl {
   private readonly browser = isPlatformBrowser(inject(PLATFORM_ID));
 
   readonly open = signal(false);
-  readonly tab = signal<'voice' | 'rooms'>('voice');
+  readonly tab = signal<'voice' | 'rooms' | 'camera'>('voice');
   readonly state = signal<State>('idle');
   readonly speaking = signal(false);
   readonly bars = signal<number[]>(new Array(12).fill(8));
@@ -390,6 +465,69 @@ export class VoiceControl {
   });
 
   readonly dirtyCount = computed(() => this.assignable().filter((d) => this.isDirty(d)).length);
+
+  // ── Nasłuch „hej dom” w kamerze ──
+  readonly cam = signal<CameraListenInfo | null>(null);
+  readonly camForm = signal<CameraListenSettings>({ enabled: false, camera_id: null, reply_tv: true, sensitivity: 'normal' });
+  readonly probing = signal(false);
+  readonly savingCam = signal(false);
+  private camPoll: ReturnType<typeof setInterval> | null = null;
+
+  openCamera(): void {
+    this.tab.set('camera');
+    void this.loadCamera(false, true);
+    if (this.browser && !this.camPoll) {
+      this.camPoll = setInterval(() => {
+        if (!this.open() || this.tab() !== 'camera') {
+          clearInterval(this.camPoll!);
+          this.camPoll = null;
+          return;
+        }
+        void this.loadCamera(false);
+      }, 5000);
+    }
+  }
+
+  async loadCamera(probe: boolean, resetForm = false): Promise<void> {
+    if (probe) this.probing.set(true);
+    try {
+      const r = await firstValueFrom(this.http.get<CameraListenInfo>(`/api/voice/camera${probe ? '?probe=1' : ''}`));
+      const prev = this.cam();
+      // Wynik sprawdzenia mikrofonów zostaje przy odświeżaniu stanu
+      if (prev && !probe) r.cameras = r.cameras.map((k) => ({ ...k, audio: k.audio ?? prev.cameras.find((p) => p.id === k.id)?.audio }));
+      this.cam.set(r);
+      if (resetForm || !prev) this.camForm.set({ ...r.settings });
+    } catch (e) {
+      this.error.set(e instanceof HttpErrorResponse ? (e.error?.message ?? e.message) : String(e));
+    } finally {
+      this.probing.set(false);
+    }
+  }
+
+  patchCam(p: Partial<CameraListenSettings>): void {
+    this.camForm.update((f) => ({ ...f, ...p }));
+  }
+
+  async saveCamera(): Promise<void> {
+    this.savingCam.set(true);
+    try {
+      const r = await firstValueFrom(this.http.put<{ settings: CameraListenSettings; status: CameraListenInfo['status'] }>('/api/voice/camera', this.camForm()));
+      this.camForm.set({ ...r.settings });
+      this.cam.update((c) => (c ? { ...c, settings: r.settings, status: r.status } : c));
+      setTimeout(() => void this.loadCamera(false), 1500);
+    } catch (e) {
+      const msg = e instanceof HttpErrorResponse ? (e.error?.message ?? e.message) : String(e);
+      this.cam.update((c) => (c ? { ...c, status: { ...c.status, state: 'error', message: msg } } : c));
+    } finally {
+      this.savingCam.set(false);
+    }
+  }
+
+  timeOf(ms: number): string {
+    const d = new Date(ms);
+    const today = new Date().toDateString() === d.toDateString();
+    return d.toLocaleString('pl-PL', today ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  }
 
   openRooms(): void {
     this.tab.set('rooms');

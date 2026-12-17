@@ -4,6 +4,7 @@ import { EventBus } from './events';
 import { History } from './history';
 import { Notifier } from './notifications';
 import { DeviceRegistry } from './registry';
+import type { Device } from '../app/models/telemetry.models';
 import { Zigbee2MqttDriver } from './drivers/zigbee2mqtt';
 import { SonoffDriver } from './drivers/sonoff';
 import { TuyaDriver } from './drivers/tuya';
@@ -31,6 +32,8 @@ import { StormWatch } from './weather/storm';
 import { join } from 'node:path';
 import { AccountStore } from './accounts';
 import { SpeechRecognizer } from './voice/stt';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { CAMERA_LISTEN_KEY, CameraListener, DEFAULT_CAMERA_LISTEN, type CameraListenSettings } from './voice/camera-listener';
 import { VoiceService } from './voice/service';
 import { fetchHomeForecast } from './voice/forecast';
 import type { VoiceTimer } from './voice/timers';
@@ -70,6 +73,7 @@ export interface Backend {
   stt: SpeechRecognizer;
   voice: VoiceService;
   rooms: RoomsService;
+  cameraListener: CameraListener;
   start(): void;
   stop(): void;
 }
@@ -190,10 +194,19 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   // Sterowanie głosem: rozpoznawanie offline + wykonanie poleceń
   const stt = new SpeechRecognizer({ python: config.voskPython, libDir: config.voskLib, modelDir: config.voskModel });
   const VOICE_AUDIT = { ieee_address: 'voice', friendly_name: 'Sterowanie głosem' };
+  // Skąd przyszło polecenie głosowe: z mikrofonu kamery nie odcinamy zasilania przekaźnikami DIN
+  const voiceSource = new AsyncLocalStorage<'camera'>();
+  const isDinRelay = (dev: Device) => /zb1gsp|basic-zb1/i.test(`${dev.model ?? ''} ${dev.friendly_name}`);
   const voice = new VoiceService({
     devices: () => registry.all(),
     roomList: () => rooms.list(),
     send: async (dev, command) => {
+      if (voiceSource.getStore() === 'camera' && isDinRelay(dev)) {
+        const st = String(command['state'] ?? '').toUpperCase();
+        if (st === 'OFF' || (st === 'TOGGLE' && dev.state === 'ON')) {
+          return { success: false, message: 'przekaźnika na szynie DIN nie wyłączam poleceniem z kamery — zrób to w panelu' };
+        }
+      }
       const driver = registry.driverFor(dev);
       if (!driver) return { success: false, message: 'brak sterownika' };
       const res = await driver.sendCommand(dev, command);
@@ -288,6 +301,22 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   let maintenance: ReturnType<typeof setInterval> | null = null;
   let scheduleTimer: ReturnType<typeof setInterval> | null = null;
 
+  // Nasłuch „hej dom” przez mikrofon kamery
+  const cameraListener = new CameraListener({
+    getSettings: () => ({ ...DEFAULT_CAMERA_LISTEN, ...db.getSetting<Partial<CameraListenSettings>>(CAMERA_LISTEN_KEY, {}) }),
+    saveSettings: (s) => db.setSetting(CAMERA_LISTEN_KEY, s),
+    cameras: () => cctv.configsWithSecrets(),
+    isActive: (cam) => cctv.isActive(cam),
+    sttAvailable: () => stt.available(),
+    grammar: () => voice.grammar(),
+    handle: (text) => voiceSource.run('camera', () => voice.handle(text)),
+    say: (text) => announcer.say(text, { title: 'Hej dom' }),
+    python: config.voskPython,
+    libDir: config.voskLib,
+    modelDir: config.voskModel,
+    ffmpegPath: config.ffmpegPath,
+  });
+
   return {
     db,
     events,
@@ -320,8 +349,10 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     stt,
     voice,
     rooms,
+    cameraListener,
     start() {
       voice.start();
+      cameraListener.start();
       z2m.start();
       sonoff.start();
       tuya.start();
@@ -351,6 +382,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     },
     stop() {
       stt.stop();
+      cameraListener.stop();
       voice.stop();
       if (maintenance) clearInterval(maintenance);
       if (scheduleTimer) clearInterval(scheduleTimer);

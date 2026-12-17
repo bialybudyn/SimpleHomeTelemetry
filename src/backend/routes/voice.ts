@@ -3,6 +3,7 @@ import express, { Router, type Response } from 'express';
 import type { Backend } from '../context';
 import { MAX_AUDIO_BYTES, SttError } from '../voice/stt';
 import type { VoiceReply } from '../voice/service';
+import { probeAudio } from '../voice/camera-listener';
 
 /**
  * Sterowanie głosem z panelu: nagranie (PCM 16 kHz mono) → rozpoznanie offline → polecenie → odpowiedź
@@ -79,6 +80,39 @@ export function voiceRouter(b: Backend): Router {
     }
     if (changed) b.registry.audit('control', { ieee_address: 'voice', friendly_name: 'Sterowanie głosem' }, `Zmieniono pomieszczenia ${changed} urządzeń`);
     res.json({ success: true, changed, rooms: b.voice.rooms() });
+  });
+
+  /** Kamery z mikrofonem: wynik sprawdzenia trzymamy 10 min (każde sprawdzenie to połączenie z kamerą). */
+  const audioCache = new Map<string, { at: number; audio: boolean | null }>();
+  const cameraAudio = async () => {
+    const cams = b.cctv.configsWithSecrets();
+    return Promise.all(
+      cams.map(async (c) => {
+        const hit = audioCache.get(c.id);
+        let audio = hit && Date.now() - hit.at < 10 * 60_000 ? hit.audio : undefined;
+        if (audio === undefined) {
+          audio = c.enabled === false ? null : await probeAudio(c.url);
+          audioCache.set(c.id, { at: Date.now(), audio });
+        }
+        return { id: c.id, name: c.name, enabled: c.enabled !== false, audio };
+      }),
+    );
+  };
+
+  /** Nasłuch „hej dom” przez mikrofon kamery: ustawienia, stan i ostatnie polecenia. */
+  r.get('/api/voice/camera', async (req, res) => {
+    const cameras = req.query['probe'] === '1' ? await cameraAudio() : b.cctv.cameras().map((c) => ({ id: c.id, name: c.name, enabled: c.enabled !== false, audio: audioCache.get(c.id)?.audio }));
+    res.json({ success: true, settings: b.cameraListener.settings(), status: b.cameraListener.info(), cameras, stt: b.stt.available(), tts: b.tts.available() });
+  });
+
+  r.put('/api/voice/camera', (req, res) => {
+    try {
+      const s = b.cameraListener.setSettings(req.body);
+      b.registry.audit('control', { ieee_address: 'voice', friendly_name: 'Sterowanie głosem' }, s.enabled ? 'Włączono nasłuch „hej dom” w kamerze' : 'Wyłączono nasłuch „hej dom” w kamerze');
+      res.json({ success: true, settings: s, status: b.cameraListener.info() });
+    } catch (err) {
+      res.status(400).json({ success: false, message: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   return r;
