@@ -354,6 +354,16 @@ export class VoiceService {
           return switchAll(best);
         }
         if (!intent.target.length && !intent.types.length) return notFound([]);
+        // „wyłącz światło w salonie”, „zgaś w kuchni i w salonie”: wszystkie światła w tych pomieszczeniach
+        // (tylko światła — nie każde gniazdko w pomieszczeniu)
+        if (((intent.types.length && intent.types.every((t) => t === 'light')) || (intent.lightVerb && !intent.types.length)) && intent.target.length) {
+          const { rooms, rest } = this.roomsIn(intent.target);
+          if (rooms.length && !rest.length) {
+            const lights = this.lights().filter((d) => rooms.some((r) => this.inRoom(d, r)));
+            if (!lights.length) return done(false, `${rooms.length > 1 ? `W pomieszczeniach ${list(rooms)}` : `W pomieszczeniu ${rooms[0]}`} nie ma przypisanych świateł. Przypisz je w ustawieniach (Pomieszczenia) albo w okienku urządzenia.`);
+            return switchAll(lights);
+          }
+        }
         // „włącz kino w salonie”: słowa poza pomieszczeniem pasują do sceny, a do żadnego urządzenia
         if (intent.on === true && !intent.types.length) {
           const autos = this.deps.automations();
@@ -903,6 +913,33 @@ export class VoiceService {
     }
     if (!best) return { room: null, rest: words };
     return { room: best.room, rest: words.filter((w) => !best!.hit.has(w)) };
+  }
+
+  /**
+   * Wszystkie pomieszczenia w słowach („kuchni i w salonie” → Kuchnia, Salon) i słowa, które zostały
+   * (bez spójników i przyimków).
+   */
+  private roomsIn(words: string[]): { rooms: string[]; rest: string[] } {
+    const found: string[] = [];
+    const used = new Set<string>();
+    for (const room of this.rooms()) {
+      const rt = tokens(room).filter((x) => !/^(pokoj|pokoju|pomieszczenie|pomieszczeniu)$/.test(x));
+      if (!rt.length) continue;
+      const hit = words.filter((w) => rt.some((r) => wordMatch(w, r)));
+      if (!rt.every((r) => words.some((w) => wordMatch(w, r)))) continue;
+      found.push(room);
+      for (const w of hit) used.add(w);
+    }
+    const rest = words.filter((w) => !used.has(w) && !/^(i|oraz|a|w|we|na|tez|pokoj|pokoju|pomieszczeniu|pomieszczenie)$/.test(w));
+    return { rooms: found, rest };
+  }
+
+  /** Urządzenie w pomieszczeniu: przypisane albo (bez przypisania) z pomieszczeniem w nazwie. */
+  private inRoom(d: Device, room: string): boolean {
+    if (d.room) return VoiceService.sameRoom(d.room, room);
+    const rt = tokens(room).filter((x) => !/^(pokoj|pokoju|pomieszczenie)$/.test(x));
+    const nt = tokens(d.friendly_name);
+    return rt.length > 0 && rt.every((r) => nt.some((n) => wordMatch(n, r)));
   }
 
   private static sameRoom(a: string | null | undefined, b: string | null | undefined): boolean {

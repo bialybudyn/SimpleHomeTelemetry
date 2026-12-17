@@ -173,7 +173,7 @@ function weatherDay(t: string[]): WeatherDay {
 }
 
 export type Intent =
-  | { kind: 'power'; on: boolean | 'toggle'; target: string[]; types: SpokenType[]; all: boolean }
+  | { kind: 'power'; on: boolean | 'toggle'; target: string[]; types: SpokenType[]; all: boolean; lightVerb?: boolean }
   | { kind: 'set_temp'; value: number; target: string[]; types: SpokenType[] }
   | { kind: 'boost'; on: boolean }
   | { kind: 'heating_mode'; mode: 'auto' | 'off' }
@@ -411,7 +411,10 @@ function parseNow(text: string): Intent {
 
   // Wszystkie światła w domu
   const allWord = has(t, /^(wszystko|wszystkie|wszystkich|cale|caly|calym)$/);
-  if (types.includes('light') && allWord && !target.length) {
+  // „zgaś wszędzie”, „wyłącz światło wszędzie”
+  const everywhere = has(t, /^wszedzie$/) && target.every((w) => /^(wszedzie|w|we|i)$/.test(w));
+  const lightVerb = has(t, /^(zapal|zapalic|zgas|zgasic)$/);
+  if ((types.includes('light') && allWord && !target.length) || (everywhere && (types.includes('light') || (lightVerb && !types.length)))) {
     if (has(t, /^(wlacz|wlaczyc|zapal|zapalic)$/)) return { kind: 'lights_all', on: true, magic: false };
     if (has(t, /^(wylacz|wylaczyc|zgas|zgasic)$/)) return { kind: 'lights_all', on: false, magic: false };
   }
@@ -547,8 +550,8 @@ function parseNow(text: string): Intent {
   if (types.includes('heating') || has(t, /^(harmonogram|harmonogramu|automatyczny|automatycznym)$/)) {
     if (has(t, /^(automatyczny|automatycznym|harmonogram|harmonogramu|harmonogramem)$/)) return { kind: 'heating_mode', mode: 'auto' };
     if (isQuestion || has(t, /^(grzeje|dziala|pracuje|chodzi)$/)) return { kind: 'query_heating' };
-    if (has(t, /^(wylacz|wylaczyc|zatrzymaj)$/)) return { kind: 'heating_mode', mode: 'off' };
-    if (has(t, /^(wlacz|wlaczyc|uruchom)$/)) return { kind: 'heating_mode', mode: 'auto' };
+    if (has(t, /^(wylacz|wylaczyc|zatrzymaj|zgas|zgasic)$/)) return { kind: 'heating_mode', mode: 'off' };
+    if (has(t, /^(wlacz|wlaczyc|uruchom|zapal|zapalic)$/)) return { kind: 'heating_mode', mode: 'auto' };
   }
 
   // Automatyzacje i sceny: „jakie są sceny w salonie”, „uruchom scenę kino w salonie”, „włącz scenę w kuchni”
@@ -570,8 +573,9 @@ function parseNow(text: string): Intent {
 
   // Włącz / wyłącz
   const all = has(t, /^(wszystko|wszystkie|wszystkich|cale|caly)$/);
-  if (has(t, /^(wlacz|wlaczyc|zapal|zapalic|uruchom|odpal)$/)) return { kind: 'power', on: true, target, types, all };
-  if (has(t, /^(wylacz|wylaczyc|zgas|zgasic|zatrzymaj)$/)) return { kind: 'power', on: false, target, types, all };
+  // lightVerb: „zgaś w salonie”, „zapal w kuchni” — samo pomieszczenie po zgaś / zapal znaczy światło
+  if (has(t, /^(wlacz|wlaczyc|zapal|zapalic|uruchom|odpal)$/)) return { kind: 'power', on: true, target, types, all, ...(lightVerb ? { lightVerb } : {}) };
+  if (has(t, /^(wylacz|wylaczyc|zgas|zgasic|zatrzymaj)$/)) return { kind: 'power', on: false, target, types, all, ...(lightVerb ? { lightVerb } : {}) };
   if (has(t, /^(przelacz|przelaczyc)$/)) return { kind: 'power', on: 'toggle', target, types, all };
 
   // Światło bez czasownika: „daj światło w kuchni”, „potrzebuję światła”, „ciemno w salonie”, „światło w kuchni”
@@ -594,7 +598,7 @@ function parseNow(text: string): Intent {
 
 /** Słowa poleceń (z polskimi znakami, tak jak w modelu mowy). */
 export const COMMAND_WORDS = (
-  'włącz wyłącz włączyć wyłączyć zapal zgaś przełącz uruchom odpal aktywuj wykonaj zatrzymaj ustaw zmień zrób nastaw podnieś obniż ' +
+  'wszędzie oraz włącz wyłącz włączyć wyłączyć zapal zgaś przełącz uruchom odpal aktywuj wykonaj zatrzymaj ustaw zmień zrób nastaw podnieś obniż ' +
   'światło światła światło lampa lampę lampy lampka lampkę lampki oświetlenie żyrandol gniazdko gniazdka gniazdku wtyczkę ' +
   'telewizor telewizora telewizorze telewizję wentylator wentylatora wiatrak termostat termostatu głowicę głowica kaloryfer grzejnik czujnik termometr ' +
   'drzwi okno okna oknie brama bramy furtka piec pieca piecu ogrzewanie ogrzewania kominek kominka kominku boost dogrzej podgrzej ' +

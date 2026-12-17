@@ -314,6 +314,24 @@ describe('VoiceService', () => {
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ ieee_address: 'salon' }), { state: 'OFF' });
   });
 
+  it('światła w pomieszczeniach: „zgaś w salonie”, kilka pomieszczeń, pomieszczenie bez świateł', async () => {
+    const { voice, send } = setup();
+    await voice.handle('zgaś w salonie');
+    expect(send.mock.calls.map((c) => c[0].ieee_address).sort()).toEqual(['salon', 'sled']);
+    send.mockClear();
+    await voice.handle('wyłącz światło w salonie i w pokoju alberta');
+    expect(send.mock.calls.map((c) => c[0].ieee_address).sort()).toEqual(['lampki', 'salon', 'sled']);
+    send.mockClear();
+    const r = await voice.handle('zgaś światło w sypialni');
+    expect(r.ok).toBe(false);
+    expect(r.reply).toMatch(/Sypialnia nie ma przypisanych świateł/);
+    expect(send).not.toHaveBeenCalled();
+    expect(parseCommand('zgaś wszędzie')).toMatchObject({ kind: 'lights_all', on: false });
+    expect(parseCommand('wyłącz światło wszędzie')).toMatchObject({ kind: 'lights_all', on: false });
+    expect(parseCommand('zgaś piec')).toMatchObject({ kind: 'heating_mode', mode: 'off' });
+    expect(parseCommand('zgaś telewizor')).toMatchObject({ kind: 'power', types: ['tv'] });
+  });
+
   it('odmiana: „zgaś w łazience na górze”, „wyłącz ganek”', async () => {
     const { voice, send } = setup();
     await voice.handle('zgaś światło w łazience na górze');
