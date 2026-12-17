@@ -1,3 +1,4 @@
+import { RoomError } from '../rooms';
 import { Router, type Request, type Response } from 'express';
 import type { Backend } from '../context';
 import { PANEL_SETTING_KEYS } from '../registry';
@@ -64,6 +65,21 @@ export function devicesRouter(b: Backend): Router {
   });
 
   /** Polecenie do urządzenia. Stan zmienia się dopiero po potwierdzeniu z urządzenia. */
+  /** Pomieszczenia domu (Ustawienia → Pomieszczenia). */
+  r.get('/api/rooms', (_req, res) => {
+    res.json({ rooms: b.rooms.list() });
+  });
+  r.put('/api/rooms', (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { rooms?: unknown; renames?: unknown };
+      const out = b.rooms.save(body.rooms, body.renames);
+      b.registry.audit('control', { ieee_address: 'rooms', friendly_name: 'Pomieszczenia' }, `Pomieszczenia: ${out.rooms.join(', ') || 'brak'} (zmienione urządzenia: ${out.devices}, automatyzacje: ${out.automations})`);
+      res.json({ success: true, ...out });
+    } catch (err) {
+      res.status(err instanceof RoomError ? 400 : 500).json({ success: false, message: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
   r.post('/api/devices/:id/set', async (req, res) => {
     const dev = b.registry.get(id(req));
     if (!dev) return void res.status(404).json({ status: 'error', detail: 'Nie znaleziono urządzenia.' });
@@ -84,7 +100,7 @@ export function devicesRouter(b: Backend): Router {
       if (room !== null && (typeof room !== 'string' || room.trim().length > 40)) {
         return void res.status(400).json({ status: 'error', detail: 'Nazwa pomieszczenia: maks. 40 znaków.' });
       }
-      panelPatch['room'] = typeof room === 'string' && room.trim() ? room.trim().replace(/\s+/g, ' ') : null;
+      panelPatch['room'] = b.rooms.ensure(typeof room === 'string' && room.trim() ? room.trim().replace(/\s+/g, ' ') : null);
     }
     if (Object.keys(panelPatch).length > 0) b.registry.upsert(dev.ieee_address, panelPatch as Partial<Device>);
 

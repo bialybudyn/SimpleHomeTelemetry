@@ -1,3 +1,4 @@
+import { Rooms } from '../../services/rooms';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -83,6 +84,29 @@ import { formatEuropeanDateTime, formatChartTimeLabel } from '../../utils/date-f
                   <span class="text-slate-600">·</span>
                   <span class="text-slate-500">{{ device()?.model }}</span>
                 </div>
+                <!-- Pomieszczenie (lista z Ustawień → Pomieszczenia) -->
+                <label class="mt-2 inline-flex items-center gap-1.5 text-xs text-slate-400">
+                  <mat-icon class="!text-sm !w-4 !h-4 text-sky-400">meeting_room</mat-icon>
+                  <span>Pomieszczenie:</span>
+                  <select
+                    class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 text-xs outline-none focus:border-cyan-500 cursor-pointer"
+                    [value]="currentRoom() ?? ''"
+                    [disabled]="roomSaving()"
+                    (change)="setRoom($any($event.target).value)"
+                    aria-label="Pomieszczenie urządzenia"
+                  >
+                    <option value="" [selected]="!currentRoom()">— bez pomieszczenia —</option>
+                    @for (r of roomOptions(); track r) {
+                      <option [value]="r" [selected]="r === currentRoom()">{{ r }}</option>
+                    }
+                  </select>
+                  @if (!rooms.list().length) {
+                    <span class="text-slate-500">(dodaj pomieszczenia w Ustawieniach)</span>
+                  }
+                  @if (roomError()) {
+                    <span class="text-rose-400">{{ roomError() }}</span>
+                  }
+                </label>
               </div>
             </div>
 
@@ -638,6 +662,34 @@ export class AnalyticsModal {
 
   private telemetry = inject(Telemetry);
   private platformId = inject(PLATFORM_ID);
+  readonly rooms = inject(Rooms);
+  readonly roomSaving = signal(false);
+  readonly roomError = signal<string | null>(null);
+
+  /** Pomieszczenie z bieżącej listy urządzeń (okno dostaje kopię urządzenia z chwili otwarcia). */
+  readonly currentRoom = computed<string | null>(() => {
+    const d = this.device();
+    if (!d) return null;
+    const live = this.telemetry.devices().find((x) => x.ieee_address === d.ieee_address);
+    return (live ?? d).room ?? null;
+  });
+
+  /** Lista z ustawień + bieżące pomieszczenie, gdyby go na niej nie było. */
+  readonly roomOptions = computed<string[]>(() => {
+    const list = this.rooms.list();
+    const cur = this.currentRoom();
+    return cur && !list.includes(cur) ? [...list, cur] : list;
+  });
+
+  async setRoom(value: string): Promise<void> {
+    const d = this.device();
+    if (!d) return;
+    this.roomSaving.set(true);
+    this.roomError.set(null);
+    const ok = await this.rooms.assign(d.ieee_address, value || null);
+    this.roomSaving.set(false);
+    if (!ok) this.roomError.set('Nie udało się zapisać.');
+  }
   private chartCanvas = viewChild<ElementRef<HTMLCanvasElement>>('chartCanvas');
 
   readonly ranges = [
@@ -779,6 +831,7 @@ export class AnalyticsModal {
   private chartInstance: Chart | null = null;
 
   constructor() {
+    void this.rooms.load();
     if (isPlatformBrowser(this.platformId)) {
       Chart.register(...registerables);
     }

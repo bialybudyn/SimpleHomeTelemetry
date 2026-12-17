@@ -1,3 +1,4 @@
+import { Rooms } from '../../services/rooms';
 import { ChangeDetectionStrategy, Component, DestroyRef, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
@@ -174,11 +175,28 @@ function newDraft(): Automation {
         </div>
       }
 
+      @if (automationRooms().length) {
+        <!-- Filtr pomieszczeń -->
+        <div class="flex flex-wrap items-center gap-1.5 text-xs">
+          <mat-icon class="!text-sm !w-4 !h-4 text-sky-400">meeting_room</mat-icon>
+          <button (click)="roomFilter.set(null)" class="px-2.5 py-1 rounded-lg cursor-pointer" [class.bg-sky-600]="roomFilter() === null" [class.text-white]="roomFilter() === null" [class.bg-slate-800]="roomFilter() !== null" [class.text-slate-300]="roomFilter() !== null">Wszystkie</button>
+          @for (r of automationRooms(); track r) {
+            <button (click)="roomFilter.set(r)" class="px-2.5 py-1 rounded-lg cursor-pointer" [class.bg-sky-600]="roomFilter() === r" [class.text-white]="roomFilter() === r" [class.bg-slate-800]="roomFilter() !== r" [class.text-slate-300]="roomFilter() !== r">{{ r }}</button>
+          }
+          <button (click)="roomFilter.set('')" class="px-2.5 py-1 rounded-lg cursor-pointer" [class.bg-sky-600]="roomFilter() === ''" [class.text-white]="roomFilter() === ''" [class.bg-slate-800]="roomFilter() !== ''" [class.text-slate-300]="roomFilter() !== ''">Cały dom</button>
+        </div>
+      }
+
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-        @for (a of automations(); track a.id) {
+        @for (a of visibleAutomations(); track a.id) {
           <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2" [class.opacity-60]="!a.enabled">
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
+                @if (a.room) {
+                  <span class="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 mb-1 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold">
+                    <mat-icon class="text-[10px] !w-3 !h-3">meeting_room</mat-icon>{{ a.room }}
+                  </span>
+                }
                 <div class="font-bold text-white truncate">{{ a.name }}</div>
                 <div class="text-[11px] text-slate-400 mt-0.5">{{ triggerSummary(a) }}</div>
               </div>
@@ -209,10 +227,19 @@ function newDraft(): Automation {
             <button (click)="cancel()" class="text-slate-400 hover:text-white cursor-pointer"><mat-icon>close</mat-icon></button>
           </div>
           <div class="p-5 space-y-5 overflow-y-auto">
-            <!-- NAZWA -->
-            <div>
-              <label class="lbl">Nazwa</label>
-              <input class="field" [value]="d.name" (input)="patch({ name: val($event) })" placeholder="np. Grzejnik gdy zimno" />
+            <!-- NAZWA I POMIESZCZENIE -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div class="sm:col-span-2">
+                <label class="lbl">Nazwa</label>
+                <input class="field" [value]="d.name" (input)="patch({ name: val($event) })" placeholder="np. Grzejnik gdy zimno" />
+              </div>
+              <div>
+                <label class="lbl">Pomieszczenie</label>
+                <select class="field" (change)="patch({ room: val($event) || null })" aria-label="Pomieszczenie automatyzacji">
+                  <option value="" [selected]="!d.room">— cały dom —</option>
+                  @for (r of roomOptions(d.room); track r) { <option [value]="r" [selected]="r === d.room">{{ r }}</option> }
+                </select>
+              </div>
             </div>
 
             <!-- WYZWALACZ -->
@@ -527,6 +554,23 @@ export class AutomationsView {
   private readonly ptzStates = signal<Record<string, PtzState>>({});
 
   readonly automations = signal<Automation[]>([]);
+  readonly roomsSvc = inject(Rooms);
+  /** null = wszystkie, '' = bez pomieszczenia (cały dom), inaczej nazwa. */
+  readonly roomFilter = signal<string | null>(null);
+  readonly automationRooms = computed(() => {
+    const used = new Set(this.automations().map((a) => a.room).filter((r): r is string => !!r));
+    return [...used].sort((a, b) => a.localeCompare(b, 'pl'));
+  });
+  readonly visibleAutomations = computed(() => {
+    const f = this.roomFilter();
+    if (f === null) return this.automations();
+    return this.automations().filter((a) => (a.room ?? '') === f);
+  });
+  /** Pomieszczenia z ustawień + bieżące, gdyby go na liście nie było. */
+  roomOptions(current: string | null | undefined): string[] {
+    const list = this.roomsSvc.list();
+    return current && !list.includes(current) ? [...list, current] : list;
+  }
   readonly draft = signal<Automation | null>(null);
   readonly saving = signal(false);
   readonly error = signal<string | null>(null);
@@ -548,6 +592,7 @@ export class AutomationsView {
   constructor() {
     void this.load();
     void this.loadTemplates();
+    void this.roomsSvc.load();
     // Stan pieców odświeżany na bieżąco, gdy zakładka jest otwarta
     if (isPlatformBrowser(inject(PLATFORM_ID))) {
       const timer = setInterval(() => void this.loadHeating(), 10_000);

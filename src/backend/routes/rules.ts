@@ -66,6 +66,7 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
     actions: actions as Automation['actions'],
     active,
     cooldownSec: typeof b['cooldownSec'] === 'number' ? b['cooldownSec'] : undefined,
+    room: typeof b['room'] === 'string' && b['room'].trim() ? b['room'].trim().replace(/\s+/g, ' ').slice(0, 40) : null,
     lastRun: null,
     lastResult: null,
   };
@@ -84,7 +85,7 @@ export function rulesRouter(b: Backend): Router {
   r.post('/api/automations', (req, res) => {
     const v = validate(req.body);
     if (!v.ok) return void res.status(400).json({ success: false, message: v.error });
-    const automation = rules.create({ id: randomUUID(), ...v.value });
+    const automation = rules.create({ id: randomUUID(), ...v.value, room: b.rooms.ensure(v.value.room ?? null) });
     res.json({ success: true, automation });
   });
 
@@ -93,7 +94,7 @@ export function rulesRouter(b: Backend): Router {
     if (!rules.get(id)) return void res.status(404).json({ success: false, message: 'Nie znaleziono automatyzacji.' });
     const v = validate(req.body);
     if (!v.ok) return void res.status(400).json({ success: false, message: v.error });
-    const automation = rules.update(id, v.value);
+    const automation = rules.update(id, { ...v.value, room: b.rooms.ensure(v.value.room ?? null) });
     res.json({ success: true, automation });
   });
 

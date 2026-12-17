@@ -155,7 +155,77 @@ describe('parser poleceń głosowych', () => {
   });
 });
 
+describe('warianty wypowiedzi', () => {
+  it.each([
+    ['zaświeć lampę w salonie', true],
+    ['możesz włączyć światło w salonie', true],
+    ['czy możesz zgasić światło w kuchni', false],
+    ['gasimy światło w salonie', false],
+    ['daj światło w kuchni', true],
+    ['potrzebuję światła w kuchni', true],
+    ['ciemno w salonie', true],
+    ['za jasno w kuchni', false],
+  ])('„%s” → światło %s, bez słów grzecznościowych w nazwie', (text, on) => {
+    const i = parseCommand(text);
+    expect(i).toMatchObject({ kind: 'power', on, types: ['light'] });
+    expect((i as { target: string[] }).target).toHaveLength(1);
+  });
+
+  it('„światło w kuchni” bez czasownika przełącza', () => {
+    expect(parseCommand('światło w kuchni')).toMatchObject({ kind: 'power', on: 'toggle', target: ['kuchni'] });
+  });
+
+  it('cieplej / chłodniej / zimno mi → zmiana nastawy o stopień', () => {
+    expect(parseCommand('cieplej w salonie')).toMatchObject({ kind: 'adjust_temp', delta: 1, target: ['salonie'] });
+    expect(parseCommand('zimno mi')).toMatchObject({ kind: 'adjust_temp', delta: 1, target: [] });
+    expect(parseCommand('chłodniej w sypialni')).toMatchObject({ kind: 'adjust_temp', delta: -1, target: ['sypialni'] });
+    expect(parseCommand('podnieś temperaturę o dwa stopnie')).toMatchObject({ kind: 'adjust_temp', delta: 2 });
+    expect(parseCommand('podkręć ogrzewanie w salonie')).toMatchObject({ kind: 'adjust_temp', delta: 1, types: [] });
+    // Nadal: liczba bez „o” to nastawa, a „zrób głośniej” to telewizor
+    expect(parseCommand('ustaw dwadzieścia stopni w salonie')).toMatchObject({ kind: 'set_temp', value: 20 });
+    expect(parseCommand('zrób głośniej')).toMatchObject({ kind: 'tv_volume', op: 'up' });
+  });
+
+  it('podlewanie: zacznij / skończ / na czas', () => {
+    expect(parseCommand('zacznij podlewanie')).toMatchObject({ kind: 'valve', op: 'open', target: [] });
+    expect(parseCommand('skończ podlewać')).toMatchObject({ kind: 'valve', op: 'close', target: [] });
+    expect(parseCommand('nawadnianie na dziesięć minut')).toMatchObject({ kind: 'valve', op: 'open', seconds: 600 });
+    expect(parseCommand('ile wody poszło dzisiaj')).toMatchObject({ kind: 'valve', op: 'usage', target: [] });
+  });
+
+  it('godzina i data, „jak jest na dworze”, „kto był w nocy”', () => {
+    expect(parseCommand('która godzina')).toMatchObject({ kind: 'clock', what: 'time' });
+    expect(parseCommand('jaki dziś dzień')).toMatchObject({ kind: 'clock', what: 'date', offset: 0 });
+    expect(parseCommand('którego jest jutro')).toMatchObject({ kind: 'clock', what: 'date', offset: 1 });
+    expect(parseCommand('jak jest na dworze')).toMatchObject({ kind: 'weather', aspect: 'general' });
+    expect(parseCommand('kto był w nocy')).toMatchObject({ kind: 'camera_events', target: [], human: true, period: 'night' });
+    expect(parseCommand('co możesz')).toMatchObject({ kind: 'help' });
+  });
+});
+
 describe('VoiceService', () => {
+  it('„cieplej w łazience” podnosi nastawę głowicy o stopień; głowica z harmonogramem odmawia', async () => {
+    const { voice, send } = setup();
+    const r = await voice.handle('cieplej w łazience');
+    expect(r.ok).toBe(true);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ ieee_address: 'tlaz' }), { current_heating_setpoint: 25 });
+    const r2 = await voice.handle('cieplej w sypialni');
+    expect(r2.ok).toBe(false);
+    expect(r2.reply).toMatch(/harmonogramem/);
+  });
+
+  it('„zimno mi” podnosi ogrzewanie domu o stopień (21 → 22)', async () => {
+    const { voice, update } = setup();
+    await voice.handle('zimno mi');
+    expect(update).toHaveBeenCalledWith('h1', expect.objectContaining({ mode: 'manual', manualTemp: 22 }));
+  });
+
+  it('która godzina', async () => {
+    const { voice } = setup();
+    const r = await voice.handle('która godzina');
+    expect(r.reply).toMatch(/^Jest \d{2}:\d{2}\.$/);
+  });
+
   it('światło w salonie → przekaźnik Salon (nie telewizor ani czujnik)', async () => {
     const { voice, send } = setup();
     const r = await voice.handle('włącz światło w salonie');

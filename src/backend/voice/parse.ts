@@ -152,6 +152,7 @@ const STOP = new Set([
   'glosniej', 'ciszej', 'wycisz', 'glosnosc', 'glosnosci', 'dzwiek', 'jak', 'stan', 'ruch', 'ruchu', 'wykryty', 'ktos', 'pogoda', 'na', 'zewnatrz', 'dworze', 'polu',
   'zadana', 'zadanej', 'zadanych', 'nastawa', 'nastawy', 'nastawe', 'ustawiony', 'ustawiona', 'ustawione', 'ustawiony', 'ktore', 'ktory', 'ktora', 'grzeja', 'grzeje',
   'bateria', 'baterii', 'baterie', 'bateriach', 'pokazuje', 'pokazuja', 'co', 'okno', 'otwartym', 'oknem', 'wykryl', 'wykryla', 'wykryly', 'wykryte', 'wykryto', 'ma', 'maja', 'mam',
+  'zgasic', 'zapalic', 'zaswiec', 'zaswiecic', 'odpalic', 'uruchomic', 'daj', 'dajcie', 'zrob', 'ciemno', 'jasno', 'za', 'mi', 'nam', 'cieplej', 'chlodniej', 'zimniej', 'podkrec', 'zwieksz', 'zmniejsz', 'przykrec', 'goraco', 'duszno',
   'boost', 'bust', 'dogrzej', 'podgrzej', 'automatyczny', 'automatycznym', 'harmonogram', 'harmonogramu', 'harmonogramem', 'reczny', 'zimno', 'cieplo', 'cieplej', 'chlodniej',
 ]);
 
@@ -203,6 +204,8 @@ export type Intent =
   | { kind: 'tv_media'; op: 'play' | 'pause'; target: string[] }
   | { kind: 'tv_query'; target: string[] }
   | { kind: 'valve'; op: 'open' | 'close' | 'status' | 'usage'; seconds: number | null; target: string[] }
+  | { kind: 'adjust_temp'; delta: number; target: string[]; types: SpokenType[] }
+  | { kind: 'clock'; what: 'time' | 'date'; offset: number }
   | { kind: 'help' }
   | { kind: 'unknown' };
 
@@ -276,7 +279,7 @@ export const TV_APPS: { key: string; title: string; re: RegExp }[] = [
 ];
 
 const PAST_WORD = /^(byl|byla|bylo|byli|przechodzil|przechodzila|wykryl|wykryla|wykryly|wykryto|nagral|nagrala|nagraly|dzialo|ostatnio|kiedy)$/;
-const EVENT_WORD = /^(kamer|monitoring|byl|byla|bylo|byli|ostatnio|kiedy|przechodzil|wykryl|wykryto|nagral|dzialo|sie|cos|ruch|osob|czlowiek|ludzi|ktos|przed|nocy|noc$|dzis|dzisiaj|wczoraj|twarz)/;
+const EVENT_WORD = /^(kto$|kamer|monitoring|byl|byla|bylo|byli|ostatnio|kiedy|przechodzil|wykryl|wykryto|nagral|dzialo|sie|cos|ruch|osob|czlowiek|ludzi|ktos|przed|nocy|noc$|dzis|dzisiaj|wczoraj|twarz)/;
 /** Polecenia, które można odłożyć w czasie („wyłącz światło za godzinę”). */
 const DELAYABLE = new Set<Intent['kind']>(['valve', 'power', 'set_temp', 'boost', 'heating_mode', 'fireplace', 'run_automation', 'tv_volume', 'tv_app', 'tv_input', 'tv_channel', 'tv_media', 'ptz', 'lights_all', 'scene']);
 
@@ -334,13 +337,61 @@ export function parseCommand(text: string, now = new Date()): Intent {
   return parseNow(text);
 }
 
+// --- warianty wypowiedzi ---
+
+/** Odmiany czasowników i potoczne zamienniki → forma, którą rozumie parser. */
+const VARIANTS: [RegExp, string][] = [
+  [/^(zaswiec|zaswiecic|zaswiecisz|zaswiecmy|zapalcie|zapalisz|zapalmy|zapalaj)$/, 'zapal'],
+  [/^(wlaczcie|wlaczysz|wlaczmy|wlaczaj)$/, 'wlacz'],
+  [/^(odpalcie|odpalisz|odpalmy|odpalic|odpalaj)$/, 'odpal'],
+  [/^(uruchomic|uruchomcie|uruchomisz|uruchommy|startuj)$/, 'uruchom'],
+  [/^(gasimy|gascie|zgascie|zgasisz|zgasmy|gas|gasic)$/, 'zgas'],
+  [/^(wylaczcie|wylaczysz|wylaczmy|wylaczaj)$/, 'wylacz'],
+  [/^(poglos|poglosnij|podglos|podglosnij|zglosnij|glosno)$/, 'glosniej'],
+  [/^(przycisz|przyciszyc|przyciszysz|sciszysz|scisz|sciszyc)$/, 'ciszej'],
+  [/^(podlewaj|podlewac|podlejesz|podlewajmy)$/, 'podlej'],
+  [/^(otworzysz|otworzcie|otworzmy)$/, 'otworz'],
+  [/^(zamkniesz|zamknijcie|zamknijmy)$/, 'zamknij'],
+];
+
+/** Grzecznościowe i wtrącone słowa: „czy możesz…”, „proszę…”, „hej, …” — pomijane. */
+const FILLER = /^(mozesz|moglbys|moglabys|moglbym|mozna|mozecie|prosze|prosilbym|prosilabym|prosimy|chce|chcialbym|chcialabym|chcemy|potrzebuje|potrzebujemy|hej|okej|ok|nam|tez|jeszcze|no|szybko|tutaj|ten|ta|to|te|tego|tej|sobie|wiec)$/;
+
+/** Słowa grzecznościowe usunięte, odmiany czasowników ujednolicone. „Co możesz” zostaje (pomoc). */
+export function canonical(t: string[]): string[] {
+  const help = t.includes('co') && has(t, /^(mozesz|potrafisz|umiesz)$/);
+  const out: string[] = [];
+  for (const w of t) {
+    if (!help && FILLER.test(w)) continue;
+    const v = VARIANTS.find(([re]) => re.test(w));
+    out.push(v ? v[1] : w);
+  }
+  return out;
+}
+
+function isQuestionWord(t: string[]): boolean {
+  return has(t, /^(czy|jaka|jaki|jakie|ile|jak)$/);
+}
+
+/** Słowa podnoszące / obniżające nastawę: „cieplej”, „podkręć ogrzewanie”, „zimno mi”. */
+const WARMER = /^(cieplej|podkrec|podkrecic|zwieksz|zwiekszyc|podnies|podniesc|dogrzac)$/;
+const COOLER = /^(chlodniej|zimniej|przykrec|przykrecic|skrec|skrecic|zmniejsz|zmniejszyc|obniz|obnizyc|zmniejszyc)$/;
+
 function parseNow(text: string): Intent {
-  const t = wordsToNumbers(tokens(text));
+  const raw = wordsToNumbers(tokens(text));
+  const t = canonical(raw);
   if (!t.length) return { kind: 'unknown' };
   const { target, types } = targetOf(t);
   const isQuestion = has(t, /^(czy|jaka|jaki|jakie|ile|jak)$/);
 
   if (has(t, /^(pomoc|pomocy)$/) || (t.includes('co') && has(t, /^(potrafisz|umiesz|mozesz)$/))) return { kind: 'help' };
+
+  // Godzina i data: „która godzina”, „jaki dziś dzień”, „którego jest jutro”
+  if (has(t, /^ktora$/) && has(t, /^godzin/) && !has(t, /^(przypomn|minutnik|odlicz)/)) return { kind: 'clock', what: 'time', offset: 0 };
+  if ((has(t, /^(ktorego|data|date|daty)$/) || (has(t, /^(dzien|dzis|dzisiaj|jutro)$/) && has(t, /^(jaki|jaka|mamy)$/) && has(t, /^dzien$/)))
+    && !has(t, /^(pogod|prognoz|padac|pada|temperatur|stopni)/)) {
+    return { kind: 'clock', what: 'date', offset: t.includes('pojutrze') ? 2 : t.includes('jutro') ? 1 : t.includes('wczoraj') ? -1 : 0 };
+  }
 
   // Easter eggi: „lumos maxima” zapala, „nox” gasi wszystkie światła
   const joined = ` ${t.join(' ')} `;
@@ -365,10 +416,13 @@ function parseNow(text: string): Intent {
   // Elektrozawór wody: „otwórz zawór”, „podlej ogród przez 10 minut”, „zakręć wodę”, „ile wody dziś”
   const valveWord = has(t, /^(zawor|elektrozawor|podlej|podlac|podlewa|nawadn|zraszacz|odkrec|zakrec)/) || has(t, /^(woda|wode|wody|woda)$/);
   if (valveWord && !has(t, /^(temperatur|stopni|cieplo|zimno)/)) {
-    const vTarget = target.filter((w) => !/^(zawor|elektrozawor|podlej|podlac|podlewa|nawadn|zraszacz|odkrec|zakrec|woda|wode|wody|otworz|zamknij|pusc|przez|minut|godzin|sekund|pol|poltorej|litr|przeplyw|leci|zuzyl|zuzycie|otwart|zamkniet|dzis|dzisiaj)/.test(w));
+    const vTarget = target.filter((w) => !/^(zawor|elektrozawor|podlej|podlac|podlewa|nawadn|zraszacz|odkrec|zakrec|woda|wode|wody|otworz|zamknij|pusc|przez|minut|godzin|sekund|pol|poltorej|litr|przeplyw|leci|zuzyl|zuzycie|otwart|zamkniet|dzis|dzisiaj|zacznij|rozpocznij|skoncz|zakoncz|koniec|przestan|poszlo|poszla|dziala|trwa|idzie|wlaczon|wylaczon|zuzyli|zuzylismy)/.test(w));
     if (has(t, /^ile$/) || has(t, /^(zuzyl|zuzycie|litr|przeplyw)/)) return { kind: 'valve', op: 'usage', seconds: null, target: vTarget };
-    if (has(t, /^(zamknij|zakrec|zakrecic|wylacz|zatrzymaj|stop|przestan)/)) return { kind: 'valve', op: 'close', seconds: null, target: vTarget };
-    const opening = has(t, /^(otworz|otworzyc|odkrec|wlacz|podlej|podlac|uruchom|pusc)/);
+    if (has(t, /^(zamknij|zakrec|zakrecic|wylacz|zatrzymaj|stop|przestan|skoncz|zakoncz|koniec|wstrzymaj|zgas)/)) return { kind: 'valve', op: 'close', seconds: null, target: vTarget };
+    const w0 = text.split(/\s+/).map((x) => norm(x).replace(/[^a-z0-9:.,]/g, ''));
+    const hasDuration = w0.some((_, i) => durationAt(w0, i) !== null);
+    // „nawadnianie na 10 minut” (bez czasownika, z czasem) też otwiera
+    const opening = has(t, /^(otworz|otworzyc|odkrec|wlacz|podlej|podlac|uruchom|odpal|pusc|zacznij|rozpocznij|start)/) || (hasDuration && !isQuestion);
     if (opening && !isQuestion) {
       const w = text.split(/\s+/).map((x) => norm(x).replace(/[^a-z0-9:.,]/g, ''));
       let seconds: number | null = null;
@@ -381,9 +435,9 @@ function parseNow(text: string): Intent {
   }
 
   // Zdarzenia z kamer: „czy ktoś był na tarasie”, „co wykryły kamery w nocy”, „kiedy ostatnio był ruch”
-  if ((has(t, /^kamer/) && has(t, PAST_WORD)) || (has(t, /^(ktos|ruch|osob|czlowiek|ludzi|twarz)/) && has(t, PAST_WORD)) || has(t, /^dzialo$/)) {
+  if ((has(t, /^kamer/) && has(t, PAST_WORD)) || (has(t, /^(ktos|kto$|ruch|osob|czlowiek|ludzi|twarz)/) && has(t, PAST_WORD)) || has(t, /^dzialo$/)) {
     const period = has(t, /^(kiedy|ostatnio)$/) ? 'last' : has(t, /^(nocy|noc)$/) ? 'night' : has(t, /^wczoraj$/) ? 'yesterday' : has(t, /^(dzis|dzisiaj)$/) ? 'today' : 'recent';
-    return { kind: 'camera_events', target: target.filter((w) => !EVENT_WORD.test(w)), human: has(t, /^(ktos|osob|czlowiek|ludzi|twarz)/), period };
+    return { kind: 'camera_events', target: target.filter((w) => !EVENT_WORD.test(w)), human: has(t, /^(ktos|kto$|osob|czlowiek|ludzi|twarz)/), period };
   }
 
   // Falownik i fotowoltaika
@@ -426,7 +480,7 @@ function parseNow(text: string): Intent {
   const weatherWord = has(t, /^(pogod|prognoz|padac|pada|padal|deszcz|snieg|sniez|wiatr$|wiatru|wiatrem|wiac|wieje|wietrzn|burz|parasol|slonecz|slonce|pochmurn)/);
   const outside = has(t, /^(zewnatrz|dworze|polu|zewnetrzn)$/);
   const dayWord = has(t, /^(jutro|pojutrze|weekend)/) || t.some((w) => WEEKDAYS.some(([re]) => re.test(w)));
-  if (weatherWord || (outside && has(t, /^(temperatur|stopni|cieplo|zimno|ile)/)) || (dayWord && has(t, /^(temperatur|stopni|cieplo|zimno|bedzie)/))) {
+  if (weatherWord || (outside && has(t, /^(temperatur|stopni|cieplo|zimno|ile|jak|jaka|co)$|^(temperatur|stopni)/)) || (dayWord && has(t, /^(temperatur|stopni|cieplo|zimno|bedzie)/))) {
     const aspect = has(t, /^(padac|pada|padal|deszcz|parasol)/) ? 'rain'
       : has(t, /^(snieg|sniez)/) ? 'snow'
       : has(t, /^(wiatr$|wiatru|wiatrem|wiac|wieje|wietrzn)/) ? 'wind'
@@ -457,8 +511,23 @@ function parseNow(text: string): Intent {
     return { kind: 'boost', on: !has(t, /^(wylacz|zakoncz|zatrzymaj|anuluj|stop)$/) };
   }
 
-  // Temperatura zadana: „ustaw … na 21”, „zrób 21 stopni”
+  // Zmiana nastawy o stopień: „cieplej w salonie”, „podkręć ogrzewanie”, „zimno mi”, „obniż temperaturę o dwa stopnie”
   const num = numberIn(t);
+  const soundCtx = types.includes('tv') || has(t, /^(glos|dzwiek|telewiz|muzyk)/);
+  const tempCtx = types.includes('climate') || types.includes('heating') || has(t, /^(temperatur|ogrzewan|grzani|cieplej|chlodniej|zimniej)/);
+  const byStep = num !== null && num <= 5 && t[t.indexOf(String(num)) - 1] === 'o';
+  if (!soundCtx && !isQuestionWord(t) && (num === null || byStep)) {
+    const feel = has(t, /^(mi|nam)$/) || raw.includes('mi') || raw.includes('nam');
+    const warmer = has(t, WARMER) || (has(t, /^zimno$/) && feel);
+    const cooler = has(t, COOLER) || (has(t, /^(goraco|duszno)$/) && feel) || (t.includes('za') && has(t, /^(cieplo|goraco)$/));
+    if ((warmer || cooler) && (tempCtx || has(t, /^(cieplej|chlodniej|zimniej|zimno|goraco|duszno|cieplo)$/)) && warmer !== cooler) {
+      const step = byStep ? num! : 1;
+      const tTypes = target.length ? types.filter((x) => x !== 'heating') : types;
+      return { kind: 'adjust_temp', delta: warmer ? step : -step, types: tTypes, target: target.filter((w) => !WARMER.test(w) && !COOLER.test(w) && !/^(goraco|duszno|za|ogrzewan|grzani)/.test(w)) };
+    }
+  }
+
+  // Temperatura zadana: „ustaw … na 21”, „zrób 21 stopni”
   const setVerb = has(t, /^(ustaw|zmien|zrob|nastaw|podnies|obniz)$/);
   if (num !== null && !isQuestion && (setVerb || has(t, /^stop/)) && !has(t, /^(glosnosc|glosnosci)$/)) {
     return { kind: 'set_temp', value: num, target, types };
@@ -499,6 +568,18 @@ function parseNow(text: string): Intent {
   if (has(t, /^(wylacz|wylaczyc|zgas|zgasic|zatrzymaj)$/)) return { kind: 'power', on: false, target, types, all };
   if (has(t, /^(przelacz|przelaczyc)$/)) return { kind: 'power', on: 'toggle', target, types, all };
 
+  // Światło bez czasownika: „daj światło w kuchni”, „potrzebuję światła”, „ciemno w salonie”, „światło w kuchni”
+  // „ciemno w salonie” / „za jasno w kuchni” — światło, choć nie padło słowo „światło”
+  if (!isQuestion && !types.length && (t.includes('ciemno') || (t.includes('za') && t.includes('jasno')))) {
+    return { kind: 'power', on: t.includes('ciemno'), target: target.filter((w) => !/^(ciemno|jasno|za)$/.test(w)), types: ['light'], all: false };
+  }
+  if (types.includes('light') && !isQuestion) {
+    const lt = target.filter((w) => !/^(daj|dajcie|zrob|ciemno|jasno|za)$/.test(w));
+    if (has(raw, /^(daj|dajcie|zrob|chce|chcemy|potrzebuje|potrzebujemy|ciemno)$/)) return { kind: 'power', on: true, target: lt, types, all };
+    if (t.includes('za') && t.includes('jasno')) return { kind: 'power', on: false, target: lt, types, all };
+    if (t.length <= 4) return { kind: 'power', on: 'toggle', target: lt, types, all };
+  }
+
   if (has(t, /^(temperatur|wilgotn)/)) return { kind: 'query_temp', target, types, humidity: has(t, /^wilgotn/) };
   return { kind: 'unknown' };
 }
@@ -531,6 +612,8 @@ export const COMMAND_WORDS = (
   'sieci sieć oddajemy pobieramy magazyn magazynu akumulator naładowana naładowany wczoraj kilowatów ' +
   'był była było byli ktoś przechodził wykryła wykryły wykryto nagrała ostatnio kiedy działo się coś noc nocy przed osoba osobę człowieka twarz kamery kamerach ' +
   'dobranoc dobra idę spać kładę wychodzę wychodzimy wróciłem wróciłam wróciliśmy jestem jesteśmy dzień dobry ' +
+  'zaświeć zaświecić gasimy włączcie możesz mógłbyś mogłabyś chcę chciałbym chciałabym potrzebuję daj ciemno jasno hej okej też jeszcze ' +
+  'cieplej chłodniej zimniej podkręcić zwiększ zmniejsz gorąco która którego data datę dzień godzina kto skończ zacznij koniec przestań leci poszło mamy ' +
   'zawór zaworu zawory woda wodę wody podlać podlewanie nawadnianie odkręcić zakręcić kran kranu trawnik ogród litrów litry przepływ puść ' +
   'youtube netflix spotify disney prime video max hbo plex kodi twitch aplikację aplikacja otwórz hdmi kanał kanału następny poprzedni pauza zapauzuj odtwarzaj leci telewizję ' +
   'godzin godziny godzinę godzina minut pół przecinek zakończ koniec anuluj stop pomoc co potrafisz umiesz ' +

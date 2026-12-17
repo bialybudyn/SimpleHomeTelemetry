@@ -113,6 +113,8 @@ export interface Automation {
   active?: AutomationActiveWindow;
   /** Minimalny odstęp między kolejnymi uruchomieniami tej reguły (s). Domyślnie 30. */
   cooldownSec?: number;
+  /** Pomieszczenie (Ustawienia → Pomieszczenia): grupowanie i głos („uruchom scenę w salonie”). */
+  room?: string | null;
   /** Ustawiane przez silnik po uruchomieniu. */
   lastRun?: string | null;
   lastResult?: string | null;

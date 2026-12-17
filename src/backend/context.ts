@@ -34,6 +34,7 @@ import { SpeechRecognizer } from './voice/stt';
 import { VoiceService } from './voice/service';
 import { fetchHomeForecast } from './voice/forecast';
 import type { VoiceTimer } from './voice/timers';
+import { RoomsService } from './rooms';
 import { applyTracking, trackingState } from './cctv/tracking-toggle';
 import { DEFAULT_PTZ_TIMINGS } from './cctv/ptz-control';
 
@@ -68,6 +69,7 @@ export interface Backend {
   tts: Tts;
   stt: SpeechRecognizer;
   voice: VoiceService;
+  rooms: RoomsService;
   start(): void;
   stop(): void;
 }
@@ -183,11 +185,14 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   // version.json leży w dist/ obok app/server/server.mjs (zapisuje go install.sh)
   const update = new UpdateService({ versionFile: join(import.meta.dirname, '../../version.json'), dataDir: config.dataDir });
 
+  const rooms = new RoomsService(db, registry, rules);
+
   // Sterowanie głosem: rozpoznawanie offline + wykonanie poleceń
   const stt = new SpeechRecognizer({ python: config.voskPython, libDir: config.voskLib, modelDir: config.voskModel });
   const VOICE_AUDIT = { ieee_address: 'voice', friendly_name: 'Sterowanie głosem' };
   const voice = new VoiceService({
     devices: () => registry.all(),
+    roomList: () => rooms.list(),
     send: async (dev, command) => {
       const driver = registry.driverFor(dev);
       if (!driver) return { success: false, message: 'brak sterownika' };
@@ -314,6 +319,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     tts,
     stt,
     voice,
+    rooms,
     start() {
       voice.start();
       z2m.start();

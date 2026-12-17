@@ -24,6 +24,12 @@ export interface TvCommandEvent {
             <mat-icon class="text-xl !w-6 !h-6">{{ isOn() ? 'tv' : 'tv_off' }}</mat-icon>
           </div>
           <div class="min-w-0">
+            @if (device().room) {
+              <span class="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 mb-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold max-w-full">
+                <mat-icon class="text-[10px] !w-3 !h-3 shrink-0">meeting_room</mat-icon>
+                <span class="truncate">{{ device().room }}</span>
+              </span>
+            }
             <div class="text-sm font-bold text-white truncate">{{ device().friendly_name }}</div>
             <div class="text-[11px] text-slate-400 truncate">{{ device().model || (device().tv_brand === 'lg' ? 'LG webOS' : device().tv_brand === 'philips' ? 'Philips' : 'Android TV') }}</div>
           </div>

@@ -72,7 +72,7 @@ export function voiceRouter(b: Backend): Router {
       if (v !== null && (typeof v !== 'string' || v.trim().length > 40)) return void res.status(400).json({ success: false, message: 'Nazwa pomieszczenia: maks. 40 znaków.' });
       const dev = b.registry.get(id);
       if (!dev) continue;
-      const room = typeof v === 'string' && v.trim() ? v.trim().replace(/\s+/g, ' ') : null;
+      const room = b.rooms.ensure(typeof v === 'string' && v.trim() ? v.trim().replace(/\s+/g, ' ') : null);
       if ((dev.room ?? null) === room) continue;
       b.registry.upsert(id, { room });
       changed++;

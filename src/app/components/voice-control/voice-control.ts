@@ -1,3 +1,4 @@
+import { Rooms } from '../../services/rooms';
 import { ChangeDetectionStrategy, Component, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
@@ -380,8 +381,9 @@ export class VoiceControl {
     return this.assignable().filter((d) => !q || normalizeSearch(`${d.friendly_name} ${edits[d.ieee_address] ?? d.room ?? ''}`).includes(q));
   });
 
+  private readonly roomsSvc = inject(Rooms);
   readonly roomNames = computed(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(this.roomsSvc.list());
     for (const d of this.assignable()) if (d.room) set.add(d.room);
     for (const v of Object.values(this.edits())) if (v.trim()) set.add(v.trim());
     return [...set].sort((a, b) => a.localeCompare(b, 'pl'));
@@ -391,6 +393,7 @@ export class VoiceControl {
 
   openRooms(): void {
     this.tab.set('rooms');
+    void this.roomsSvc.load(true);
   }
 
   roomOf(d: Device): string {

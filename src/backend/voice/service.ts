@@ -15,6 +15,8 @@ import { formatDuration, VoiceTimers, type TimerStore, type VoiceTimer } from '.
 
 export interface VoiceDeps {
   devices: () => Device[];
+  /** Lista pomieszczeń z ustawień (bez niej: pomieszczenia nadane urządzeniom). */
+  roomList?: () => string[];
   send: (dev: Device, command: Record<string, unknown>) => Promise<CommandResult>;
   heating: {
     list: () => HeatingController[];
@@ -232,6 +234,7 @@ export class VoiceService {
       ...devs.map((d) => d.friendly_name),
       ...devs.map((d) => d.room ?? ''),
       ...this.deps.automations().map((a) => a.name),
+      ...this.rooms(),
       ...this.deps.heating.list().map((c) => c.name),
       ...(await this.ptzNames()),
     ]);
@@ -252,6 +255,7 @@ export class VoiceService {
 
   /** Lista pomieszczeń (do podpowiedzi w panelu). */
   rooms(): string[] {
+    if (this.deps.roomList) return this.deps.roomList();
     return [...new Set(this.devices().map((d) => d.room?.trim()).filter((r): r is string => !!r))].sort((a, b) => a.localeCompare(b, 'pl'));
   }
 
@@ -328,7 +332,7 @@ export class VoiceService {
 
     switch (intent.kind) {
       case 'help':
-        return done(true, 'Możesz powiedzieć na przykład: włącz światło w salonie, ustaw ogrzewanie na 21 stopni, jaka jest temperatura w sypialni, czy drzwi są zamknięte, jaka będzie pogoda jutro, czy będzie padać, co pokazuje termostat w sypialni, obróć kamerę na kuchnię, włącz YouTube, kanał 5, ile produkują panele, czy ktoś był na tarasie, przypomnij mi za 20 minut o piekarniku, wyłącz światło w salonie za godzinę, minutnik na 10 minut, dobranoc, wychodzę, lumos maxima, nox.');
+        return done(true, 'Możesz powiedzieć na przykład: włącz światło w salonie, cieplej w sypialni, która godzina, ustaw ogrzewanie na 21 stopni, jaka jest temperatura w sypialni, czy drzwi są zamknięte, jaka będzie pogoda jutro, czy będzie padać, co pokazuje termostat w sypialni, obróć kamerę na kuchnię, włącz YouTube, kanał 5, ile produkują panele, czy ktoś był na tarasie, przypomnij mi za 20 minut o piekarniku, wyłącz światło w salonie za godzinę, minutnik na 10 minut, dobranoc, wychodzę, lumos maxima, nox.');
 
       case 'unknown':
         return done(false, 'Nie zrozumiałem polecenia. Powiedz na przykład: włącz światło w salonie.');
@@ -384,6 +388,38 @@ export class VoiceService {
         if (!v2.ok) return done(false, v2.error);
         await this.deps.heating.update(c.id, v2.value);
         return done(true, `Ustawiam ogrzewanie na ${DEG(v)} w trybie ręcznym. Powiedz „tryb automatyczny”, żeby wrócić do harmonogramu.`);
+      }
+
+      case 'adjust_temp': {
+        // „cieplej w salonie”: nastawa głowicy w pomieszczeniu ± krok; bez pomieszczenia — ogrzewanie całego domu
+        const trvs = all.filter((d) => d.category === 'climate' || typeof d.current_heating_setpoint === 'number');
+        let base: number | null = null;
+        if (intent.target.length && !intent.types.includes('heating')) {
+          const { best } = this.resolve(trvs, intent.target, ['climate']);
+          if (best.length > 1) return ambiguous(best);
+          if (best.length === 1 && typeof best[0].current_heating_setpoint === 'number') base = best[0].current_heating_setpoint;
+          if (!best.length) return notFound(intent.target);
+        }
+        if (base === null) {
+          const c = this.heatingController();
+          const s = c && this.deps.heating.statuses().find((x) => x.id === c.id);
+          base = s?.targetTemp ?? (c?.mode === 'manual' ? c.manualTemp : null) ?? null;
+          if (base === null) return done(false, c ? 'Nie znam teraz zadanej temperatury. Powiedz np. ustaw ogrzewanie na 21 stopni.' : 'Nie ma skonfigurowanego sterowania piecem.');
+        }
+        const value = Math.min(30, Math.max(5, Math.round((base + intent.delta) * 2) / 2));
+        return this.run({ kind: 'set_temp', value, target: intent.target, types: intent.types }, text);
+      }
+
+      case 'clock': {
+        const now = new Date(this.now() + intent.offset * 86_400_000);
+        const tz = { timeZone: 'Europe/Warsaw' } as const;
+        if (intent.what === 'time') {
+          const hm = now.toLocaleTimeString('pl-PL', { ...tz, hour: '2-digit', minute: '2-digit' });
+          return done(true, `Jest ${hm}.`);
+        }
+        const day = now.toLocaleDateString('pl-PL', { ...tz, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+        const when = intent.offset === 0 ? 'Dziś jest' : intent.offset === 1 ? 'Jutro będzie' : intent.offset === 2 ? 'Pojutrze będzie' : 'Wczoraj był';
+        return done(true, `${when} ${day}.`);
       }
 
       case 'boost': {

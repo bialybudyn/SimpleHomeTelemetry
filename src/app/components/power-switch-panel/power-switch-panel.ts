@@ -620,16 +620,10 @@ export class PowerSwitchPanel implements OnDestroy {
   async toggleState(): Promise<void> {
     const d = this.device();
     const next = this.isOn() ? 'OFF' : 'ON';
-    const confirmed = await this.confirmDialog.ask(
+    const confirmed =
       next === 'OFF'
-        ? {
-            title: 'Czy na pewno chcesz wyłączyć przekaźnik?',
-            message: `„${d.friendly_name}” odetnie zasilanie podłączonego obwodu.`,
-            confirmLabel: 'Wyłącz przekaźnik',
-            danger: true,
-          }
-        : { title: `Załączyć „${d.friendly_name}”?`, confirmLabel: 'Załącz', icon: 'power' },
-    );
+        ? await this.confirmDialog.confirmDinOff(d.friendly_name)
+        : await this.confirmDialog.ask({ title: `Załączyć „${d.friendly_name}”?`, confirmLabel: 'Załącz', icon: 'power' });
     if (!confirmed) return;
     this.busy.set(true);
     const ok = await this.telemetry.sendDeviceCommand(d.ieee_address, { state: next });

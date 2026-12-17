@@ -89,6 +89,12 @@ import {
             >
               {{ categoryBadgeLabel() }}
             </span>
+            @if (device().room) {
+              <span class="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold max-w-[11rem]" [title]="'Pomieszczenie: ' + device().room">
+                <mat-icon class="text-[10px] !w-3 !h-3 shrink-0">meeting_room</mat-icon>
+                <span class="truncate">{{ device().room }}</span>
+              </span>
+            }
             @if (isWifiDevice()) {
               <span class="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
                 <mat-icon class="text-[10px] !w-3 !h-3">wifi</mat-icon>
@@ -2207,13 +2213,7 @@ export class DeviceCard {
     const nextState = this.isStateOn() ? 'OFF' : 'ON';
     // Przekaźnik na szynę DIN odcina zasilanie całego obwodu — wyłączenie wymaga potwierdzenia
     if (nextState === 'OFF' && this.isHighPowerSwitch()) {
-      const ok = await this.confirmDialog.ask({
-        title: 'Czy na pewno chcesz wyłączyć przekaźnik?',
-        message: `„${this.device().friendly_name}” odetnie zasilanie podłączonego obwodu.`,
-        confirmLabel: 'Wyłącz przekaźnik',
-        danger: true,
-      });
-      if (!ok) return;
+      if (!(await this.confirmDialog.confirmDinOff(this.device().friendly_name))) return;
     }
     // Tryb impulsowy (np. brama garażowa): każde załączenie rusza napęd — pytamy przed wysłaniem
     const impulse = this.impulseTime();

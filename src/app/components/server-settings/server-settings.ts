@@ -1,3 +1,5 @@
+import { RoomsManager } from './rooms-manager';
+import { Rooms } from '../../services/rooms';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -18,6 +20,7 @@ import { Telemetry } from '../../services/telemetry';
 
 export type ServerSubTab =
   | 'devices'
+  | 'rooms'
   | 'backup'
   | 'notifications'
   | 'accounts'
@@ -42,6 +45,7 @@ interface SubTabItem {
     BackupManager,
     UpdateManager,
     AccountsManager,
+    RoomsManager,
   ],
   template: `
     <div class="space-y-6">
@@ -147,6 +151,9 @@ interface SubTabItem {
             @case ('devices') {
               <app-devices-manager></app-devices-manager>
             }
+            @case ('rooms') {
+              <app-rooms-manager></app-rooms-manager>
+            }
             @case ('notifications') {
               <app-notifications-config></app-notifications-config>
             }
@@ -176,11 +183,13 @@ interface SubTabItem {
 export class ServerSettings {
   readonly telemetry = inject(Telemetry);
   readonly auth = inject(Auth);
+  readonly rooms = inject(Rooms);
   readonly subTab = input<ServerSubTab>();
 
   readonly activeSubTab = signal<ServerSubTab>('devices');
 
   constructor() {
+    void this.rooms.load();
     effect(() => {
       const target = this.subTab();
       if (target) {
@@ -201,6 +210,14 @@ export class ServerSettings {
         icon: 'devices_other',
         badge: deletedCount > 0 ? `${allCount} (${deletedCount} usun.)` : `${allCount}`,
         badgeClass: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40',
+      },
+      {
+        id: 'rooms',
+        title: 'Pomieszczenia',
+        subtitle: 'Lista pomieszczeń domu dla urządzeń, automatyzacji, scen i sterowania głosem',
+        icon: 'meeting_room',
+        badge: this.rooms.list().length ? `${this.rooms.list().length}` : undefined,
+        badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
       },
       {
         id: 'backup',

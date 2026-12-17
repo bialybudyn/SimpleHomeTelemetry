@@ -8,6 +8,8 @@ export interface ConfirmOptions {
   /** Czerwony przycisk potwierdzenia (wyłączenie zasilania, usuwanie). */
   danger?: boolean;
   icon?: string;
+  /** Przycisk potwierdzenia aktywny dopiero po tylu ms (drugie potwierdzenie — bez przeklikania podwójnym kliknięciem). */
+  armDelayMs?: number;
 }
 
 interface Pending extends ConfirmOptions {
@@ -22,6 +24,29 @@ export class ConfirmDialog {
   ask(options: ConfirmOptions): Promise<boolean> {
     this.current()?.resolve(false);
     return new Promise((resolve) => this.current.set({ ...options, resolve }));
+  }
+
+  /**
+   * Wyłączenie przekaźnika na szynie DIN: dwa potwierdzenia. Drugie ma przycisk w innym miejscu
+   * i aktywny dopiero po chwili, żeby nie dało się go zatwierdzić przypadkiem.
+   */
+  async confirmDinOff(name: string): Promise<boolean> {
+    const first = await this.ask({
+      title: 'Czy na pewno chcesz wyłączyć przekaźnik?',
+      message: `„${name}” odetnie zasilanie podłączonego obwodu.`,
+      confirmLabel: 'Wyłącz przekaźnik',
+      danger: true,
+    });
+    if (!first) return false;
+    return this.ask({
+      title: 'Potwierdź ponownie',
+      message: `Drugie potwierdzenie: wszystko, co jest zasilane przez „${name}”, przestanie działać, dopóki ktoś go nie załączy.`,
+      confirmLabel: 'Tak, odetnij zasilanie',
+      cancelLabel: 'Nie wyłączaj',
+      danger: true,
+      icon: 'warning',
+      armDelayMs: 1500,
+    });
   }
 
   answer(ok: boolean): void {

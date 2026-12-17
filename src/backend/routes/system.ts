@@ -173,11 +173,12 @@ export function systemRouter(b: Backend): Router {
       ewelink: b.db.getSetting('ewelink', {}),
       notifications: b.notifier.getConfig(),
       mqtt: b.db.getSetting('mqtt', {}),
+      rooms: b.rooms.list(),
     });
   });
 
   r.post('/api/backup/import', (req, res) => {
-    const backup = req.body?.backup as { devices?: Device[]; ewelink?: unknown; notifications?: Partial<NotificationConfig>; mqtt?: MqttSettings } | undefined;
+    const backup = req.body?.backup as { devices?: Device[]; ewelink?: unknown; notifications?: Partial<NotificationConfig>; mqtt?: MqttSettings; rooms?: unknown } | undefined;
     const mode = req.body?.mode === 'merge' ? 'merge' : 'replace';
     if (!backup || !Array.isArray(backup.devices)) {
       return void res.status(400).json({ success: false, message: 'Nieprawidłowy plik kopii zapasowej.', mode });
@@ -193,6 +194,15 @@ export function systemRouter(b: Backend): Router {
       count++;
     }
     if (backup.ewelink) b.db.setSetting('ewelink', backup.ewelink);
+    // Lista pomieszczeń (starsze kopie jej nie mają — wtedy zostaje bieżąca, uzupełniona o pomieszczenia urządzeń)
+    if (Array.isArray(backup.rooms)) {
+      try {
+        const merged = mode === 'merge' ? [...b.rooms.list(), ...backup.rooms] : backup.rooms;
+        const seen = new Set<string>();
+        b.rooms.save(merged.filter((r) => typeof r === 'string' && !seen.has(r.toLocaleLowerCase('pl-PL')) && seen.add(r.toLocaleLowerCase('pl-PL'))));
+      } catch { /* błędna lista w pliku — pomijamy */ }
+    }
+    for (const d of b.registry.all()) if (d.room) b.rooms.ensure(d.room);
     if (backup.notifications) b.notifier.updateConfig(backup.notifications);
     if (backup.mqtt) {
       b.db.setSetting('mqtt', backup.mqtt);

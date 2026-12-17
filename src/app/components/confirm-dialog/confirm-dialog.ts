@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, HostListener, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, HostListener, inject, signal } from '@angular/core';
 import { Icon } from '../../utils/icon';
 import { ConfirmDialog } from '../../services/confirm-dialog';
 
@@ -32,11 +32,12 @@ import { ConfirmDialog } from '../../services/confirm-dialog';
               }
             </div>
           </div>
-          <div class="flex justify-end gap-2 pt-1">
+          <!-- Drugie potwierdzenie: przyciski zamienione miejscami, potwierdzenie aktywne po chwili -->
+          <div class="flex gap-2 pt-1" [class.justify-end]="!c.armDelayMs" [class.justify-between]="!!c.armDelayMs" [class.flex-row-reverse]="!!c.armDelayMs">
             <button type="button" (click)="dialog.answer(false)" class="px-4 py-2 rounded-xl text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer">
               {{ c.cancelLabel || 'Anuluj' }}
             </button>
-            <button type="button" (click)="dialog.answer(true)" class="px-4 py-2 rounded-xl text-sm font-bold text-white cursor-pointer"
+            <button type="button" (click)="armed() && dialog.answer(true)" [disabled]="!armed()" class="px-4 py-2 rounded-xl text-sm font-bold text-white cursor-pointer disabled:opacity-40 disabled:cursor-wait"
               [class.bg-rose-600]="c.danger" [class.hover:bg-rose-500]="c.danger"
               [class.bg-cyan-600]="!c.danger" [class.hover:bg-cyan-500]="!c.danger">
               {{ c.confirmLabel || 'Potwierdź' }}
@@ -49,6 +50,19 @@ import { ConfirmDialog } from '../../services/confirm-dialog';
 })
 export class ConfirmDialogHost {
   readonly dialog = inject(ConfirmDialog);
+  /** Czy przycisk potwierdzenia już działa (armDelayMs). */
+  readonly armed = signal(true);
+  private armTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor() {
+    effect(() => {
+      const c = this.dialog.current();
+      if (this.armTimer) clearTimeout(this.armTimer);
+      const delay = c?.armDelayMs ?? 0;
+      this.armed.set(delay <= 0);
+      if (delay > 0) this.armTimer = setTimeout(() => this.armed.set(true), delay);
+    });
+  }
 
   @HostListener('document:keydown.escape')
   onEscape(): void {
