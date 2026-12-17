@@ -97,6 +97,8 @@ function setup() {
     nudge: vi.fn(async () => undefined),
     tracking: vi.fn(async () => true),
     setTracking: vi.fn(async () => undefined),
+    light: vi.fn(async (): Promise<boolean | null> => false),
+    setLight: vi.fn(async () => undefined),
   };
   deps.ptz = ptz;
   const remind = vi.fn((_t: string) => undefined);
@@ -496,6 +498,17 @@ describe('VoiceService', () => {
     await voice.handle('włącz śledzenie ruchu na kamerze');
     expect(ptz.setTracking).toHaveBeenLastCalledWith('cam1', true);
     expect((await voice.handle('gdzie patrzy kamera')).reply).toBe('Sonoff PTZ patrzy na „Salon”. Śledzenie ruchu włączone.');
+    // białe światło kamery
+    expect((await voice.handle('włącz światło w kamerze')).reply).toBe('Sonoff PTZ: białe światło włączone — kamera zaświeci, gdy będzie ciemno.');
+    expect(ptz.setLight).toHaveBeenLastCalledWith('cam1', true);
+    ptz.light.mockResolvedValue(true);
+    expect((await voice.handle('zapal lampę kamery')).reply).toBe('Sonoff PTZ: białe światło już włączone.');
+    expect(ptz.setLight).toHaveBeenCalledTimes(1);
+    expect((await voice.handle('zgaś światło w kamerze')).reply).toBe('Sonoff PTZ: białe światło wyłączone.');
+    expect(ptz.setLight).toHaveBeenLastCalledWith('cam1', false);
+    ptz.light.mockResolvedValue(null);
+    expect((await voice.handle('włącz światło w kamerze')).ok).toBe(false);
+    expect(ptz.setLight).toHaveBeenCalledTimes(2);
     expect(runAutomation).not.toHaveBeenCalled();
     expect(await voice.grammar()).toEqual(expect.arrayContaining(['kuchnię', 'schody', 'kamerę']));
   });

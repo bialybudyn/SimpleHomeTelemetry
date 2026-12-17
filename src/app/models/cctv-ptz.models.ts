@@ -54,6 +54,8 @@ export interface PtzState {
   running: PtzRunning | null;
   /** Tylko z API panelu (kamera z obrotem na współrzędne). */
   tracking?: PtzTracking;
+  /** Białe światło kamery Sonoff (tryb noktowizji); brak = kamera go nie ma. */
+  light?: boolean;
 }
 
 /** Polecenie dla kamery z automatyzacji / harmonogramu. */

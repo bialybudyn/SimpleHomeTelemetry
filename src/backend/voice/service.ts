@@ -78,6 +78,9 @@ export interface VoicePtz {
   nudge: (id: string, pan: number, tilt: number, steps: number) => Promise<void>;
   tracking: (id: string) => Promise<boolean | null>;
   setTracking: (id: string, on: boolean) => Promise<void>;
+  /** Białe światło kamery (null = kamera go nie ma). */
+  light?: (id: string) => Promise<boolean | null>;
+  setLight?: (id: string, on: boolean) => Promise<void>;
 }
 
 export interface VoiceReply {
@@ -730,6 +733,12 @@ export class VoiceService {
       if (!pn.length && nums.length) s -= 0.5;
       return s;
     };
+    if ((intent.op === 'light_on' || intent.op === 'light_off') && pool.length > 1) {
+      const lit = [];
+      for (const c of pool) if (((await ptz.light?.(c.id).catch(() => null)) ?? null) !== null) lit.push(c);
+      if (!lit.length) return done(false, 'Żadna kamera nie ma światła, którym mogę sterować.');
+      pool = lit;
+    }
     if (intent.op === 'goto' && !named.length && cams.length > 1) {
       const withPreset = cams.filter((c) => c.presets.some((p) => presetScore(c, p.name) > 0));
       if (withPreset.length) pool = withPreset;
@@ -784,6 +793,15 @@ export class VoiceService {
         const on = intent.op === 'track_on';
         await ptz.setTracking(cam.id, on);
         return done(true, `${cam.name}: śledzenie ruchu ${on ? 'włączone' : 'wyłączone'}.`);
+      }
+      case 'light_on':
+      case 'light_off': {
+        const on = intent.op === 'light_on';
+        const cur = (await ptz.light?.(cam.id).catch(() => null)) ?? null;
+        if (cur === null || !ptz.setLight) return done(false, `${cam.name} nie ma światła, którym mogę sterować.`);
+        if (cur === on) return done(true, `${cam.name}: białe światło już ${on ? 'włączone' : 'wyłączone'}.`);
+        await ptz.setLight(cam.id, on);
+        return done(true, on ? `${cam.name}: białe światło włączone — kamera zaświeci, gdy będzie ciemno.` : `${cam.name}: białe światło wyłączone.`);
       }
       case 'where': {
         const parts: string[] = [];

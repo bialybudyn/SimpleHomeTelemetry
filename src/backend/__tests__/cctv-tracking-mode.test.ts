@@ -20,6 +20,7 @@ describe('CCTV: przełącznik śledzenia — kamera (API Sonoff) albo panel', ()
     vi.spyOn(b.cctv, 'ptzState').mockResolvedValue({ mode: 'absolute', position: null, presets: [], tours: [], running: null });
     vi.spyOn(b.cctv, 'sonoffSmartTrace').mockImplementation(async () => (withApi ? smart : null));
     vi.spyOn(b.cctv, 'sonoffSetSmartTrace').mockImplementation(async (_id, on) => void (smart = on));
+    vi.spyOn(b.cctv, 'sonoffLight').mockResolvedValue(withApi ? false : null); // bez sieci
     vi.spyOn(b.motionTracker, 'sync').mockImplementation(() => undefined);
     const app = express();
     app.use(express.json());

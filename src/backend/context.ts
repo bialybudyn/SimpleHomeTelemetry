@@ -284,6 +284,8 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       },
       tracking: async (id) => (await trackingState(cctv, id)).enabled,
       setTracking: (id, on) => applyTracking(cctv, motionTracker, id, { enabled: on }),
+      light: (id) => cctv.sonoffLight(id),
+      setLight: (id, on) => cctv.sonoffSetLight(id, on),
     },
   });
 

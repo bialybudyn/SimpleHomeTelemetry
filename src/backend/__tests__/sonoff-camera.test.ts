@@ -14,6 +14,7 @@ function fakeCamera(password: string) {
   const cfg = {
     ptz: { config: { x: -20.5, y: -18 }, smartTraceEnable: 1 },
     alarm: { enableAlarm: 0, alarmSetting: { duration: 10, soundId: 'alarm1' }, moveAlarmType: 0, humanoidAlarmType: 0 },
+    night: null as { infraredSetting: number; nightVision: number; lightStrength: number } | null,
   };
   const fetchFn = (async (_url: string, init: RequestInit) => {
     const auth = (init.headers as Record<string, string>)['Authorization'];
@@ -28,6 +29,8 @@ function fakeCamera(password: string) {
     let result: unknown = {};
     if (req.method === 'Ptz.GetConfig') result = cfg.ptz;
     else if (req.method === 'Alarm.GetConfig') result = cfg.alarm;
+    else if (req.method === 'NightVision.GetConfig' && cfg.night) result = cfg.night;
+    else if (req.method === 'NightVision.SetConfig' && cfg.night) Object.assign(cfg.night, req.params);
     else if (req.method === 'Sonoff.GetDeviceInfo') result = { name: 'CAM-PT2', model: 'SN-T23N', ver: '1.2.2', mac: 'aa', id: realm };
     else if (req.method === 'Ptz.SetConfig' && typeof req.params['smartTraceEnable'] === 'number') cfg.ptz.smartTraceEnable = req.params['smartTraceEnable'];
     else if (req.method.endsWith('.GetConfig') || req.method.endsWith('.GetStatus')) return new Response(JSON.stringify({ error: { code: -1, message: 'brak' } }));
@@ -92,6 +95,35 @@ describe('CCTV: lokalne API Sonoff', () => {
     cctv.update(added.id, { sonoff_password: null as unknown as string });
     expect(cctv.cameras()[0].sonoff_api).toBe(false);
     await expect(cctv.sonoffState(added.id)).rejects.toThrow('hasło panelu');
+    cctv.stop();
+  });
+
+  it('białe światło: tryb noktowizji, wyłączenie wraca do poprzedniego trybu', async () => {
+    const cam = fakeCamera('dobrehaslo');
+    cam.cfg.night = { infraredSetting: 0, nightVision: 0, lightStrength: 2 };
+    db = new Db(':memory:');
+    const cctv = new CctvService(db, { detectPtz: async () => null, sonoff: (host, pass) => new SonoffCamera(host, pass, { fetch: cam.fetchFn }) });
+    const added = cctv.add({ name: 'PT2', url: 'rtsp://u:p@10.0.0.39:554/x', ptz: true, sonoff_password: 'dobrehaslo' });
+    const plain = cctv.add({ name: 'Bez API', url: 'rtsp://u:p@10.0.0.50:554/x' });
+    expect(await cctv.sonoffLight(plain.id)).toBeNull();
+    expect(await cctv.sonoffLight(added.id)).toBe(false);
+
+    await cctv.sonoffSetLight(added.id, true);
+    expect(cam.cfg.night!.nightVision).toBe(2);
+    expect(await cctv.sonoffLight(added.id)).toBe(true);
+    // ponowne włączenie nie nadpisuje zapamiętanego trybu
+    await cctv.sonoffSetLight(added.id, true);
+    await cctv.sonoffSetLight(added.id, false);
+    expect(cam.cfg.night!.nightVision).toBe(0); // „inteligentna”, jak przed włączeniem
+    // bez zapamiętanego trybu wyłączenie daje podczerwień
+    db.setSetting('cctv_sonoff_light_prev', {});
+    cam.cfg.night!.nightVision = 2;
+    await cctv.sonoffSetLight(added.id, false);
+    expect(cam.cfg.night!.nightVision).toBe(1);
+    // wyłączone światło: nic nie wysyła
+    const before = cam.calls.length;
+    await cctv.sonoffSetLight(added.id, false);
+    expect(cam.calls.slice(before).map((c) => c.method)).toEqual(['NightVision.GetConfig']);
     cctv.stop();
   });
 });

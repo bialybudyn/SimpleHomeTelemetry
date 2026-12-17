@@ -386,6 +386,12 @@ class LiveStream {
   }
 }
 
+/** Tryby noktowizji Sonoff: 0 inteligentna, 1 podczerwień, 2 białe światło, 3 wyłączona. */
+const NIGHT_INFRARED = 1;
+const NIGHT_WHITE_LIGHT = 2;
+/** Tryb noktowizji sprzed włączenia białego światła (id kamery → tryb). */
+const LIGHT_PREV_KEY = 'cctv_sonoff_light_prev';
+
 export class CctvService {
   private readonly streams = new Map<string, LiveStream>();
   private readonly spawnFfmpeg: SpawnFfmpeg;
@@ -482,6 +488,38 @@ export class CctvService {
   async sonoffSetSmartTrace(id: string, on: boolean): Promise<void> {
     const cam = this.sonoffCam(id);
     await this.wrapSonoff(() => this.sonoffClient(cam).setSmartTrace(on));
+  }
+
+  /**
+   * Białe światło kamery Sonoff. API nie ma zwykłego włącznika — jest tryb noktowizji „białe światło”
+   * (kamera świeci, gdy jest ciemno, obraz w kolorze). Wyłączenie wraca do trybu sprzed włączenia.
+   * null = kamera bez API albo nie odpowiada.
+   */
+  async sonoffLight(id: string): Promise<boolean | null> {
+    const cam = this.find(id);
+    if (!cam?.sonoff_password) return null;
+    try {
+      const r = await this.sonoffClient(cam).call<{ nightVision?: number }>('NightVision.GetConfig');
+      return r.nightVision === NIGHT_WHITE_LIGHT;
+    } catch {
+      return null;
+    }
+  }
+
+  async sonoffSetLight(id: string, on: boolean): Promise<void> {
+    const cam = this.sonoffCam(id);
+    const client = this.sonoffClient(cam);
+    const cur = await this.wrapSonoff(() => client.call<{ nightVision?: number }>('NightVision.GetConfig'));
+    const prev = this.db.getSetting<Record<string, number>>(LIGHT_PREV_KEY, {});
+    if (on) {
+      if (cur.nightVision === NIGHT_WHITE_LIGHT) return;
+      if (typeof cur.nightVision === 'number') this.db.setSetting(LIGHT_PREV_KEY, { ...prev, [id]: cur.nightVision });
+      await this.wrapSonoff(() => client.call('NightVision.SetConfig', { nightVision: NIGHT_WHITE_LIGHT }));
+    } else {
+      if (cur.nightVision !== NIGHT_WHITE_LIGHT) return;
+      const back = prev[id];
+      await this.wrapSonoff(() => client.call('NightVision.SetConfig', { nightVision: typeof back === 'number' && back !== NIGHT_WHITE_LIGHT ? back : NIGHT_INFRARED }));
+    }
   }
 
   /** Śledzenie panelu włączone: wbudowane śledzenie kamery musi być wyłączone, inaczej się przepychają. */

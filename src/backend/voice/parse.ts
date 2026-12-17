@@ -211,7 +211,7 @@ export type Intent =
   | { kind: 'unknown' };
 
 /** Polecenia kamer PTZ: pozycja, pozycja domowa, trasa, obrót w kierunku, śledzenie ruchu, „gdzie patrzy”. */
-export type PtzVoiceOp = 'goto' | 'home' | 'tour' | 'stop_tour' | 'nudge' | 'track_on' | 'track_off' | 'where';
+export type PtzVoiceOp = 'goto' | 'home' | 'tour' | 'stop_tour' | 'nudge' | 'track_on' | 'track_off' | 'light_on' | 'light_off' | 'where';
 
 /** Słowa polecenia kamery — nie są nazwą pozycji. */
 const PTZ_WORD = /^(kamer|obroc|obrot|skieruj|przekrec|pozycj|ustaw|pokaz|patrz|spojrz|tras|patrol|sledz|lewo|prawo|gore|gory|dol|dolu|troche|lekko|odrobin|bardziej|mocn|duzo|gdzie|celuje|skierowan|start|stop|wznow|przerwij|zakoncz|wlacz|wylacz|uruchom|zatrzymaj|odpal|domow|wyjsciow|poczatk|srodk|centrum)/;
@@ -228,6 +228,8 @@ function parsePtz(t: string[], target: string[]): Intent | null {
   const words = target.filter((w) => !PTZ_WORD.test(w));
   const base = { kind: 'ptz' as const, target: words, pan: 0, tilt: 0, amount: 2 as 1 | 2 | 3 };
   if (track) return { ...base, op: off ? 'track_off' : 'track_on' };
+  // „włącz światło w kamerze”, „zgaś lampę kamery” — białe światło kamery
+  if (cam && has(t, /^(swiatl|swiatel|oswietl|lamp|latark|reflektor|podswietl)/)) return { ...base, op: off || has(t, /^(zgas|zgasic)$/) ? 'light_off' : 'light_on' };
   if (patrol || has(t, /^tras/)) return { ...base, op: off ? 'stop_tour' : 'tour' };
   if (has(t, /^gdzie$/) || has(t, /^(patrzy|celuje|skierowan)/)) return { ...base, op: 'where' };
   const pan = has(t, /^lewo$/) ? -1 : has(t, /^prawo$/) ? 1 : 0;
@@ -599,7 +601,7 @@ function parseNow(text: string): Intent {
 /** Słowa poleceń (z polskimi znakami, tak jak w modelu mowy). */
 export const COMMAND_WORDS = (
   'wszędzie oraz włącz wyłącz włączyć wyłączyć zapal zgaś przełącz uruchom odpal aktywuj wykonaj zatrzymaj ustaw zmień zrób nastaw podnieś obniż ' +
-  'światło światła światło lampa lampę lampy lampka lampkę lampki oświetlenie żyrandol gniazdko gniazdka gniazdku wtyczkę ' +
+  'światło światła białe lampa lampę lampy lampka lampkę lampki oświetlenie żyrandol gniazdko gniazdka gniazdku wtyczkę ' +
   'telewizor telewizora telewizorze telewizję wentylator wentylatora wiatrak termostat termostatu głowicę głowica kaloryfer grzejnik czujnik termometr ' +
   'drzwi okno okna oknie brama bramy furtka piec pieca piecu ogrzewanie ogrzewania kominek kominka kominku boost dogrzej podgrzej ' +
   'automatyzację automatyzacja automatyzacje automatyzacji scenę scena sceny scen scenie wymień tryb trybie automatyczny harmonogram ręczny ' +

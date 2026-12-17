@@ -88,6 +88,22 @@ const POLL_MS = 3000;
           </div>
         }
 
+        @if (st.light !== undefined) {
+          <div class="w-60 max-w-full rounded-xl border px-2 py-1.5 text-xs flex items-center gap-2"
+            [class.bg-amber-950/85]="st.light" [class.border-amber-400/40]="st.light" [class.bg-black/60]="!st.light" [class.border-white/10]="!st.light">
+            <mat-icon class="text-base !w-4 !h-4 shrink-0" [class.text-amber-300]="st.light" [class.text-slate-400]="!st.light">{{ st.light ? 'flashlight_on' : 'flashlight_off' }}</mat-icon>
+            <div class="flex-1 min-w-0">
+              <div class="font-bold text-white">Białe światło</div>
+              <div class="text-[10px]" [class.text-amber-200/80]="st.light" [class.text-slate-500]="!st.light">{{ st.light ? 'świeci po ciemku, obraz w kolorze' : 'noktowizja bez światła' }}</div>
+            </div>
+            <button type="button" role="switch" [attr.aria-checked]="st.light" (click)="setLight(!st.light)" [disabled]="busy()"
+              class="w-9 h-5 rounded-full relative cursor-pointer disabled:opacity-40 shrink-0" [class.bg-amber-500]="st.light" [class.bg-slate-600]="!st.light"
+              [title]="st.light ? 'Wyłącz białe światło' : 'Włącz białe światło (kamera świeci, gdy jest ciemno)'" aria-label="Białe światło">
+              <span class="absolute top-0.5 w-4 h-4 rounded-full bg-white transition-all" [class.left-0.5]="!st.light" [class.left-4.5]="st.light"></span>
+            </button>
+          </div>
+        }
+
         @if (st.tracking; as tr) {
           <div class="w-60 max-w-full rounded-xl border px-2 py-1.5 text-xs space-y-1.5"
             [class.bg-emerald-950/85]="tr.enabled" [class.border-emerald-500/40]="tr.enabled" [class.bg-black/60]="!tr.enabled" [class.border-white/10]="!tr.enabled">
@@ -290,6 +306,10 @@ export class PtzPad implements OnDestroy {
 
   async setTracking(patch: Partial<Pick<PtzTracking, 'enabled' | 'mode' | 'sensitivity' | 'returnSec' | 'returnTo' | 'tourResumeSec'>>): Promise<void> {
     await this.stateRequest(this.http.put<{ state: PtzState }>(this.url('/ptz/tracking'), patch));
+  }
+
+  async setLight(on: boolean): Promise<void> {
+    await this.stateRequest(this.http.put<{ state: PtzState }>(this.url('/light'), { on }));
   }
 
   private repeat: ReturnType<typeof setInterval> | null = null;

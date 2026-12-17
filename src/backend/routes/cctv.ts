@@ -180,8 +180,10 @@ export function cctvRouter(b: Backend): Router {
     const state = await cctv.ptzState(id);
     if (state.mode !== 'absolute') return state;
     const cam = cctv.configsWithSecrets().find((c) => c.id === id);
+    const light = await cctv.sonoffLight(id);
     return {
       ...state,
+      ...(light === null ? {} : { light }),
       tracking: {
         ...(await trackingState(cctv, id)),
         sensitivity: cam?.track_sensitivity ?? 'medium',
@@ -206,6 +208,18 @@ export function cctvRouter(b: Backend): Router {
         `CCTV: śledzenie „${name}” — ${t?.enabled ? `włączone (${t.mode === 'camera' ? 'kamera: człowiek' : 'panel: każdy ruch'})` : 'wyłączone'}`,
       );
       return after;
+    }),
+  );
+  /** Białe światło kamery Sonoff (tryb noktowizji). */
+  r.put(
+    '/api/cctv/cameras/:id/light',
+    ptzRoute(async (id, req) => {
+      const on = req.body?.on;
+      if (typeof on !== 'boolean') throw new CctvValidationError('Podaj, czy włączyć światło.');
+      await cctv.sonoffSetLight(id, on);
+      const name = cctv.cameras().find((c) => c.id === id)?.name ?? id;
+      b.registry.audit('control', AUDIT_DEVICE, `CCTV: białe światło „${name}” — ${on ? 'włączone' : 'wyłączone'}`);
+      return withTracking(id);
     }),
   );
   r.post('/api/cctv/cameras/:id/ptz/presets', ptzRoute((id, req) => (cctv.ptzClient(id), cctv.ptz.savePreset(id, String(req.body?.name ?? '')))));
