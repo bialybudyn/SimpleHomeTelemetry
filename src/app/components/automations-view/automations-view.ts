@@ -281,7 +281,7 @@ function newDraft(): Automation {
                   <div class="space-y-2">
                     <select class="field" [value]="anyTrig().deviceId" (change)="setButton(val($event))">
                       <option value="">— wybierz przycisk —</option>
-                      @for (dev of buttons(); track dev.ieee_address) { <option [value]="dev.ieee_address">{{ dev.friendly_name }}</option> }
+                      @for (dev of buttons(); track dev.ieee_address) { <option [value]="dev.ieee_address" [selected]="dev.ieee_address === anyTrig().deviceId">{{ dev.friendly_name }}</option> }
                     </select>
                     @if (anyTrig().deviceId) {
                       <div class="flex flex-wrap gap-1.5">
@@ -363,10 +363,10 @@ function newDraft(): Automation {
                 @case ('inverter') {
                   <div class="flex gap-2">
                     <select class="field" [value]="anyTrig().metric" (change)="patchTrig({ metric: val($event) })">
-                      @for (m of metrics; track m.v) { <option [value]="m.v">{{ m.label }}</option> }
+                      @for (m of metrics; track m.v) { <option [value]="m.v" [selected]="m.v === anyTrig().metric">{{ m.label }}</option> }
                     </select>
                     <select class="field !w-24" [value]="anyTrig().op" (change)="patchTrig({ op: val($event) })">
-                      @for (o of ops; track o.v) { <option [value]="o.v">{{ o.label }}</option> }
+                      @for (o of ops; track o.v) { <option [value]="o.v" [selected]="o.v === anyTrig().op">{{ o.label }}</option> }
                     </select>
                     @if (anyTrig().op !== 'changed') { <input class="field !w-28" [value]="anyTrig().value ?? ''" (input)="patchTrig({ value: num($event) })" placeholder="np. 1000" /> }
                   </div>
@@ -404,8 +404,8 @@ function newDraft(): Automation {
                       }
                     }
                     @case ('inverter') {
-                      <select class="field !w-auto" [value]="anyC(c).metric" (change)="patchCond($index, { metric: val($event) })">@for (m of metrics; track m.v) { <option [value]="m.v">{{ m.label }}</option> }</select>
-                      <select class="field !w-16" [value]="anyC(c).op" (change)="patchCond($index, { op: val($event) })">@for (o of ops; track o.v) { <option [value]="o.v">{{ o.label }}</option> }</select>
+                      <select class="field !w-auto" [value]="anyC(c).metric" (change)="patchCond($index, { metric: val($event) })">@for (m of metrics; track m.v) { <option [value]="m.v" [selected]="m.v === anyC(c).metric">{{ m.label }}</option> }</select>
+                      <select class="field !w-16" [value]="anyC(c).op" (change)="patchCond($index, { op: val($event) })">@for (o of ops; track o.v) { <option [value]="o.v" [selected]="o.v === anyC(c).op">{{ o.label }}</option> }</select>
                       <input class="field !w-24" [value]="anyC(c).value ?? ''" (input)="patchCond($index, { value: num($event) })" placeholder="np. 50" />
                     }
                     @case ('time_between') {
@@ -464,7 +464,7 @@ function newDraft(): Automation {
                       </label>
                     }
                   } @else if (act.kind === 'device_command') {
-                    <select class="field !w-auto" [value]="anyA(act).deviceId" (change)="patchAct($index, { deviceId: val($event) })"><option value="">— urządzenie —</option>@for (dev of telemetry.devices(); track dev.ieee_address) { <option [value]="dev.ieee_address">{{ dev.friendly_name }}</option> }</select>
+                    <select class="field !w-auto" [value]="anyA(act).deviceId" (change)="patchAct($index, { deviceId: val($event) })"><option value="">— urządzenie —</option>@for (dev of telemetry.devices(); track dev.ieee_address) { <option [value]="dev.ieee_address" [selected]="dev.ieee_address === anyA(act).deviceId">{{ dev.friendly_name }}</option> }</select>
                     @if (isValve(anyA(act).deviceId)) {
                       <select class="field !w-auto" [value]="cmdMode(act)" (change)="setCmd($index, val($event))">
                         <option value="on">Otwórz</option>
