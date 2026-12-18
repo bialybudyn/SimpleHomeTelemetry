@@ -352,6 +352,19 @@ export class AtvRemote extends EventEmitter {
   }
 }
 
+/**
+ * Linki, które otwierają aplikację przez protokół pilota. Sam pakiet (`market://launch?id=…`) części
+ * telewizorów nie działa — Philips zrywa wtedy połączenie i niczego nie uruchamia. Sprawdzone na
+ * Philips Android TV; Max, Twitch, Plex i Kodi nie dają się tam otworzyć żadnym linkiem.
+ */
+export const ATV_APP_LINKS: Record<string, string> = {
+  'com.google.android.youtube.tv': 'https://www.youtube.com',
+  'com.netflix.ninja': 'https://www.netflix.com/title',
+  'com.disney.disneyplus': 'https://www.disneyplus.com',
+  'com.amazon.amazonvideo.livingroom': 'https://app.primevideo.com',
+  'com.spotify.tv.android': 'spotify://',
+};
+
 /** Popularne aplikacje Android TV (lista startowa; kafelek dopisuje też te, które telewizor zgłosi). */
 export const ATV_COMMON_APPS: Array<{ id: string; title: string }> = [
   { id: 'com.google.android.youtube.tv', title: 'YouTube' },

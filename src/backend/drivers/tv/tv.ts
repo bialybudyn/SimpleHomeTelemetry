@@ -3,7 +3,7 @@ import type { CommandResult, DeviceRegistry, Driver } from '../../registry';
 import type { Device, TvSource } from '../../../app/models/telemetry.models';
 import { LgWebosClient } from './lg-webos';
 import { PhilipsClient } from './philips';
-import { ATV_COMMON_APPS, ATV_KEYS, AtvRemote } from './androidtv';
+import { ATV_APP_LINKS, ATV_COMMON_APPS, ATV_KEYS, AtvRemote } from './androidtv';
 import { discoverTvs } from './discovery';
 
 const LG_RETRY_MS = 15_000;
@@ -704,6 +704,16 @@ export class TvDriver implements Driver {
     }, delay);
   }
 
+  /** Czy telewizor zgłosił daną aplikację na ekranie w ciągu kilku sekund. */
+  private async atvAppOpened(id: string, app: string, timeoutMs = 6000): Promise<boolean> {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      if (this.registry.get(id)?.tv_app === app) return true;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return this.registry.get(id)?.tv_app === app;
+  }
+
   /** Stan z protokołu pilota -> atrybuty panelu. Telewizor w czuwaniu zostaje w sieci (power=false). */
   private atvApply(id: string, s: Record<string, unknown>): void {
     const state: Record<string, unknown> = {};
@@ -791,8 +801,17 @@ export class TvDriver implements Driver {
     }
     if (typeof command['tv_app'] === 'string' && command['tv_app']) {
       const app = command['tv_app'];
-      r.launch(/^[a-z]+:\/\//i.test(app) ? app : `market://launch?id=${app}`);
-      done.push(`aplikacja ${app}`);
+      const link = /^[a-z]+:\/\//i.test(app);
+      if (!link && this.registry.get(dev.ieee_address)?.tv_app === app) done.push(`aplikacja ${app} już działa`);
+      else {
+        r.launch(link ? app : (ATV_APP_LINKS[app] ?? `market://launch?id=${app}`));
+        // Telewizor przyjmuje każde polecenie bez odpowiedzi — sprawdzamy, czy aplikacja naprawdę się otworzyła
+        if (!link && !(await this.atvAppOpened(dev.ieee_address, app))) {
+          const title = (this.registry.get(dev.ieee_address)?.tv_apps ?? []).find((a) => a.id === app)?.title ?? prettyPackage(app);
+          throw new Error(`Telewizor nie otworzył aplikacji ${title} — ten model pozwala z zewnątrz uruchomić tylko niektóre aplikacje (YouTube, Netflix, Disney+, Prime Video, Spotify).`);
+        }
+        done.push(`aplikacja ${app}`);
+      }
     }
     if (typeof command['tv_channel'] === 'string' && /^\d{1,4}$/.test(command['tv_channel'])) {
       // Numer kanału cyframi z pilota (telewizor przełącza po chwili sam)
