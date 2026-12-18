@@ -1,7 +1,17 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
-import { CameraListener, DEFAULT_CAMERA_LISTEN, loadCameraListen, samePhrase, sanitizeCameraListen, stripWake, type CameraListenSettings } from '../voice/camera-listener';
+import {
+  CameraListener,
+  DEFAULT_CAMERA_LISTEN,
+  PTZ_QUIET_AFTER_MS,
+  PTZ_QUIET_GO_MS,
+  loadCameraListen,
+  samePhrase,
+  sanitizeCameraListen,
+  stripWake,
+  type CameraListenSettings,
+} from '../voice/camera-listener';
 import type { CameraConfig } from '../cctv/service';
 
 class FakeProc extends EventEmitter {
@@ -226,6 +236,43 @@ describe('nasłuch „hej dom” w kamerze', () => {
     expect(handle).toHaveBeenCalledTimes(4);
     l.stop();
     expect(procs.every((p) => p.p.killed)).toBe(true);
+  });
+
+  it('obrót kamery: hałas silnika nie trafia do rozpoznawania, po zatrzymaniu nasłuch wraca', async () => {
+    const { l, procs, clock } = setup();
+    l.start();
+    const worker = procs[0].p;
+    worker.stdout.write('{"ready": true}\n');
+    await flush();
+    await flush();
+    const ff = procs[1].p;
+    const audio = async () => {
+      worker.written = [];
+      ff.stdout.write(Buffer.alloc(640));
+      await flush();
+      return worker.written.length;
+    };
+    expect(await audio()).toBe(1);
+
+    // przejazd do pozycji: cisza przez PTZ_QUIET_GO_MS
+    l.ptzMotion('c1', 'go');
+    expect(await audio()).toBe(0);
+    clock.t += PTZ_QUIET_GO_MS + 1;
+    expect(await audio()).toBe(1);
+
+    // ruch ciągły (joystick): cisza do zatrzymania i chwilę po nim
+    l.ptzMotion('c1', 'move');
+    clock.t += 15_000;
+    expect(await audio()).toBe(0);
+    l.ptzMotion('c1', 'stop');
+    expect(await audio()).toBe(0);
+    clock.t += PTZ_QUIET_AFTER_MS + 1;
+    expect(await audio()).toBe(1);
+    expect(l.info().state).toBe('listening');
+
+    // obrót innej kamery nie przeszkadza
+    l.ptzMotion('c2', 'go');
+    expect(await audio()).toBe(1);
   });
 
   it('odznaczenie kamery zatrzymuje tylko jej nasłuch', () => {

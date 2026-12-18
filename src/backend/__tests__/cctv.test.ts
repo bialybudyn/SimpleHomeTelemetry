@@ -256,8 +256,12 @@ describe('ONVIF PTZ', () => {
       expect(await detectPtz('rtsp://u:p@127.0.0.1/x', [port])).toEqual({ port });
       await expect(detectPtz('rtsp://zly:p@127.0.0.1/x', [port])).rejects.toThrow('login ONVIF');
       const c = new OnvifPtz({ host: '127.0.0.1', port, user: 'u', pass: 'p' });
+      const motion: string[] = [];
+      c.onMotion = (k) => motion.push(k);
       await c.move(2, -0.5);
       await c.stop();
+      await c.gotoPreset('1');
+      expect(motion).toEqual(['move', 'stop', 'go']);
       expect(await c.presets()).toEqual([
         { token: '1', name: 'Brama' },
         { token: '2', name: 'Pozycja 2' },

@@ -308,6 +308,10 @@ export interface CameraListenerDeps {
 
 const HISTORY = 15;
 const STALL_MS = 30_000;
+/** Wyciszenie nasłuchu przy obrocie kamery (przejazd, ruch ciągły, zapas po zatrzymaniu). */
+export const PTZ_QUIET_GO_MS = 8_000;
+export const PTZ_QUIET_MOVE_MS = 30_000;
+export const PTZ_QUIET_AFTER_MS = 2_500;
 const GRAMMAR_REFRESH_MS = 5 * 60_000;
 /** To samo polecenie z innej kamery w tym czasie = ta sama wypowiedź, nie wykonujemy drugi raz. */
 export const DUPLICATE_MS = 5_000;
@@ -366,6 +370,9 @@ class Channel {
   private grammarAt = 0;
   private retryAt = 0;
   private failures = 0;
+  /** Do kiedy nie słuchać: kamera się obraca, a silnik zagłusza i przesterowuje mikrofon. */
+  private quietUntil = 0;
+  private lastMotion: 'go' | 'move' | 'stop' | null = null;
   status: CameraListenStatus;
 
   constructor(
@@ -501,8 +508,28 @@ class Channel {
         this.failures = 0;
         this.setState('listening', null);
       }
+      // Hałas silnika w czasie obrotu nie trafia do rozpoznawania (ani do progu ciszy)
+      if (this.quiet) return;
       worker.stdin.write(frame('A', chunk));
     });
+  }
+
+  /**
+   * Polecenie obrotu tej kamery: przejazd do pozycji wycisza nasłuch na PTZ_QUIET_GO_MS,
+   * ruch ciągły aż do zatrzymania (najdłużej PTZ_QUIET_MOVE_MS), po zatrzymaniu jeszcze PTZ_QUIET_AFTER_MS
+   * (dźwięk z kamery dochodzi z opóźnieniem).
+   */
+  ptzMotion(kind: 'go' | 'move' | 'stop'): void {
+    const now = this.host.now();
+    if (kind === 'go') this.quietUntil = Math.max(this.quietUntil, now + PTZ_QUIET_GO_MS);
+    else if (kind === 'move') this.quietUntil = Math.max(this.quietUntil, now + PTZ_QUIET_MOVE_MS);
+    else this.quietUntil = this.lastMotion === 'move' ? now + PTZ_QUIET_AFTER_MS : Math.max(this.quietUntil, now + PTZ_QUIET_AFTER_MS);
+    this.lastMotion = kind;
+  }
+
+  /** Czy nasłuch czeka, aż kamera skończy się obracać. */
+  get quiet(): boolean {
+    return this.host.now() < this.quietUntil;
   }
 
   /** Poziom dźwięku (do podglądu w panelu i doboru wzmocnienia). */
@@ -633,6 +660,11 @@ export class CameraListener {
       else if (!stt) ch.off(null);
       else ch.check(cam);
     }
+  }
+
+  /** Kamera dostała polecenie obrotu — jej nasłuch przeczeka hałas silnika. */
+  ptzMotion(cameraId: string, kind: 'go' | 'move' | 'stop'): void {
+    this.channels.get(cameraId)?.ptzMotion(kind);
   }
 
   private queueCommand(ch: Channel, text: string, free: string): void {

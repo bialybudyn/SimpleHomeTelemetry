@@ -401,6 +401,12 @@ export class CctvService {
   private readonly detectFn: typeof detectPtz;
   /** Pozycje, trasy i ruch kamer obrotowych. */
   readonly ptz: PtzControl;
+  private readonly motionHooks: ((id: string, kind: 'go' | 'move' | 'stop') => void)[] = [];
+
+  /** Powiadamia o każdym poleceniu obrotu wysłanym do kamery (panel, śledzenie, trasy, automatyzacje). */
+  onPtzMotion(fn: (id: string, kind: 'go' | 'move' | 'stop') => void): void {
+    this.motionHooks.push(fn);
+  }
 
   constructor(
     private readonly db: Db,
@@ -988,6 +994,15 @@ export class CctvService {
     client.invertPan = cam.ptz_invert_pan === true;
     client.invertTilt = cam.ptz_invert_tilt === true;
     client.tiltMin = cam.ptz_tilt_min ?? null;
+    client.onMotion = (kind) => {
+      for (const h of this.motionHooks) {
+        try {
+          h(id, kind);
+        } catch {
+          /* obserwator nie może zatrzymać ruchu */
+        }
+      }
+    };
     this.ptzClients.set(id, { key, client });
     return client;
   }

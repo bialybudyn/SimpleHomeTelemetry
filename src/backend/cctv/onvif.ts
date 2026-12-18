@@ -310,8 +310,15 @@ export class OnvifPtz {
     return this.range;
   }
 
+  /**
+   * Wywoływane tuż przed poleceniem ruchu: 'go' = przejazd do pozycji, 'move' = ruch ciągły do zatrzymania,
+   * 'stop' = zatrzymanie (np. żeby nasłuch mowy przeczekał hałas silnika).
+   */
+  onMotion: ((kind: 'go' | 'move' | 'stop') => void) | null = null;
+
   /** Ruch do pozycji absolutnej (jednostki jak w absoluteRange). */
   async absoluteMove(pan: number, tilt: number): Promise<void> {
+    this.onMotion?.('go');
     await this.ptz(
       `<AbsoluteMove xmlns="${NS_PTZ}">{P}<Position><tt:PanTilt x="${round(this.invertPan ? -pan : pan)}" y="${round(this.invertTilt ? -tilt : tilt)}"/></Position></AbsoluteMove>`,
     );
@@ -326,16 +333,19 @@ export class OnvifPtz {
   /** Ruch ciągły; prędkości od −1 do 1 (pan: + w prawo, tilt: + w górę). */
   async move(pan: number, tilt: number, zoom = 0): Promise<void> {
     const z = clampUnit(zoom) ? `<tt:Zoom x="${clampUnit(zoom)}"/>` : '';
+    this.onMotion?.(pan || tilt || zoom ? 'move' : 'stop');
     await this.ptz(
       `<ContinuousMove xmlns="${NS_PTZ}">{P}<Velocity><tt:PanTilt x="${clampUnit(this.invertPan ? -pan : pan)}" y="${clampUnit(this.invertTilt ? -tilt : tilt)}"/>${z}</Velocity></ContinuousMove>`,
     );
   }
 
   async stop(): Promise<void> {
+    this.onMotion?.('stop');
     await this.ptz(`<Stop xmlns="${NS_PTZ}">{P}<PanTilt>true</PanTilt><Zoom>true</Zoom></Stop>`);
   }
 
   async home(): Promise<void> {
+    this.onMotion?.('go');
     await this.ptz(`<GotoHomePosition xmlns="${NS_PTZ}">{P}</GotoHomePosition>`);
   }
 
@@ -348,6 +358,7 @@ export class OnvifPtz {
   }
 
   async gotoPreset(token: string): Promise<void> {
+    this.onMotion?.('go');
     await this.ptz(`<GotoPreset xmlns="${NS_PTZ}">{P}<PresetToken>${xmlEscape(token)}</PresetToken></GotoPreset>`);
   }
 

@@ -311,6 +311,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     modelDir: config.voskModel,
     ffmpegPath: config.ffmpegPath,
   });
+  cctv.onPtzMotion((id, kind) => cameraListener.ptzMotion(id, kind));
 
   return {
     db,
