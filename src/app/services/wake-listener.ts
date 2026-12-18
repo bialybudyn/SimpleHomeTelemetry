@@ -128,6 +128,7 @@ export class WakeListener {
       }
       if (msg.type === 'ready') {
         this.ready = true;
+        if (this.ctx && this.ctx.state !== 'running') this.report(`dźwięk wstrzymany przez przeglądarkę (${this.ctx.state})`);
         this.state.set('listening');
         this.message.set(null);
       } else if (msg.type === 'wake') {
@@ -164,11 +165,17 @@ export class WakeListener {
     };
   }
 
+  /** Błąd po stronie urządzenia do dziennika serwera (żeby dało się sprawdzić, co nie działa na telefonie). */
+  private report(message: string): void {
+    void fetch('/api/voice/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: deviceName(), message, agent: navigator.userAgent }) }).catch(() => undefined);
+  }
+
   private sendJson(o: Record<string, unknown>): void {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(o));
   }
 
   private fail(message: string, retry: boolean): void {
+    this.report(message);
     this.stop('error', message);
     if (retry) this.retry = setTimeout(() => void this.start(), RETRY_MS);
   }

@@ -155,6 +155,9 @@ describe('parser poleceń głosowych', () => {
 
   it('rozpoznaje zamiary', () => {
     expect(parseCommand('włącz światło w salonie')).toMatchObject({ kind: 'power', on: true, target: ['salonie'], types: ['light'] });
+    // przesłyszane „zapal” jako „hbo”: zdanie o świetle nie uruchamia aplikacji w telewizorze
+    expect(parseCommand('hbo światło jadalnię')).toMatchObject({ kind: 'power', types: ['light'] });
+    expect(parseCommand('włącz hbo')).toMatchObject({ kind: 'tv_app', app: 'max' });
     expect(parseCommand('ustaw piec na dwadzieścia jeden')).toMatchObject({ kind: 'set_temp', value: 21 });
     expect(parseCommand('jaka jest temperatura w sypialni')).toMatchObject({ kind: 'query_temp', target: ['sypialni'] });
     expect(parseCommand('czy piec grzeje')).toMatchObject({ kind: 'query_heating' });

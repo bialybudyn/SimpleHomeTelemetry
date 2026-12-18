@@ -34,6 +34,13 @@ describe.skipIf(!hasPython)('verb_fix (drugi przebieg czasownika)', () => {
     expect(r.grammar).not.toContain('kanapa');
   });
 
+  it('zdanie o świetle bez czasownika: pierwsze słowo to przesłyszany czasownik („hbo” → „zapal”)', () => {
+    const r = run('hbo światło jadalnię', 'zapal światło jadalnię');
+    expect(r.out).toBe('zapal światło jadalnię');
+    expect(r.grammar).not.toContain('hbo');
+    expect(run('włącz hbo', 'x').grammar).toBeNull();
+  });
+
   it('nie rusza poleceń z czasownikiem ani pytań', () => {
     expect(run('włącz gniazdka kanapie', 'x').grammar).toBeNull();
     expect(run('kanapa włącz światło', 'x').grammar).toBeNull();

@@ -52,6 +52,14 @@ export function voiceRouter(b: Backend): Router {
     }
   });
 
+  /** Błąd nasłuchu „hej dom” zgłoszony przez przeglądarkę (np. brak zgody na mikrofon) — do dziennika serwera. */
+  r.post('/api/voice/log', (req, res) => {
+    const body = (req.body ?? {}) as { name?: unknown; message?: unknown; agent?: unknown };
+    const clean = (v: unknown, n: number) => String(v ?? '').replace(/[\r\n\t]+/g, ' ').slice(0, n);
+    console.warn(`[GŁOS/PRZEGLĄDARKA] ${clean(body.name, 30)}: ${clean(body.message, 200)} (${clean(body.agent, 120)})`);
+    res.json({ success: true });
+  });
+
   /** Polecenie wpisane tekstem (to samo co głosem — do testów i gdy mikrofon nie działa). */
   r.post('/api/voice/command', async (req, res) => {
     try {

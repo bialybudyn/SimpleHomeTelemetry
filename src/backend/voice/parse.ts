@@ -465,7 +465,9 @@ function parseNow(text: string): Intent {
 
   // Telewizor: aplikacje, wejścia, kanały, odtwarzanie
   const tvTarget = target.filter((w) => !TV_APPS.some((a) => a.re.test(w)) && !/^(aplikac|otworz|hdmi|kanal|nastepn|poprzedn|kolejn|gore|dol|wyzej|nizej|pauz|zapauzuj|wstrzymaj|odtwarzaj|odtworz|wznow|graj|leci|telewizj|wejsci|przelacz|film)/.test(w));
-  if (!has(t, /^przypomn/)) {
+  // „hbo światło jadalnię” — przesłyszane „zapal”: zdanie o świetle nie uruchamia aplikacji w telewizorze
+  const aboutLight = has(t, /^(swiatl|swiatel|oswietl|lamp|zarow|zyrandol|kinkiet)/);
+  if (!has(t, /^przypomn/) && !aboutLight) {
     const app = TV_APPS.find((a) => has(t, a.re));
     if (app) return { kind: 'tv_app', app: app.key, target: tvTarget };
     if (has(t, /^aplikac/) && has(t, /^(otworz|uruchom|wlacz|odpal)$/)) return { kind: 'tv_app', app: '', target: tvTarget };

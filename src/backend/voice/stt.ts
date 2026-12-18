@@ -41,6 +41,7 @@ export const VERB_FIX_PY = String.raw`
 import re as _re
 _VERBS = ["włącz", "wyłącz", "zapal", "zgaś"]
 _LACZ = _re.compile(r"^(wy|w)łącz")
+_LIGHT = _re.compile(r"^(świat|oświetl|lamp|żarów|żyrandol|kinkiet)")
 # słowa zastępcze (np. „kanapa” za „kanciapa”) brzmią jak krótkie „zapal” — na początku polecenia
 # bez czasownika to raczej przesłyszany czasownik niż pomieszczenie
 _SUSPECT = ${JSON.stringify(SPOKEN_STANDINS.flatMap((s) => Object.keys(s.words)))}
@@ -53,7 +54,8 @@ def verb_fix(audio, text, rec):
         return text
     if _LACZ.match(ws[i]):
         rest = [w for w in ws if not _LACZ.match(w)]
-    elif ws[i] in _SUSPECT and i + 1 < len(ws) and not any(w in _VERBS for w in ws):
+    elif i + 1 < len(ws) and not any(w in _VERBS for w in ws) and (ws[i] in _SUSPECT or any(_LIGHT.match(w) for w in ws[i + 1:])):
+        # zdanie o świetle bez czasownika („hbo światło jadalnię”) — pierwsze słowo to raczej przesłyszany czasownik
         rest = ws[:i] + ws[i + 1:]
     else:
         return text

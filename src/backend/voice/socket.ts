@@ -28,11 +28,16 @@ export function handleVoiceSocket(ws: WebSocket, deps: VoiceSocketDeps): void {
   let listen: BrowserListen | null = null;
   let speak = false;
   let lastAudio = Date.now();
+  let name = 'Przeglądarka';
+  let bytes = 0;
+  const opened = Date.now();
+  const log = (m: string) => console.log(`[GŁOS/PRZEGLĄDARKA] ${name}: ${m}`);
 
   const send = (o: Record<string, unknown>) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(o));
   };
   const fail = (message: string) => {
+    log(`błąd — ${message}`);
     send({ type: 'error', message });
     ws.close(1011, 'voice');
   };
@@ -49,6 +54,7 @@ export function handleVoiceSocket(ws: WebSocket, deps: VoiceSocketDeps): void {
   ws.on('message', (data, isBinary) => {
     if (isBinary) {
       lastAudio = Date.now();
+      bytes += Buffer.isBuffer(data) ? data.length : 0;
       listen?.push(Buffer.isBuffer(data) ? data : Buffer.concat(data as Buffer[]));
       return;
     }
@@ -61,11 +67,15 @@ export function handleVoiceSocket(ws: WebSocket, deps: VoiceSocketDeps): void {
     if (msg.type === 'speak') speak = msg.speak === true;
     if (msg.type !== 'start' || listen) return;
     speak = msg.speak === true;
-    const name = typeof msg.name === 'string' && msg.name.trim() ? msg.name.trim().slice(0, 30) : 'Przeglądarka';
+    name = typeof msg.name === 'string' && msg.name.trim() ? msg.name.trim().slice(0, 30).replace(/[^\p{L}\p{N} ._-]/gu, '') : 'Przeglądarka';
+    log('start nasłuchu');
     try {
       listen = deps.listener.openBrowser(name, {
         ready: () => send({ type: 'ready' }),
-        wake: () => send({ type: 'wake' }),
+        wake: () => {
+          log('„hej dom”');
+          send({ type: 'wake' });
+        },
         result: (r) => void result(r),
         error: (m) => fail(m),
       });
@@ -75,8 +85,9 @@ export function handleVoiceSocket(ws: WebSocket, deps: VoiceSocketDeps): void {
     }
   });
 
-  ws.on('close', () => {
+  ws.on('close', (code) => {
     clearInterval(idle);
+    if (listen) log(`koniec (kod ${code}, ${Math.round((Date.now() - opened) / 1000)} s, dźwięku ${Math.round(bytes / 32000)} s)`);
     listen?.close();
     listen = null;
   });
