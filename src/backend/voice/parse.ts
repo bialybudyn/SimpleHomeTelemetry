@@ -173,7 +173,7 @@ function weatherDay(t: string[]): WeatherDay {
 }
 
 export type Intent =
-  | { kind: 'power'; on: boolean | 'toggle'; target: string[]; types: SpokenType[]; all: boolean; lightVerb?: boolean }
+  | { kind: 'power'; on: boolean | 'toggle'; target: string[]; types: SpokenType[]; all: boolean; lightVerb?: boolean; many?: boolean }
   | { kind: 'set_temp'; value: number; target: string[]; types: SpokenType[] }
   | { kind: 'boost'; on: boolean }
   | { kind: 'heating_mode'; mode: 'auto' | 'off' }
@@ -577,10 +577,13 @@ function parseNow(text: string): Intent {
 
   // Włącz / wyłącz
   const all = has(t, /^(wszystko|wszystkie|wszystkich|cale|caly)$/);
+  // many: liczba mnoga („włącz gniazdka w kanciapie”, „zgaś lampy”) — wszystkie pasujące, bez dopytywania
+  const many = has(t, /^(gniazdka|gniazda|wtyczki|lampy|lampki|swiatla|telewizory|wentylatory|wiatraki|ledy|kinkiety|zarowki)$/);
+  const pm = many ? { many } : {};
   // lightVerb: „zgaś w salonie”, „zapal w kuchni” — samo pomieszczenie po zgaś / zapal znaczy światło
-  if (has(t, /^(wlacz|wlaczyc|zapal|zapalic|uruchom|odpal)$/)) return { kind: 'power', on: true, target, types, all, ...(lightVerb ? { lightVerb } : {}) };
-  if (has(t, /^(wylacz|wylaczyc|zgas|zgasic|zatrzymaj)$/)) return { kind: 'power', on: false, target, types, all, ...(lightVerb ? { lightVerb } : {}) };
-  if (has(t, /^(przelacz|przelaczyc)$/)) return { kind: 'power', on: 'toggle', target, types, all };
+  if (has(t, /^(wlacz|wlaczyc|zapal|zapalic|uruchom|odpal)$/)) return { kind: 'power', on: true, target, types, all, ...pm, ...(lightVerb ? { lightVerb } : {}) };
+  if (has(t, /^(wylacz|wylaczyc|zgas|zgasic|zatrzymaj)$/)) return { kind: 'power', on: false, target, types, all, ...pm, ...(lightVerb ? { lightVerb } : {}) };
+  if (has(t, /^(przelacz|przelaczyc)$/)) return { kind: 'power', on: 'toggle', target, types, all, ...pm };
 
   // Światło bez czasownika: „daj światło w kuchni”, „potrzebuję światła”, „ciemno w salonie”, „światło w kuchni”
   // „ciemno w salonie” / „za jasno w kuchni” — światło, choć nie padło słowo „światło”

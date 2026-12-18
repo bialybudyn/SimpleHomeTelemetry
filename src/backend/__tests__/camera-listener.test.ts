@@ -282,14 +282,14 @@ describe('nasłuch „hej dom” w kamerze', () => {
       await flush();
       return Buffer.concat(worker.written);
     };
-    // głośna mowa: pojedyncze przesterowane szczyty (co 4. ramka) — słucha dalej
-    expect((await feed(pcm(32767, 25, 4))).subarray(0, 1).toString()).toBe('A');
-    const noisy = await feed(pcm(32767, 25));
+    // głośna mowa tuż przy kamerze: przesterowana co druga ramka przez sekundę — słucha dalej
+    expect((await feed(pcm(32767, 50, 2))).subarray(0, 1).toString()).toBe('A');
+    const noisy = await feed(pcm(32767, 50));
     expect(noisy.subarray(0, 1).toString()).toBe('R');
     expect(noisy.length).toBe(5);
     expect(await audio()).toBe(0);
     worker.written = [];
-    ff.stdout.write(pcm(100, 25)); // cisza wypycha przesterowane ramki z okna
+    ff.stdout.write(pcm(100, 50)); // cisza wypycha przesterowane ramki z okna
     await flush();
     expect(worker.written).toHaveLength(0);
     clock.t += PTZ_QUIET_AFTER_MS + 1;

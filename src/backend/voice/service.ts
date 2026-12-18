@@ -105,7 +105,8 @@ function typeFits(d: Device, t: SpokenType): boolean {
     case 'light':
       return d.voice_light !== false && (c === 'switch' || c === 'plug');
     case 'plug':
-      return d.voice_light !== true && (c === 'plug' || (c === 'switch' && d.voice_light === false));
+      // Gniazdko z lampą („To światło: tak”) nadal jest gniazdkiem, gdy tak się nazywa
+      return (c === 'plug' && (d.voice_light !== true || /gniazd|wtycz/.test(norm(d.friendly_name)))) || (c === 'switch' && d.voice_light === false);
     case 'tv':
       return c === 'tv';
     case 'fan':
@@ -379,13 +380,15 @@ export class VoiceService {
         return done(false, 'Nie zrozumiałem polecenia. Powiedz na przykład: włącz światło w salonie.');
 
       case 'power': {
-        const switchAll = async (ds: Device[]) => {
+        const switchAll = async (ds: Device[], skipped: Device[] = []) => {
           const on = intent.on === 'toggle' ? !ds.some(isOn) : intent.on;
           const res = await Promise.all(ds.map((d) => this.send(d, { state: on ? 'ON' : 'OFF' }).then((x) => ({ d, x }))));
           const okN = res.filter((x) => x.x.success).map((x) => x.d.friendly_name);
           const bad = res.filter((x) => !x.x.success).map((x) => x.d.friendly_name);
           const head = okN.length ? `${on ? 'Włączam' : 'Wyłączam'}: ${list(okN)}.` : '';
-          return done(bad.length === 0, [head, bad.length ? `Nie wykonano: ${list(bad)}.` : ''].filter(Boolean).join(' '), ds);
+          // zablokowane (stycznik DIN, piec) pominięte, ale nie przemilczane
+          const skip = skipped.length ? `Pomijam ${list(skipped.map((d) => d.friendly_name))} — tego nie przełączam głosem.` : '';
+          return done(bad.length === 0, [head, bad.length ? `Nie wykonano: ${list(bad)}.` : '', skip].filter(Boolean).join(' '), ds);
         };
         const powerOne = (d: Device) => this.power(d, intent.on === 'toggle' ? !isOn(d) : intent.on, done);
         const pool = all.filter((d) => CONTROLLABLE.has(d.category ?? '') && !boilerIds.has(d.ieee_address) && !isDinRelay(d));
@@ -395,7 +398,11 @@ export class VoiceService {
         const refuse = (ds: Device[]) => done(false, ds.map((d) => `${d.friendly_name}: ${this.lockReason(d)}`).join('. ') + '.', []);
         if (intent.all) {
           if (!intent.target.length) return done(false, 'Powiedz, w którym pomieszczeniu, np. wyłącz wszystko w salonie.');
-          const { best, unmatched } = this.resolve(pool, intent.target, intent.types);
+          const r0 = this.resolve(pool, intent.target, intent.types);
+          // „wszystkie gniazdka w kanciapie”: tylko gniazdka, nie telewizor z tego pomieszczenia
+          const typed = intent.types.filter((t) => !['heating', 'fireplace', 'automation'].includes(t));
+          const best = typed.length ? r0.best.filter((d) => typed.some((t) => typeFits(d, t))) : r0.best;
+          const unmatched = r0.unmatched;
           if (unmatched || !best.length) {
             const l = this.resolve(locked, intent.target, intent.types);
             return !l.unmatched && l.best.length ? refuse(l.best) : notFound(intent.target);
@@ -426,11 +433,13 @@ export class VoiceService {
         const lockedHit = best0.filter((d) => this.lockReason(d));
         if (lockedHit.length && lockedHit.length === best0.length) return refuse(lockedHit);
         const best = best0.filter((d) => !this.lockReason(d));
+        // liczba mnoga („włącz gniazdka”, „zgaś lampy w kuchni”): wszystkie pasujące
+        if (intent.many && best.length > 1) return switchAll(best, lockedHit);
         if (best.length > 1) {
           // „wyłącz światło w salonie” przy kilku światłach w salonie: wszystkie
           if (intent.types.length) {
             const { room, rest } = this.splitRoom(intent.target, best.map((d) => d.room));
-            if (room && !rest.length) return switchAll(best);
+            if (room && !rest.length) return switchAll(best, lockedHit);
           }
           // „wyłącz salon”: urządzenie nazwane dokładnie tak wygrywa z „Salon LED” i „Telewizor w salonie”
           const said = norm(intent.target.join(' '));

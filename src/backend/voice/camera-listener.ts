@@ -324,12 +324,13 @@ export const PTZ_QUIET_AFTER_MS = 2_500;
 /**
  * Hałas silnika, gdy kamera obraca się sama (własne śledzenie): przesterowanie mikrofonu.
  * Ramka 20 ms jest przesterowana, gdy jej szczyt sięga NOISE_CLIP (−1 dBFS); hałas = co najmniej
- * NOISE_MIN_CLIPPED takich ramek wśród ostatnich NOISE_WINDOW (0,5 s). Mowa przesterowuje najwyżej
- * pojedyncze szczyty; w domu najgłośniejsze dźwięki sięgały ok. −9 dBFS.
+ * NOISE_MIN_CLIPPED takich ramek wśród ostatnich NOISE_WINDOW (1 s). Silnik hałasuje bez przerwy,
+ * a głośna mowa tuż przy kamerze też przesterowuje, ale ma przerwy między sylabami i słowami —
+ * stąd wysoki próg (70% ramek przez sekundę).
  */
 export const NOISE_CLIP = 29_000;
-export const NOISE_WINDOW = 25;
-export const NOISE_MIN_CLIPPED = 10;
+export const NOISE_WINDOW = 50;
+export const NOISE_MIN_CLIPPED = 35;
 const NOISE_FRAME = SAMPLE_RATE / 50;
 const GRAMMAR_REFRESH_MS = 5 * 60_000;
 /** To samo polecenie z innej kamery w tym czasie = ta sama wypowiedź, nie wykonujemy drugi raz. */
@@ -395,6 +396,8 @@ class Channel {
   /** Wykrywanie przesterowania: bieżąca ramka 20 ms i ostatnie ramki (1 = przesterowana). */
   private clipFrame = { n: 0, peak: 0 };
   private clipHistory: number[] = [];
+  /** Bieżący epizod przesterowania (do wpisu w dzienniku: czas trwania). */
+  private clipEpisode: { start: number; last: number } | null = null;
   status: CameraListenStatus;
 
   constructor(
@@ -531,14 +534,19 @@ class Channel {
         this.setState('listening', null);
       }
       // Hałas silnika w czasie obrotu nie trafia do rozpoznawania (ani do progu ciszy)
+      const now = this.host.now();
       if (this.clipping(chunk)) {
-        if (!this.quiet) {
-          console.warn(`[GŁOS/KAMERA] ${this.status.name}: przesterowany mikrofon (pewnie obrót kamery) — chwilowo nie słucham.`);
-          worker.stdin.write(frame('R', Buffer.alloc(0)));
-        }
-        this.quietUntil = Math.max(this.quietUntil, this.host.now() + PTZ_QUIET_AFTER_MS);
+        if (!this.quiet) worker.stdin.write(frame('R', Buffer.alloc(0)));
+        if (!this.clipEpisode) this.clipEpisode = { start: now, last: now };
+        this.clipEpisode.last = now;
+        this.quietUntil = Math.max(this.quietUntil, now + PTZ_QUIET_AFTER_MS);
       }
       if (this.quiet) return;
+      if (this.clipEpisode) {
+        const sec = ((this.clipEpisode.last - this.clipEpisode.start) / 1000 + 1).toFixed(1);
+        console.warn(`[GŁOS/KAMERA] ${this.status.name}: przesterowany mikrofon przez ok. ${sec} s (pewnie obrót kamery) — w tym czasie nie słuchałem.`);
+        this.clipEpisode = null;
+      }
       worker.stdin.write(frame('A', chunk));
     });
   }

@@ -432,6 +432,40 @@ describe('VoiceService', () => {
     expect(send.mock.calls.map((c) => c[0].ieee_address).sort()).toEqual(['gs', 'rel']);
   });
 
+  it('gniazdka w liczbie mnogiej: wszystkie pasujące, także te oznaczone jako światło; stycznik pominięty, bez telewizora', async () => {
+    const extra = [
+      dev('gk2', 'Gniazdko Kanciapa2', 'plug', { state: 'OFF', room: 'Kanciapa', voice_light: true }),
+      dev('gk3', 'Gniazdko Kanciapa3', 'plug', { state: 'OFF', room: 'Kanciapa', voice_light: true }),
+      dev('tvk', 'Telewizor Kanciapa', 'tv', { state: 'OFF', room: 'Kanciapa', tv_brand: 'lg', tv_apps: [] }),
+    ];
+    DEVICES.push(...extra);
+    onTestFinished(() => void DEVICES.splice(DEVICES.length - extra.length, extra.length));
+    const { voice, send } = setup();
+    const ids = () => send.mock.calls.map((c) => c[0].ieee_address).sort();
+
+    const r = await voice.handle('włącz gniazdka w kanciapie');
+    expect(r.ok).toBe(true);
+    expect(ids()).toEqual(['gk', 'gk2', 'gk3']);
+    expect(r.reply).toContain('Pomijam Kanciapa Stycznik');
+    send.mockClear();
+
+    await voice.handle('wyłącz wszystkie gniazdka w kanciapie');
+    expect(ids()).toEqual(['gk', 'gk2', 'gk3']);
+    send.mockClear();
+
+    // „gniazdka” bez pomieszczenia: wszystkie gniazdka w domu (oprócz stycznika), bez dopytywania
+    const all = await voice.handle('wyłącz gniazdka');
+    expect(all.ok).toBe(true);
+    expect(ids()).not.toContain('din');
+    expect(ids()).not.toContain('tvk');
+    expect(ids()).toEqual(expect.arrayContaining(['gk', 'gk2', 'g1', 'g2']));
+    send.mockClear();
+
+    // sam stycznik dalej odmawia
+    expect((await voice.handle('wyłącz stycznik w kanciapie')).ok).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('polecenie mówione wykonuje się tak, jak usłyszane (bez zgadywania odwrotnego)', async () => {
     const { voice, send } = setup();
     // Gniazdko Kanciapa jest włączone — „włącz” nic nie zmienia, ale nie zamienia się w „wyłącz”
