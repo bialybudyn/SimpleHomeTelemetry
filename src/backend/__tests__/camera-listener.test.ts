@@ -60,13 +60,14 @@ describe('nasłuch „hej dom” w kamerze', () => {
     expect(stripWake('[unk] telewizor hej dom włącz kino')).toBe('włącz kino');
     expect(stripWake('hej dom')).toBe('');
     expect(stripWake('zgaś światło')).toBe('zgaś światło');
+    expect(stripWake('dom włącz telewizor')).toBe('włącz telewizor');
   });
 
   it('ustawienia: tylko znane wartości', () => {
-    const s = sanitizeCameraListen({ enabled: 'tak', camera_ids: ['  c1 ', 'c1', 5, 'c2'], sensitivity: 'max', reply_tv: false }, DEFAULT_CAMERA_LISTEN);
-    expect(s).toEqual({ enabled: false, camera_ids: ['c1', 'c2'], reply_tv: false, sensitivity: 'normal' });
+    const s = sanitizeCameraListen({ enabled: 'tak', camera_ids: ['  c1 ', 'c1', 5, 'c2'], sensitivity: 'max', reply_tv: false, gain_db: { c1: '18', c2: 99, c3: -5, c4: 'x' } }, DEFAULT_CAMERA_LISTEN);
+    expect(s).toEqual({ enabled: false, camera_ids: ['c1', 'c2'], reply_tv: false, sensitivity: 'normal', gain_db: { c1: 18, c2: 30 } });
     // stary zapis z jedną kamerą
-    expect(loadCameraListen({ enabled: true, camera_id: 'c1', reply_tv: false, sensitivity: 'high' })).toEqual({ enabled: true, camera_ids: ['c1'], reply_tv: false, sensitivity: 'high' });
+    expect(loadCameraListen({ enabled: true, camera_id: 'c1', reply_tv: false, sensitivity: 'high' })).toEqual({ enabled: true, camera_ids: ['c1'], reply_tv: false, sensitivity: 'high', gain_db: {} });
     expect(loadCameraListen({ enabled: true, camera_id: null })).toEqual({ ...DEFAULT_CAMERA_LISTEN, enabled: true });
     expect(DEFAULT_CAMERA_LISTEN.reply_tv).toBe(false);
   });
@@ -235,5 +236,30 @@ describe('nasłuch „hej dom” w kamerze', () => {
   it('samePhrase: drobne różnice rozpoznania to ta sama wypowiedź', () => {
     expect(samePhrase('zgaś światło w salonie', 'zgaś światło salonie')).toBe(true);
     expect(samePhrase('zgaś światło w salonie', 'włącz telewizor')).toBe(false);
+  });
+
+  it('wzmocnienie cichej kamery w ffmpeg i poziom dźwięku w stanie; słownik czuwania z wabikami', async () => {
+    const { l, procs } = setup({ camera_ids: ['c1', 'c2'], gain_db: { c2: 24 } });
+    l.start();
+    const script = procs[0].args[procs[0].args.indexOf('-c') + 1];
+    expect(script).toContain('"hej dom", "[unk]"] + ["domu"');
+    expect(script).not.toMatch(/"(tej|jej)"/);
+    expect(script).toContain('def verb_fix');
+    procs[0].p.stdout.write('{"ready": true}\n');
+    procs[1].p.stdout.write('{"ready": true}\n');
+    await flush();
+    await flush();
+    const [ff1, ff2] = procs.slice(2);
+    expect(ff1.args).not.toContain('-af');
+    expect(ff2.args[ff2.args.indexOf('-af') + 1]).toBe('volume=24dB,alimiter=limit=0.9:level=0');
+    // poziom: połowa pełnej skali → szczyt −6 dB
+    const pcm = Buffer.alloc(3200);
+    for (let i = 0; i < 1600; i++) pcm.writeInt16LE(i % 2 ? 16384 : -16384, i * 2);
+    ff2.p.stdout.write(pcm);
+    await flush();
+    const tele = l.info().cameras.find((c) => c.id === 'c2')!;
+    expect(tele.gain_db).toBe(24);
+    expect(tele.level).toEqual({ peak_db: -6, rms_db: -6 });
+    l.stop();
   });
 });

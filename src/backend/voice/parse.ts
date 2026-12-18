@@ -599,6 +599,28 @@ function parseNow(text: string): Intent {
 // --- słownik dla rozpoznawania mowy ---
 
 /** Słowa poleceń (z polskimi znakami, tak jak w modelu mowy). */
+/**
+ * Nazwy spoza słownika modelu mowy: model zamiast nich słyszy podobne znane słowa („kanciapie” → „kanapie”).
+ * Gdy taka nazwa jest w domu, te słowa trafiają do słownika poleceń i są zamieniane z powrotem.
+ */
+export const SPOKEN_STANDINS: { stem: RegExp; words: Record<string, string> }[] = [
+  {
+    stem: /^kanciap/,
+    words: { kanapa: 'kanciapa', kanapie: 'kanciapie', kanapy: 'kanciapy', 'kanapę': 'kanciapę', 'kanapą': 'kanciapą', kanciasty: 'kanciapa', kanciasta: 'kanciapa' },
+  },
+];
+
+/** Zastępcze słowa dla nazw z domu (bez tych, które same są w nazwach). */
+export function standinsFor(names: string[]): Map<string, string> {
+  const words = new Set(names.flatMap((n) => n.toLowerCase().split(/[^\p{L}\p{N}]+/u)).filter(Boolean));
+  const out = new Map<string, string>();
+  for (const s of SPOKEN_STANDINS) {
+    if (![...words].some((w) => s.stem.test(norm(w)))) continue;
+    for (const [heard, meant] of Object.entries(s.words)) if (!words.has(heard)) out.set(heard, meant);
+  }
+  return out;
+}
+
 export const COMMAND_WORDS = (
   'wszędzie oraz włącz wyłącz włączyć wyłączyć zapal zgaś przełącz uruchom odpal aktywuj wykonaj zatrzymaj ustaw zmień zrób nastaw podnieś obniż ' +
   'światło światła białe lampa lampę lampy lampka lampkę lampki oświetlenie żyrandol gniazdko gniazdka gniazdku wtyczkę ' +

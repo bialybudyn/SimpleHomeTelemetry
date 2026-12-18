@@ -3,7 +3,7 @@ import type { HeatingController, HeatingStatus } from '../../app/models/heating.
 import type { Automation } from '../../app/models/automation.models';
 import type { CommandResult } from '../registry';
 import { weatherText, type DayForecast, type HomeForecast } from './forecast';
-import { buildGrammar, norm, parseCommand, tokens, TV_APPS, wordMatch, wordsToNumbers, type Intent, type SpokenType } from './parse';
+import { buildGrammar, norm, parseCommand, standinsFor, tokens, TV_APPS, wordMatch, wordsToNumbers, type Intent, type SpokenType } from './parse';
 import type { InverterEnergy, InverterLive } from '../../app/models/inverter.models';
 import { formatDuration, VoiceTimers, type TimerStore, type VoiceTimer } from './timers';
 
@@ -237,15 +237,30 @@ export class VoiceService {
 
   /** Słownik dla rozpoznawania mowy: polecenia + nazwy urządzeń, pomieszczeń, automatyzacji i pieców. */
   async grammar(): Promise<string[]> {
+    const names = [...this.homeNames(), ...(await this.ptzNames())];
+    return [...new Set([...buildGrammar(names), ...standinsFor(names).keys()])];
+  }
+
+  /** Nazwy urządzeń, pomieszczeń, automatyzacji i ogrzewania (do słownika i słów zastępczych). */
+  private homeNames(): string[] {
     const devs = this.devices();
-    return buildGrammar([
+    return [
       ...devs.map((d) => d.friendly_name),
       ...devs.map((d) => d.room ?? ''),
       ...this.deps.automations().map((a) => a.name),
       ...this.rooms(),
       ...this.deps.heating.list().map((c) => c.name),
-      ...(await this.ptzNames()),
-    ]);
+    ];
+  }
+
+  /** „wyłącz gniazdka w kanapie” → „… w kanciapie”: słowa, które model mowy słyszy zamiast nazw spoza słownika. */
+  private restoreNames(text: string): string {
+    const map = standinsFor(this.homeNames());
+    if (!map.size) return text;
+    return text
+      .split(/(\s+)/)
+      .map((w) => map.get(w.toLowerCase()) ?? w)
+      .join('');
   }
 
   private ptzCache: { at: number; names: string[] } | null = null;
@@ -332,9 +347,11 @@ export class VoiceService {
     return this.deps.heating.list().find((c) => c.enabled) ?? this.deps.heating.list()[0];
   }
 
-  async handle(text: string): Promise<VoiceReply> {
+  /** `spoken`: polecenie z rozpoznawania mowy (mikrofon, kamera) — przywracamy nazwy spoza słownika modelu. */
+  async handle(text: string, opts: { spoken?: boolean } = {}): Promise<VoiceReply> {
+    if (opts.spoken) text = this.restoreNames(text);
     const intent = parseCommand(text, new Date(this.now()));
-    const r = await this.run(intent, text).catch((e: unknown): VoiceReply => ({
+    const r = await this.run(intent, text, opts).catch((e: unknown): VoiceReply => ({
       ok: false,
       reply: `Nie udało się: ${e instanceof Error ? e.message : String(e)}`,
       intent: intent.kind,
@@ -344,7 +361,7 @@ export class VoiceService {
     return r;
   }
 
-  private async run(intent: Intent, text: string): Promise<VoiceReply> {
+  private async run(intent: Intent, text: string, opts: { spoken?: boolean } = {}): Promise<VoiceReply> {
     const done = (ok: boolean, reply: string, devices: Device[] = []): VoiceReply => ({ ok, reply, intent: intent.kind, devices: devices.map((d) => d.ieee_address) });
     const all = this.devices();
     const boilerIds = new Set(this.deps.heating.list().map((c) => c.boilerId));
@@ -368,6 +385,7 @@ export class VoiceService {
           const head = okN.length ? `${on ? 'Włączam' : 'Wyłączam'}: ${list(okN)}.` : '';
           return done(bad.length === 0, [head, bad.length ? `Nie wykonano: ${list(bad)}.` : ''].filter(Boolean).join(' '), ds);
         };
+        const powerOne = (d: Device) => this.power(d, intent.on === 'toggle' ? !isOn(d) : intent.on, done);
         const pool = all.filter((d) => CONTROLLABLE.has(d.category ?? '') && !boilerIds.has(d.ieee_address) && !isDinRelay(d));
         // Zablokowane (piec, DIN) biorą udział w dopasowaniu nazwy, żeby „wyłącz stycznik w kanciapie”
         // odmówiło, a nie wyłączyło innego urządzenia z tego pomieszczenia
@@ -415,7 +433,7 @@ export class VoiceService {
           // „wyłącz salon”: urządzenie nazwane dokładnie tak wygrywa z „Salon LED” i „Telewizor w salonie”
           const said = norm(intent.target.join(' '));
           const exact = best.filter((d) => norm(d.friendly_name) === said);
-          if (exact.length === 1) return this.power(exact[0], intent.on === 'toggle' ? !isOn(exact[0]) : intent.on, done);
+          if (exact.length === 1) return powerOne(exact[0]);
           // „wyłącz telewizor” przy dwóch telewizorach: włącz/wyłącz tylko te, które tego potrzebują
           const want = intent.on;
           if (want !== 'toggle') {
@@ -425,8 +443,7 @@ export class VoiceService {
           }
           return ambiguous(best);
         }
-        const d = best[0];
-        return this.power(d, intent.on === 'toggle' ? !isOn(d) : intent.on, done);
+        return powerOne(best[0]);
       }
 
       case 'set_temp': {
@@ -463,7 +480,7 @@ export class VoiceService {
         // Bez pomieszczenia to ogrzewanie całego domu (piec): głosem tylko boost
         if (base === null) return done(false, intent.delta > 0 ? `${BOILER_LOCKED.split(':')[0]}. Powiedz „włącz boost”, żeby na chwilę ogrzać dom.` : BOILER_LOCKED);
         const value = Math.min(30, Math.max(5, Math.round((base + intent.delta) * 2) / 2));
-        return this.run({ kind: 'set_temp', value, target: intent.target, types: intent.types }, text);
+        return this.run({ kind: 'set_temp', value, target: intent.target, types: intent.types }, text, opts);
       }
 
       case 'clock': {

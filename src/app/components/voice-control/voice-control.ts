@@ -26,6 +26,7 @@ interface CameraListenSettings {
   enabled: boolean;
   camera_ids: string[];
   reply_tv: boolean;
+  gain_db: Record<string, number>;
   sensitivity: 'low' | 'normal' | 'high';
 }
 
@@ -34,7 +35,7 @@ interface CameraListenInfo {
   status: {
     state: ListenState;
     message: string | null;
-    cameras: { id: string; name: string; state: ListenState; message: string | null; last_wake: number | null }[];
+    cameras: { id: string; name: string; state: ListenState; message: string | null; last_wake: number | null; gain_db?: number; level?: { peak_db: number; rms_db: number } | null }[];
     last_wake: number | null;
     history: { at: number; camera?: string; heard: string; reply: string; ok: boolean }[];
   };
@@ -144,6 +145,12 @@ const ROOM_WORDS = [
                       <span class="inline-block w-2 h-2 rounded-full shrink-0" [class]="k.state === 'listening' ? 'bg-emerald-400' : k.state === 'error' ? 'bg-rose-400' : k.state === 'starting' ? 'bg-amber-400' : 'bg-slate-500'"></span>
                       <span><b>{{ k.name }}</b>: {{ k.state === 'listening' ? 'słucha' : k.state === 'starting' ? 'uruchamiam' : k.state === 'error' ? 'błąd' : 'nie słucha' }}@if (k.message) { — {{ k.message }} }</span>
                     </div>
+                    @if (k.level; as lv) {
+                      <div class="flex items-center gap-1.5 pl-3.5 opacity-80" [title]="'Szczyt ' + lv.peak_db + ' dB, średnio ' + lv.rms_db + ' dB (ostatnie 10 s' + (k.gain_db ? ', wzmocnienie +' + k.gain_db + ' dB' : '') + ')'">
+                        <span class="w-16 h-1.5 rounded-full bg-slate-700 overflow-hidden"><span class="block h-full" [style.width.%]="levelPct(lv.peak_db)" [class]="lv.peak_db > -3 ? 'bg-rose-400' : lv.peak_db >= -30 ? 'bg-emerald-400' : 'bg-amber-400'"></span></span>
+                        <span>szczyt {{ lv.peak_db }} dB{{ lv.peak_db < -30 ? ' — cicho, zwiększ wzmocnienie' : '' }}</span>
+                      </div>
+                    }
                   }
                   @if (c.status.last_wake) { <div class="opacity-70">Ostatnie „hej dom”: {{ timeOf(c.status.last_wake) }}</div> }
                 </div>
@@ -160,6 +167,13 @@ const ROOM_WORDS = [
                   <label class="flex items-center gap-2 cursor-pointer select-none text-slate-200 pl-1">
                     <input type="checkbox" class="accent-cyan-500" [checked]="camForm().camera_ids.includes(k.id)" (change)="toggleCam(k.id, $any($event.target).checked)" />
                     {{ k.name }}<span class="text-xs" [class]="k.audio === true ? 'text-emerald-400/80' : 'text-slate-500'">{{ k.audio === true ? '· mikrofon' : k.audio === false ? '· bez dźwięku' : '' }}</span>
+                    @if (camForm().camera_ids.includes(k.id)) {
+                      <select class="ml-auto bg-slate-950 border border-slate-700 rounded-md px-1 py-0.5 text-xs text-slate-200" [attr.aria-label]="'Wzmocnienie ' + k.name" (click)="$event.preventDefault(); $event.stopPropagation()" (change)="setGain(k.id, +$any($event.target).value)">
+                        @for (g of gains; track g) {
+                          <option [value]="g" [selected]="(camForm().gain_db[k.id] ?? 0) === g">{{ g ? '+' + g + ' dB' : 'bez wzmocnienia' }}</option>
+                        }
+                      </select>
+                    }
                   </label>
                 }
               </div>
@@ -479,7 +493,7 @@ export class VoiceControl {
 
   // ── Nasłuch „hej dom” w kamerze ──
   readonly cam = signal<CameraListenInfo | null>(null);
-  readonly camForm = signal<CameraListenSettings>({ enabled: false, camera_ids: [], reply_tv: false, sensitivity: 'normal' });
+  readonly camForm = signal<CameraListenSettings>({ enabled: false, camera_ids: [], reply_tv: false, sensitivity: 'normal', gain_db: {} });
   readonly probing = signal(false);
   readonly savingCam = signal(false);
   private camPoll: ReturnType<typeof setInterval> | null = null;
@@ -507,12 +521,23 @@ export class VoiceControl {
       // Wynik sprawdzenia mikrofonów zostaje przy odświeżaniu stanu
       if (prev && !probe) r.cameras = r.cameras.map((k) => ({ ...k, audio: k.audio ?? prev.cameras.find((p) => p.id === k.id)?.audio }));
       this.cam.set(r);
-      if (resetForm || !prev) this.camForm.set({ ...r.settings, camera_ids: [...(r.settings.camera_ids ?? [])] });
+      if (resetForm || !prev) this.camForm.set({ ...r.settings, camera_ids: [...(r.settings.camera_ids ?? [])], gain_db: { ...(r.settings.gain_db ?? {}) } });
     } catch (e) {
       this.error.set(e instanceof HttpErrorResponse ? (e.error?.message ?? e.message) : String(e));
     } finally {
       this.probing.set(false);
     }
+  }
+
+  readonly gains = [0, 6, 12, 18, 24, 30];
+
+  setGain(id: string, db: number): void {
+    this.camForm.update((f) => ({ ...f, gain_db: { ...f.gain_db, [id]: db } }));
+  }
+
+  /** Pasek poziomu: −60 dB … 0 dB. */
+  levelPct(db: number): number {
+    return Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
   }
 
   toggleCam(id: string, on: boolean): void {

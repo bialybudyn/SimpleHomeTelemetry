@@ -12,9 +12,9 @@ import { probeAudio } from '../voice/camera-listener';
 export function voiceRouter(b: Backend): Router {
   const r = Router();
 
-  const respond = async (res: Response, heard: string, speak: boolean, extra: Record<string, unknown> = {}) => {
+  const respond = async (res: Response, heard: string, speak: boolean, extra: Record<string, unknown> = {}, spoken = false) => {
     const out: VoiceReply = heard.trim()
-      ? await b.voice.handle(heard.slice(0, 300))
+      ? await b.voice.handle(heard.slice(0, 300), { spoken })
       : { ok: false, reply: 'Nic nie usłyszałem. Spróbuj jeszcze raz, mów wyraźnie po sygnale.', intent: 'unknown', devices: [] };
     let audio: string | null = null;
     if (speak && b.tts.available()) {
@@ -45,7 +45,7 @@ export function voiceRouter(b: Backend): Router {
       // albo przy przypomnieniu (jego treść to dowolne słowa)
       const reminder = /przypomn/.test(norm(stt.free));
       const heard = (reminder ? stt.free.trim() : '') || stt.text.trim() || stt.free.trim();
-      await respond(res, heard, req.query['speak'] === '1', { free: stt.free });
+      await respond(res, heard, req.query['speak'] === '1', { free: stt.free }, true);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       res.status(err instanceof SttError ? 400 : 500).json({ success: false, message });

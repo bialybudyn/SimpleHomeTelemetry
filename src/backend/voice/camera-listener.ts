@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline';
 import type { CameraConfig } from '../cctv/service';
 import { maskUrl } from '../cctv/service';
 import type { VoiceReply } from './service';
-import { SAMPLE_RATE } from './stt';
+import { SAMPLE_RATE, VERB_FIX_PY } from './stt';
 
 /**
  * Nasłuch przez mikrofon kamery: ffmpeg wyciąga dźwięk ze strumienia RTSP (PCM 16 kHz mono),
@@ -24,9 +24,13 @@ export interface CameraListenSettings {
   /** Odpowiedź głosem na telewizorach z ustawień komunikatów. */
   reply_tv: boolean;
   sensitivity: Sensitivity;
+  /** Wzmocnienie dźwięku kamery w dB (id kamery → 0–30); cicha kamera słabo słyszy „hej dom”. */
+  gain_db: Record<string, number>;
 }
 
-export const DEFAULT_CAMERA_LISTEN: CameraListenSettings = { enabled: false, camera_ids: [], reply_tv: false, sensitivity: 'normal' };
+export const DEFAULT_CAMERA_LISTEN: CameraListenSettings = { enabled: false, camera_ids: [], reply_tv: false, sensitivity: 'normal', gain_db: {} };
+
+export const MAX_GAIN_DB = 30;
 
 /** Najwięcej kamer naraz — każda to osobny model mowy w pamięci (~220 MB). */
 export const MAX_LISTEN_CAMERAS = 4;
@@ -42,11 +46,21 @@ function cameraIds(v: unknown): string[] {
 
 export function sanitizeCameraListen(input: unknown, cur: CameraListenSettings): CameraListenSettings {
   const o = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
-  const out = { ...cur, camera_ids: [...cur.camera_ids] };
+  const out = { ...cur, camera_ids: [...cur.camera_ids], gain_db: { ...cur.gain_db } };
   if ('enabled' in o) out.enabled = o['enabled'] === true;
   if ('camera_ids' in o) out.camera_ids = cameraIds(o['camera_ids']);
   else if ('camera_id' in o) out.camera_ids = cameraIds(o['camera_id']); // stary zapis: jedna kamera
   if ('reply_tv' in o) out.reply_tv = o['reply_tv'] === true;
+  if ('gain_db' in o) {
+    const g = o['gain_db'];
+    out.gain_db = {};
+    if (g && typeof g === 'object' && !Array.isArray(g)) {
+      for (const [id, v] of Object.entries(g as Record<string, unknown>).slice(0, 16)) {
+        const n = Math.round(Number(v));
+        if (id.length <= 64 && Number.isFinite(n) && n > 0) out.gain_db[id] = Math.min(MAX_GAIN_DB, n);
+      }
+    }
+  }
   if ('sensitivity' in o) {
     const s = o['sensitivity'];
     if (s === 'low' || s === 'normal' || s === 'high') out.sensitivity = s;
@@ -63,7 +77,8 @@ export function loadCameraListen(stored: unknown): CameraListenSettings {
 export function stripWake(text: string): string {
   const t = text.replace(/\[unk\]/g, ' ').replace(/\s+/g, ' ').trim();
   const m = /(^|\s)hej\s+dom(\s|$)/i.exec(t);
-  return (m ? t.slice(m.index + m[0].length) : t).trim();
+  // resztka wybudzenia na początku („dom włącz telewizor”) — polecenia nie zaczynają się od „hej” ani „dom”
+  return (m ? t.slice(m.index + m[0].length) : t).trim().replace(/^(hej\s+)?dom(\s+|$)/i, '').replace(/^hej(\s+|$)/i, '');
 }
 
 export interface HeardEntry {
@@ -83,6 +98,9 @@ export interface CameraListenStatus {
   state: ListenState;
   message: string | null;
   last_wake: number | null;
+  /** Wzmocnienie (dB) i poziom dźwięku z ostatnich 10 s, już po wzmocnieniu (dBFS). */
+  gain_db: number;
+  level: { peak_db: number; rms_db: number } | null;
 }
 
 export interface ListenStatus {
@@ -112,6 +130,16 @@ export function samePhrase(a: string, b: string): boolean {
 }
 
 /**
+ * Słowa-wabiki w słowniku czuwania: zwykła mowa trafia w nie zamiast w „hej dom”. W teście na 48 zdaniach
+ * bez „hej dom” (dwa głosy, jakość kamery) fałszywe wybudzenia spadły z 8 do 2, a wszystkie 12 prawdziwych
+ * „hej dom” dalej działa. Bez osobnych „hej”/„dom” i słów podobnych do „hej” („tej”, „jej”) — te podbierały wybudzenie.
+ */
+export const WAKE_DECOYS =
+  'domu domy do tom ton dam nie tak to co jak jest dobrze dzień dobry okej no ale w na że się tam tu teraz już mam ma chodź daj halo cześć hejka dzięki proszę dobra mama tata jeden dwa trzy pięć wiem idę ten ta jaki jaka gdzie kiedy ile raz oj aj ho ha he aha ok domek domowy'.split(
+    ' ',
+  );
+
+/**
  * Proces Pythona: na wejściu ramki [typ 1 B][długość 4 B LE][dane]; typ A = PCM, G = słownik (JSON).
  * Na wyjściu linie JSON: ready, wake, command {text, free}.
  *
@@ -129,7 +157,7 @@ model = Model(sys.argv[1])
 conf = float(sys.argv[3])
 grammar = None
 def wake_rec():
-    r = KaldiRecognizer(model, RATE, json.dumps(["hej dom", "[unk]"]))
+    r = KaldiRecognizer(model, RATE, json.dumps(["hej dom", "[unk]"] + ${JSON.stringify(WAKE_DECOYS)}, ensure_ascii=False))
     r.SetWords(True)
     return r
 def recognize(audio, g):
@@ -139,8 +167,11 @@ def recognize(audio, g):
     return " ".join(json.loads(r.FinalResult()).get("text", "").replace("[unk]", " ").split())
 def emit(o):
     print(json.dumps(o, ensure_ascii=False), flush=True)
+${VERB_FIX_PY}
 def finish(audio):
     text = recognize(audio, grammar) if grammar else ""
+    if text:
+        text = verb_fix(audio, text, recognize)
     free = recognize(audio, None) if (not text or "przypomn" in text or text.strip() in ("hej dom", "hej", "dom")) else ""
     emit({"command": text, "free": free})
 def woke(res):
@@ -187,7 +218,10 @@ while True:
                 items = res.get("result") or []
                 words = [w.get("word") for w in items]
                 last = max(i for i in range(len(words) - 1) if words[i] == "hej" and words[i + 1] == "dom")
-                if any(w == "[unk]" for w in words[last + 2:]):
+                # po „hej dom” jeszcze pół sekundy mowy — polecenie jednym tchem; krótkie dźwięki
+                # po „dom” (wabik, szum) nie liczą się, wtedy czekamy na następne zdanie
+                tail = float(items[-1].get("end", 0)) - float(items[last + 1].get("end", 0))
+                if tail >= 0.5:
                     finish(utt)
                 else:
                     # polecenie zaczyna się tuż po „dom” — końcówka tego zdania też do niego należy
@@ -243,6 +277,7 @@ interface ChannelHost {
   spawnFn: (cmd: string, args: string[]) => ChildProcess;
   now: () => number;
   sensitivity: () => Sensitivity;
+  gain: (id: string) => number;
   onWake: (ch: Channel) => void;
   onCommand: (ch: Channel, text: string, free: string) => void;
 }
@@ -252,6 +287,8 @@ class Channel {
   private ffmpeg: ChildProcess | null = null;
   private worker: ChildProcess | null = null;
   private lastAudio = 0;
+  /** Poziom dźwięku: sekundy → największa próbka, suma kwadratów, liczba próbek (ostatnie 10 s). */
+  private meter: { sec: number; peak: number; sq: number; n: number }[] = [];
   private lastGrammar = '';
   private grammarAt = 0;
   private retryAt = 0;
@@ -263,7 +300,7 @@ class Channel {
     readonly id: string,
     name: string,
   ) {
-    this.status = { id, name, state: 'off', message: null, last_wake: null };
+    this.status = { id, name, state: 'off', message: null, last_wake: null, gain_db: 0, level: null };
   }
 
   /** Co 15 s: start, zawieszenie, odświeżenie słownika. */
@@ -321,6 +358,9 @@ class Channel {
       return;
     }
     const url = cam.url;
+    this.meter = [];
+    this.status.level = null;
+    this.status.gain_db = this.host.gain(this.id);
     this.lastAudio = this.host.now();
     this.lastGrammar = '';
     this.setState('starting', 'Ładuję model mowy i łączę z kamerą…');
@@ -344,7 +384,7 @@ class Channel {
       }
       if (this.worker !== worker) return;
       if (msg.ready) {
-        void this.pushGrammar().then(() => this.startAudio(url, worker));
+        void this.pushGrammar().then(() => this.startAudio(url, worker, this.status.gain_db));
       } else if (msg.wake) {
         this.status.last_wake = this.host.now();
         this.host.onWake(this);
@@ -354,7 +394,7 @@ class Channel {
     });
   }
 
-  private startAudio(url: string, worker: ChildProcess): void {
+  private startAudio(url: string, worker: ChildProcess, gain: number): void {
     if (this.worker !== worker) return;
     const args = [
       '-hide_banner', '-loglevel', 'error', '-nostdin',
@@ -362,6 +402,8 @@ class Channel {
       '-timeout', '10000000',
       '-i', url,
       '-vn', '-sn', '-dn',
+      // wzmocnienie cichej kamery; ogranicznik nie pozwala przesterować głośnych dźwięków
+      ...(gain > 0 ? ['-af', `volume=${gain}dB,alimiter=limit=0.9:level=0`] : []),
       '-ac', '1', '-ar', String(SAMPLE_RATE),
       '-f', 's16le', 'pipe:1',
     ];
@@ -381,6 +423,7 @@ class Channel {
     ff.stdout!.on('data', (chunk: Buffer) => {
       if (this.worker !== worker || !worker.stdin?.writable) return;
       this.lastAudio = this.host.now();
+      this.measure(chunk);
       if (this.status.state !== 'listening') {
         this.failures = 0;
         this.setState('listening', null);
@@ -390,6 +433,29 @@ class Channel {
       head.writeUInt32LE(chunk.length, 1);
       worker.stdin.write(Buffer.concat([head, chunk]));
     });
+  }
+
+  /** Poziom dźwięku (do podglądu w panelu i doboru wzmocnienia). */
+  private measure(chunk: Buffer): void {
+    const sec = Math.floor(this.host.now() / 1000);
+    let b = this.meter[this.meter.length - 1];
+    if (!b || b.sec !== sec) {
+      b = { sec, peak: 0, sq: 0, n: 0 };
+      this.meter.push(b);
+      this.meter = this.meter.filter((x) => sec - x.sec < 10);
+    }
+    for (let i = 0; i + 1 < chunk.length; i += 2) {
+      const v = chunk.readInt16LE(i);
+      const a = v < 0 ? -v : v;
+      if (a > b.peak) b.peak = a;
+      b.sq += v * v;
+    }
+    b.n += chunk.length >> 1;
+    const n = this.meter.reduce((s, x) => s + x.n, 0);
+    const peak = Math.max(...this.meter.map((x) => x.peak));
+    const sq = this.meter.reduce((s, x) => s + x.sq, 0);
+    const db = (x: number) => Math.max(-90, Math.round(20 * Math.log10(x / 32768)));
+    this.status.level = n ? { peak_db: db(peak || 1), rms_db: db(Math.sqrt(sq / n) || 1) } : null;
   }
 
   private async pushGrammar(): Promise<void> {
@@ -427,6 +493,7 @@ export class CameraListener {
       spawnFn: deps.spawn ?? ((cmd, args) => spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env['PATH'] ?? '/usr/bin:/bin', PYTHONIOENCODING: 'utf-8' } })),
       now: this.now,
       sensitivity: () => this.settings().sensitivity,
+      gain: (id) => this.settings().gain_db[id] ?? 0,
       onWake: () => (this.lastWake = this.now()),
       onCommand: (ch, text, free) => this.queueCommand(ch, text, free),
     };

@@ -396,6 +396,24 @@ describe('VoiceService', () => {
     expect(send.mock.calls.map((c) => c[0].ieee_address)).not.toContain('din');
   });
 
+  it('nazwa spoza słownika modelu mowy: „kanapie” z mowy to „kanciapie”, wpisane zostaje bez zmian', async () => {
+    const { voice, send } = setup();
+    const g = await voice.grammar();
+    expect(g).toEqual(expect.arrayContaining(['kanciapie', 'kanapie', 'kanciasty']));
+    await voice.handle('wyłącz gniazdko w kanapie', { spoken: true });
+    expect(send.mock.calls.map((c) => [c[0].ieee_address, c[1]])).toEqual([['gk', { state: 'OFF' }]]);
+    send.mockClear();
+    expect((await voice.handle('wyłącz gniazdko w kanapie')).ok).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('polecenie mówione wykonuje się tak, jak usłyszane (bez zgadywania odwrotnego)', async () => {
+    const { voice, send } = setup();
+    // Gniazdko Kanciapa jest włączone — „włącz” nic nie zmienia, ale nie zamienia się w „wyłącz”
+    await voice.handle('włącz gniazdko kanciapa', { spoken: true });
+    expect(send.mock.calls.map((c) => c[1])).toEqual([{ state: 'ON' }]);
+  });
+
   it('ogrzewanie domu na 21,5 → odmowa (tylko boost); głowica z harmonogramem odmawia', async () => {
     const { voice, update, send } = setup();
     const r = await voice.handle('ustaw ogrzewanie na dwadzieścia jeden i pół');

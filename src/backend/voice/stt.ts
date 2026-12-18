@@ -30,6 +30,28 @@ export const SAMPLE_RATE = 16_000;
 /** Najdłuższe nagranie: 15 s. */
 export const MAX_AUDIO_BYTES = SAMPLE_RATE * 2 * 15;
 
+/**
+ * Python (wspólny z nasłuchem w kamerze): model czasem słyszy „wyłączenia kominku” zamiast „wyłącz…” —
+ * słowa z nazw automatyzacji („Włączenie świateł”). Gdy zdanie zaczyna się od takiej formy, rozpoznajemy
+ * je drugi raz słownikiem, w którym na tym miejscu mogą być tylko czasowniki.
+ * `rec(audio, słowa)` zwraca tekst bez [unk].
+ */
+export const VERB_FIX_PY = String.raw`
+import re as _re
+_VERBS = ["włącz", "wyłącz", "zapal", "zgaś"]
+_LACZ = _re.compile(r"^(wy|w)łącz")
+def verb_fix(audio, text, rec):
+    ws = text.split()
+    i = 0
+    while i < len(ws) and ws[i] in ("hej", "dom"):
+        i += 1
+    if i >= len(ws) or ws[i] in _VERBS or not _LACZ.match(ws[i]):
+        return text
+    rest = [w for w in ws if not _LACZ.match(w)]
+    fixed = rec(audio, _VERBS + list(dict.fromkeys(rest)))
+    return fixed if any(w in _VERBS for w in fixed.split()) else text
+`;
+
 const WORKER = String.raw`
 import sys, json, base64
 sys.path.insert(0, sys.argv[2])
@@ -42,6 +64,7 @@ def run(audio, grammar):
     for i in range(0, len(audio), step):
         rec.AcceptWaveform(audio[i:i+step])
     return json.loads(rec.FinalResult()).get("text", "")
+${VERB_FIX_PY}
 print(json.dumps({"ready": True}), flush=True)
 for line in sys.stdin:
     try:
@@ -50,6 +73,8 @@ for line in sys.stdin:
         g = req.get("grammar") or None
         text = run(audio, g + ["[unk]"]) if g else ""
         text = " ".join(text.replace("[unk]", " ").split())
+        if g and text:
+            text = verb_fix(audio, text, lambda a, words: " ".join(run(a, words + ["[unk]"]).replace("[unk]", " ").split()))
         free_if = req.get("freeIf") or []
         free = run(audio, None) if (not text or any(w.startswith(p) for w in text.split() for p in free_if)) else ""
         out = {"id": req["id"], "text": text, "free": free}
