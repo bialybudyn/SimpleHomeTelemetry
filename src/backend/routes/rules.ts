@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import type { Backend } from '../context';
-import type { Automation } from '../../app/models/automation.models';
+import { MAX_ACTION_DELAY_SEC, type Automation } from '../../app/models/automation.models';
 
 const OPS = new Set(['<', '<=', '>', '>=', '==', '!=', 'changed']);
 
@@ -36,6 +36,14 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
   }
   const actions = Array.isArray(b['actions']) ? (b['actions'] as unknown[]) : [];
   if (actions.length === 0) return { ok: false, error: 'Dodaj co najmniej jedną akcję.' };
+  for (const act of actions as Record<string, unknown>[]) {
+    if (act && typeof act === 'object' && act['delaySec'] !== undefined) {
+      const delay = Number(act['delaySec']);
+      if (!Number.isFinite(delay) || delay < 0 || delay > MAX_ACTION_DELAY_SEC) return { ok: false, error: `Opóźnienie akcji: od 0 do ${MAX_ACTION_DELAY_SEC} s.` };
+      if (delay >= 1) act['delaySec'] = Math.round(delay);
+      else delete act['delaySec'];
+    }
+  }
   for (const act of actions as Record<string, unknown>[]) {
     if (act?.['kind'] !== 'cctv_ptz') continue;
     if (!act['cameraId']) return { ok: false, error: 'Wybierz kamerę w akcji obrotu.' };

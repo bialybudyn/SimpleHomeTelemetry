@@ -69,8 +69,13 @@ export interface AutomationConditionGroup {
   items: AutomationCondition[];
 }
 
-/** Co robi reguła po spełnieniu wyzwalacza i warunków. Scena = wiele akcji device_command. */
-export type AutomationAction =
+/**
+ * Co robi reguła po spełnieniu wyzwalacza i warunków. Scena = wiele akcji device_command.
+ * delaySec: akcja wykonuje się tyle sekund później (np. zgaś światło 60 s po zamknięciu drzwi).
+ * Odliczanie zaczyna się od nowa przy kolejnym odpaleniu, a znika, gdy wyzwalacz przestanie być
+ * spełniony (drzwi znów otwarte) albo — przy ruchu — przesuwa się, dopóki ruch trwa.
+ */
+export type AutomationAction = (
   | { kind: 'device_command'; deviceId: string; command: Record<string, unknown> }
   | { kind: 'notification'; level: 'info' | 'warning' | 'critical'; subject: string; message: string }
   /**
@@ -79,7 +84,11 @@ export type AutomationAction =
    */
   | { kind: 'cctv_ptz'; cameraId: string; op: PtzActionOp; target?: string; returnAfterSec?: number }
   /** Komunikat głosowy na telewizorach (Chromecast); brak targets = telewizory z ustawień komunikatów. */
-  | { kind: 'announce'; text: string; targets?: string[] };
+  | { kind: 'announce'; text: string; targets?: string[] }
+) & { delaySec?: number };
+
+/** Najdłuższe opóźnienie akcji (s) — doba. */
+export const MAX_ACTION_DELAY_SEC = 86_400;
 
 /**
  * Kiedy automatyzacja może zadziałać. Brak / mode 'always' = zawsze.

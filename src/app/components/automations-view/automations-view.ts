@@ -486,6 +486,15 @@ function newDraft(): Automation {
                     <input class="field !w-auto flex-1" [value]="anyA(act).message" (input)="patchAct($index, { message: val($event) })" placeholder="Treść" />
                   }
                   <button (click)="removeAct($index)" class="ml-auto text-rose-400 hover:text-rose-300 cursor-pointer"><mat-icon class="text-sm !w-4 !h-4">close</mat-icon></button>
+                  <!-- Opóźnienie: np. zgaś światło 60 s po zamknięciu drzwi -->
+                  <label class="basis-full flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                    <input type="checkbox" class="accent-fuchsia-500" [checked]="(act.delaySec ?? 0) > 0" (change)="patchAct($index, { delaySec: checked($event) ? 60 : 0 })" />
+                    wykonaj z opóźnieniem
+                    @if ((act.delaySec ?? 0) > 0) {
+                      po <input type="number" min="1" max="86400" class="field !w-20 !py-1" [value]="act.delaySec" (input)="patchAct($index, { delaySec: num($event) })" aria-label="Opóźnienie w sekundach" /> s
+                      <span class="text-slate-500">{{ delayHint(d.trigger.kind) }}</span>
+                    }
+                  </label>
                 </div>
               }
               <button (click)="addAct()" class="text-xs text-fuchsia-400 hover:text-fuchsia-300 cursor-pointer flex items-center gap-1"><mat-icon class="text-sm !w-4 !h-4">add</mat-icon>Dodaj akcję</button>
@@ -888,6 +897,13 @@ export class AutomationsView {
   // actions
   addAct(): void { this.set((d) => d.actions.push({ kind: 'device_command', deviceId: '', command: { state: 'ON' } })); }
   removeAct(i: number): void { this.set((d) => d.actions.splice(i, 1)); }
+  /** Co dzieje się z czekającą akcją, zależnie od wyzwalacza. */
+  delayHint(kind: string): string {
+    if (kind === 'device_state') return '— jeśli w tym czasie wyzwalacz przestanie być spełniony (np. drzwi znów otwarte), akcja się nie wykona';
+    if (kind === 'motion') return '— liczone od ostatniego ruchu';
+    return '— kolejne odpalenie liczy czas od nowa';
+  }
+
   patchAct(i: number, p: Record<string, unknown>): void { this.set((d) => Object.assign(d.actions[i] as Record<string, unknown>, p)); }
   setActKind(i: number, kind: string): void {
     this.set((d) => {

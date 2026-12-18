@@ -1212,8 +1212,11 @@ export class VoiceService {
           const listed = (d.tv_apps ?? []).find((a) => known.re.test(norm(a.title).replace(/[^a-z]/g, '')) || a.id.toLowerCase().includes(known.key));
           if (listed) return { id: listed.id, title: listed.title };
           const fallback = d.tv_brand === 'lg' ? LG_APP_IDS[known.key] : d.tv_brand === 'androidtv' ? ATV_APP_IDS[known.key] : undefined;
+          // telewizor już raz jej nie otworzył — nie jest zainstalowana
+          if (fallback && d.tv_apps_missing?.includes(fallback)) return null;
           return fallback ? { id: fallback, title: known.title } : null;
         };
+        if (!tvs.some((d) => appFor!(d))) return done(false, `Żaden telewizor nie ma aplikacji ${known.title}.`);
       } else {
         const words = target;
         const titleHit = (d: Device) => (d.tv_apps ?? []).find((a) => tokens(a.title).some((n) => words.some((w) => wordMatch(w, n))));

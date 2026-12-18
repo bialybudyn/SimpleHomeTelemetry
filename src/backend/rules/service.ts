@@ -12,12 +12,27 @@ import type { Notifier } from '../notifications';
 import type { DeviceRegistry } from '../registry';
 import type { InverterLive } from '../../app/models/inverter.models';
 import type { Automation, AutomationAction, AutomationLocation } from '../../app/models/automation.models';
-import { BUTTON_ACTION_LABELS, DEFAULT_AUTOMATION_LOCATION } from '../../app/models/automation.models';
+import { BUTTON_ACTION_LABELS, DEFAULT_AUTOMATION_LOCATION, MAX_ACTION_DELAY_SEC } from '../../app/models/automation.models';
 import { activeWindowAllows, compareOp, evalConditionGroup, scheduleMatches, type EvalContext } from './engine';
 import { sunTimes } from './sun';
 import type { WeatherAlert } from '../../app/models/weather-alerts.models';
 
 const TICK_MS = 20_000;
+
+/** Akcja z opóźnieniem czekająca na wykonanie. */
+interface Delayed {
+  timer: ReturnType<typeof setTimeout> | null;
+  act: AutomationAction;
+  run: () => void;
+}
+
+/** „60 s”, „5 min”, „1 h 30 min”. */
+function formatDelay(sec: number): string {
+  if (sec < 60) return `${sec} s`;
+  if (sec < 3600) return sec % 60 ? `${Math.floor(sec / 60)} min ${sec % 60} s` : `${sec / 60} min`;
+  const m = Math.round((sec % 3600) / 60);
+  return `${Math.floor(sec / 3600)} h${m ? ` ${m} min` : ''}`;
+}
 const DEFAULT_COOLDOWN_SEC = 30;
 
 export class RulesService {
@@ -31,6 +46,8 @@ export class RulesService {
   private firedScheduleKey = new Map<string, string>(); // harmonogram: raz na minutę
   private firedSunKey = new Map<string, string>(); // słońce: raz na dobę
   private lastOccupancy = new Map<string, boolean>(); // czujniki ruchu: poprzedni stan (ieee → ruch)
+  /** Akcje z opóźnieniem czekające na wykonanie (automatyzacja → zaplanowane akcje). */
+  private delayed = new Map<string, Delayed[]>();
   private ptzReturn = new Map<string, { timer: ReturnType<typeof setTimeout>; act: Extract<AutomationAction, { kind: 'cctv_ptz' }> }>(); // powrót kamery do pozycji domowej
 
   constructor(
@@ -71,6 +88,7 @@ export class RulesService {
     this.persist();
     this.lastActive.delete(id);
     this.lastValue.delete(id); // reguła zmieniona → czysta ponowna ewaluacja zbocza
+    this.cancelDelayed(id);
     return a;
   }
   remove(id: string): boolean {
@@ -80,6 +98,7 @@ export class RulesService {
     this.persist();
     for (const m of [this.lastActive, this.lastValue, this.lastFired, this.firedScheduleKey, this.firedSunKey]) m.delete(id);
     this.clearPtzReturn(id);
+    this.cancelDelayed(id);
     return true;
   }
   getLocation(): AutomationLocation {
@@ -104,6 +123,7 @@ export class RulesService {
     this.unsub = null;
     for (const r of this.ptzReturn.values()) clearTimeout(r.timer);
     this.ptzReturn.clear();
+    for (const id of [...this.delayed.keys()]) this.cancelDelayed(id);
   }
 
   private clearPtzReturn(automationId: string): void {
@@ -156,7 +176,11 @@ export class RulesService {
         for (const a of this.automations) {
           if (!a.enabled || a.trigger.kind !== 'motion' || !a.trigger.deviceIds.includes(id)) continue;
           if (prev === false) void this.fire(a, `ruch: ${name}`);
-          else this.extendPtzReturn(a.id); // ruch trwa — kamera jeszcze nie wraca
+          else {
+            // ruch trwa — kamera jeszcze nie wraca, opóźnione akcje (np. zgaś światło) czekają dalej
+            this.extendPtzReturn(a.id);
+            this.extendDelayed(a.id);
+          }
         }
       }
     }
@@ -178,6 +202,9 @@ export class RulesService {
     const active = compareOp(actual, t.op, (t as { value?: unknown }).value);
     const was = this.lastActive.get(a.id) ?? false;
     this.lastActive.set(a.id, active);
+    // Wyzwalacz przestał być spełniony (drzwi znów otwarte) — zaplanowane akcje odpadają,
+    // a ponowne spełnienie odpala regułę od razu (bez czekania na odstęp między odpaleniami)
+    if (!active && was && (this.cancelDelayed(a.id) || a.actions.some((x) => Number(x.delaySec ?? 0) > 0))) this.lastFired.delete(a.id);
     return active && !was;
   }
 
@@ -258,20 +285,32 @@ export class RulesService {
     const now = Date.now();
     // Przycisk i ostrzeżenie: każde zdarzenie ma działać — domyślnie tylko 1 s (Zigbee czasem dubluje wiadomość)
     const cd = (a.cooldownSec ?? (a.trigger.kind === 'button' || a.trigger.kind === 'weather_warning' || a.trigger.kind === 'storm_near' ? 1 : DEFAULT_COOLDOWN_SEC)) * 1000;
-    if (now - (this.lastFired.get(a.id) ?? 0) < cd) return;
+    if (now - (this.lastFired.get(a.id) ?? 0) < cd) {
+      // w odstępie między odpaleniami: odliczanie opóźnionych akcji zaczyna się od nowa
+      this.extendDelayed(a.id);
+      return;
+    }
     if (!activeWindowAllows(a.active, new Date(now))) return;
     if (!evalConditionGroup(a.conditions, this.ctx())) return;
     this.lastFired.set(a.id, now);
-    const result = await this.runActions(a, vars);
+    const result = await this.runActions(a, vars, reason);
     a.lastRun = new Date().toISOString();
     a.lastResult = `${reason} → ${result}`;
     this.persist();
     this.events.broadcast({ type: 'automation_ran', id: a.id, name: a.name, result: a.lastResult, timestamp: a.lastRun });
   }
 
-  private async runActions(a: Automation, vars: Record<string, string> = {}): Promise<string> {
+  private async runActions(a: Automation, vars: Record<string, string> = {}, reason = 'ręcznie'): Promise<string> {
     const parts: string[] = [];
+    // kolejne odpalenie zastępuje to, co jeszcze czekało
+    this.cancelDelayed(a.id);
     for (const act of a.actions) {
+      const delay = Math.min(Number(act.delaySec ?? 0), MAX_ACTION_DELAY_SEC);
+      if (delay > 0) {
+        this.scheduleDelayed(a, act, vars, reason);
+        parts.push(`za ${formatDelay(delay)}: ${this.describe(act)}`);
+        continue;
+      }
       try {
         parts.push(await this.runAction(act, vars, a.id));
       } catch (e) {
@@ -279,6 +318,66 @@ export class RulesService {
       }
     }
     return parts.join('; ') || 'brak akcji';
+  }
+
+  /** Krótki opis akcji do wyniku („Oświetlenie Ganek: wyłącz”). */
+  private describe(act: AutomationAction): string {
+    if (act.kind === 'device_command') {
+      const name = this.registry.get(act.deviceId)?.friendly_name ?? act.deviceId;
+      const st = act.command['state'];
+      return st === 'ON' ? `${name}: włącz` : st === 'OFF' ? `${name}: wyłącz` : name;
+    }
+    if (act.kind === 'notification') return `powiadomienie "${act.subject}"`;
+    if (act.kind === 'announce') return 'komunikat na telewizorze';
+    return 'obrót kamery';
+  }
+
+  private scheduleDelayed(a: Automation, act: AutomationAction, vars: Record<string, string>, reason: string): void {
+    const list = this.delayed.get(a.id) ?? [];
+    const entry: Delayed = { timer: null, act, run: () => undefined };
+    const run = () => {
+      const rest = (this.delayed.get(a.id) ?? []).filter((x) => x !== entry);
+      if (rest.length) this.delayed.set(a.id, rest);
+      else this.delayed.delete(a.id);
+      void this.runAction(act, vars, a.id)
+        .catch((e: unknown) => `błąd: ${e instanceof Error ? e.message : String(e)}`)
+        .then((res) => {
+          const cur = this.get(a.id);
+          if (!cur) return;
+          cur.lastRun = new Date().toISOString();
+          cur.lastResult = `${reason} → po ${formatDelay(Number(act.delaySec))}: ${res}`;
+          this.persist();
+          this.events.broadcast({ type: 'automation_ran', id: cur.id, name: cur.name, result: cur.lastResult, timestamp: cur.lastRun });
+        });
+    };
+    entry.run = run;
+    entry.timer = setTimeout(run, Math.min(Number(act.delaySec), MAX_ACTION_DELAY_SEC) * 1000);
+    entry.timer.unref?.();
+    list.push(entry);
+    this.delayed.set(a.id, list);
+  }
+
+  /** Anuluje akcje czekające na wykonanie; true, gdy jakieś były. */
+  private cancelDelayed(automationId: string): boolean {
+    const list = this.delayed.get(automationId);
+    if (!list?.length) return false;
+    for (const x of list) if (x.timer) clearTimeout(x.timer);
+    this.delayed.delete(automationId);
+    return true;
+  }
+
+  /** Odliczanie od nowa (ruch trwa, kolejne odpalenie w odstępie między odpaleniami). */
+  private extendDelayed(automationId: string): void {
+    for (const x of this.delayed.get(automationId) ?? []) {
+      if (x.timer) clearTimeout(x.timer);
+      x.timer = setTimeout(x.run, Math.min(Number(x.act.delaySec), MAX_ACTION_DELAY_SEC) * 1000);
+      x.timer.unref?.();
+    }
+  }
+
+  /** Czy automatyzacja ma akcje czekające na wykonanie (do podglądu i testów). */
+  pendingDelayed(automationId: string): number {
+    return this.delayed.get(automationId)?.length ?? 0;
   }
 
   private async runAction(act: AutomationAction, vars: Record<string, string> = {}, automationId = ''): Promise<string> {
