@@ -270,6 +270,31 @@ describe('nasłuch „hej dom” w kamerze', () => {
     expect(await audio()).toBe(1);
     expect(l.info().state).toBe('listening');
 
+    // kamera obraca się sama: długie przesterowanie → porzuca słyszane (R) i chwilowo nie słucha
+    const pcm = (amp: number, frames: number, clippedEvery = 1) => {
+      const b = Buffer.alloc(frames * 640);
+      for (let f = 0; f < frames; f++) for (let i = 0; i < 320; i++) b.writeInt16LE(f % clippedEvery === 0 && i === 7 ? amp : 100, f * 640 + i * 2);
+      return b;
+    };
+    const feed = async (b: Buffer) => {
+      worker.written = [];
+      ff.stdout.write(b);
+      await flush();
+      return Buffer.concat(worker.written);
+    };
+    // głośna mowa: pojedyncze przesterowane szczyty (co 4. ramka) — słucha dalej
+    expect((await feed(pcm(32767, 25, 4))).subarray(0, 1).toString()).toBe('A');
+    const noisy = await feed(pcm(32767, 25));
+    expect(noisy.subarray(0, 1).toString()).toBe('R');
+    expect(noisy.length).toBe(5);
+    expect(await audio()).toBe(0);
+    worker.written = [];
+    ff.stdout.write(pcm(100, 25)); // cisza wypycha przesterowane ramki z okna
+    await flush();
+    expect(worker.written).toHaveLength(0);
+    clock.t += PTZ_QUIET_AFTER_MS + 1;
+    expect(await audio()).toBe(1);
+
     // obrót innej kamery nie przeszkadza
     l.ptzMotion('c2', 'go');
     expect(await audio()).toBe(1);

@@ -143,7 +143,8 @@ export const WAKE_DECOYS =
   );
 
 /**
- * Proces Pythona: na wejściu ramki [typ 1 B][długość 4 B LE][dane]; typ A = PCM, G = słownik (JSON).
+ * Proces Pythona: na wejściu ramki [typ 1 B][długość 4 B LE][dane]; typ A = PCM, G = słownik (JSON),
+ * R = porzuć to, co słyszane (np. hałas silnika obracającej się kamery).
  * Na wyjściu linie JSON: ready, wake, command {text, free}.
  *
  * Czuwanie: mały słownik „hej dom” + [unk] i pewność słów. Gdy zdanie zawiera „hej dom”, to samo
@@ -253,6 +254,14 @@ while True:
     if t == b"G":
         grammar = json.loads(payload.decode("utf-8")) or None
         continue
+    if t == b"R":
+        mode = "wake"
+        rec = wake_rec()
+        utt = bytearray()
+        fed = 0
+        utt_start = 0
+        levels.clear()
+        continue
     if mode == "wake":
         utt += payload
         fed += len(payload)
@@ -312,6 +321,16 @@ const STALL_MS = 30_000;
 export const PTZ_QUIET_GO_MS = 8_000;
 export const PTZ_QUIET_MOVE_MS = 30_000;
 export const PTZ_QUIET_AFTER_MS = 2_500;
+/**
+ * Hałas silnika, gdy kamera obraca się sama (własne śledzenie): przesterowanie mikrofonu.
+ * Ramka 20 ms jest przesterowana, gdy jej szczyt sięga NOISE_CLIP (−1 dBFS); hałas = co najmniej
+ * NOISE_MIN_CLIPPED takich ramek wśród ostatnich NOISE_WINDOW (0,5 s). Mowa przesterowuje najwyżej
+ * pojedyncze szczyty; w domu najgłośniejsze dźwięki sięgały ok. −9 dBFS.
+ */
+export const NOISE_CLIP = 29_000;
+export const NOISE_WINDOW = 25;
+export const NOISE_MIN_CLIPPED = 10;
+const NOISE_FRAME = SAMPLE_RATE / 50;
 const GRAMMAR_REFRESH_MS = 5 * 60_000;
 /** To samo polecenie z innej kamery w tym czasie = ta sama wypowiedź, nie wykonujemy drugi raz. */
 export const DUPLICATE_MS = 5_000;
@@ -345,7 +364,7 @@ export interface BrowserListen {
 export const MAX_BROWSER_LISTENERS = 3;
 
 /** Ramka dla procesu Vosk: typ (A = dźwięk, G = słownik) + długość + dane. */
-function frame(type: 'A' | 'G', data: Buffer): Buffer {
+function frame(type: 'A' | 'G' | 'R', data: Buffer): Buffer {
   const head = Buffer.alloc(5);
   head.write(type, 0, 'latin1');
   head.writeUInt32LE(data.length, 1);
@@ -373,6 +392,9 @@ class Channel {
   /** Do kiedy nie słuchać: kamera się obraca, a silnik zagłusza i przesterowuje mikrofon. */
   private quietUntil = 0;
   private lastMotion: 'go' | 'move' | 'stop' | null = null;
+  /** Wykrywanie przesterowania: bieżąca ramka 20 ms i ostatnie ramki (1 = przesterowana). */
+  private clipFrame = { n: 0, peak: 0 };
+  private clipHistory: number[] = [];
   status: CameraListenStatus;
 
   constructor(
@@ -509,6 +531,13 @@ class Channel {
         this.setState('listening', null);
       }
       // Hałas silnika w czasie obrotu nie trafia do rozpoznawania (ani do progu ciszy)
+      if (this.clipping(chunk)) {
+        if (!this.quiet) {
+          console.warn(`[GŁOS/KAMERA] ${this.status.name}: przesterowany mikrofon (pewnie obrót kamery) — chwilowo nie słucham.`);
+          worker.stdin.write(frame('R', Buffer.alloc(0)));
+        }
+        this.quietUntil = Math.max(this.quietUntil, this.host.now() + PTZ_QUIET_AFTER_MS);
+      }
       if (this.quiet) return;
       worker.stdin.write(frame('A', chunk));
     });
@@ -525,6 +554,24 @@ class Channel {
     else if (kind === 'move') this.quietUntil = Math.max(this.quietUntil, now + PTZ_QUIET_MOVE_MS);
     else this.quietUntil = this.lastMotion === 'move' ? now + PTZ_QUIET_AFTER_MS : Math.max(this.quietUntil, now + PTZ_QUIET_AFTER_MS);
     this.lastMotion = kind;
+  }
+
+  /** Czy w tym fragmencie jest długie przesterowanie (hałas silnika, a nie mowa). */
+  private clipping(chunk: Buffer): boolean {
+    let hit = false;
+    const f = this.clipFrame;
+    for (let i = 0; i + 1 < chunk.length; i += 2) {
+      const v = chunk.readInt16LE(i);
+      const a = v < 0 ? -v : v;
+      if (a > f.peak) f.peak = a;
+      if (++f.n < NOISE_FRAME) continue;
+      this.clipHistory.push(f.peak >= NOISE_CLIP ? 1 : 0);
+      if (this.clipHistory.length > NOISE_WINDOW) this.clipHistory.shift();
+      if (this.clipHistory.reduce((s, x) => s + x, 0) >= NOISE_MIN_CLIPPED) hit = true;
+      f.n = 0;
+      f.peak = 0;
+    }
+    return hit;
   }
 
   /** Czy nasłuch czeka, aż kamera skończy się obracać. */
