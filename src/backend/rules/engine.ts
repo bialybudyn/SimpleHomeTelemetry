@@ -51,6 +51,14 @@ export interface EvalContext {
   /** Bieżąca metryka falownika (lub null, gdy brak danych). */
   inverterMetric(metric: string): number | null;
   now: Date;
+  /** Wschód i zachód słońca w dniu `now` (null = noc/dzień polarny); brak = warunek słońca niespełniony. */
+  sun?(now: Date): { sunrise: Date | null; sunset: Date | null };
+}
+
+/** Czy teraz jest ciemno: od (zachód − zapas) do (wschód + zapas). */
+export function isDark(now: Date, sunrise: Date, sunset: Date, offsetMin = 0): boolean {
+  const off = offsetMin * 60_000;
+  return now.getTime() < sunrise.getTime() + off || now.getTime() >= sunset.getTime() - off;
 }
 
 const pad2 = (n: number): string => String(n).padStart(2, '0');
@@ -86,6 +94,12 @@ export function evalCondition(cond: AutomationCondition, ctx: EvalContext): bool
     }
     case 'time_between':
       return timeBetween(cond.from, cond.to, ctx.now);
+    case 'sun': {
+      const t = ctx.sun?.(ctx.now);
+      if (!t?.sunrise || !t.sunset) return false;
+      const dark = isDark(ctx.now, t.sunrise, t.sunset, Number(cond.offsetMin ?? 0) || 0);
+      return cond.is === 'dark' ? dark : !dark;
+    }
     default:
       return false;
   }

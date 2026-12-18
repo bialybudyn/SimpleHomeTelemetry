@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import type { Backend } from '../context';
-import { MAX_ACTION_DELAY_SEC, type Automation } from '../../app/models/automation.models';
+import { MAX_ACTION_DELAY_SEC, MAX_SUN_OFFSET_MIN, type Automation } from '../../app/models/automation.models';
 
 const OPS = new Set(['<', '<=', '>', '>=', '==', '!=', 'changed']);
 
@@ -66,6 +66,14 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
     b['conditions'] && typeof b['conditions'] === 'object'
       ? (b['conditions'] as Automation['conditions'])
       : { logic: 'AND' as const, items: [] };
+  for (const c of (Array.isArray(conditions.items) ? conditions.items : []) as unknown as Record<string, unknown>[]) {
+    if (c?.['kind'] !== 'sun') continue;
+    if (c['is'] !== 'dark' && c['is'] !== 'light') return { ok: false, error: 'Warunek słońca: wybierz „po zachodzie” albo „za dnia”.' };
+    const off = Number(c['offsetMin'] ?? 0);
+    if (!Number.isFinite(off) || Math.abs(off) > MAX_SUN_OFFSET_MIN) return { ok: false, error: `Zapas przy warunku słońca: od −${MAX_SUN_OFFSET_MIN} do ${MAX_SUN_OFFSET_MIN} min.` };
+    if (Math.round(off)) c['offsetMin'] = Math.round(off);
+    else delete c['offsetMin'];
+  }
   const value: Omit<Automation, 'id'> = {
     name,
     enabled: b['enabled'] !== false,

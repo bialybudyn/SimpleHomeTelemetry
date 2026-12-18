@@ -147,6 +147,10 @@ export class RulesService {
         return typeof v === 'number' ? v : null;
       },
       now,
+      sun: (d) => {
+        const loc = this.getLocation();
+        return sunTimes(d, loc.lat, loc.lon);
+      },
     };
   }
 

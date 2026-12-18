@@ -389,6 +389,7 @@ function newDraft(): Automation {
                     <option value="device_state">Urządzenie</option>
                     <option value="inverter">Falownik</option>
                     <option value="time_between">Przedział czasu</option>
+                    <option value="sun">Słońce</option>
                   </select>
                   @switch (c.kind) {
                     @case ('device_state') {
@@ -412,6 +413,16 @@ function newDraft(): Automation {
                       <input type="time" class="field !w-auto" [value]="anyC(c).from" (input)="patchCond($index, { from: val($event) })" />
                       <span class="text-slate-400 text-xs">do</span>
                       <input type="time" class="field !w-auto" [value]="anyC(c).to" (input)="patchCond($index, { to: val($event) })" />
+                    }
+                    @case ('sun') {
+                      <select class="field !w-auto" (change)="patchCond($index, { is: val($event) })" aria-label="Pora dnia">
+                        <option value="dark" [selected]="anyC(c).is === 'dark'">po zachodzie (ciemno, do wschodu)</option>
+                        <option value="light" [selected]="anyC(c).is === 'light'">za dnia (od wschodu do zachodu)</option>
+                      </select>
+                      <span class="text-slate-400 text-xs">zapas</span>
+                      <input type="number" min="-180" max="180" step="5" class="field !w-20" [value]="anyC(c).offsetMin ?? 0" (input)="patchCond($index, { offsetMin: num($event) })" aria-label="Zapas w minutach" />
+                      <span class="text-slate-400 text-xs">min</span>
+                      <span class="basis-full text-[11px] text-slate-500">Zapas wydłuża ciemność: 30 = „ciemno” już 30 min przed zachodem i jeszcze 30 min po wschodzie (ujemny skraca). Godziny słońca liczone dla lokalizacji z ustawień automatyzacji.</span>
                     }
                   }
                   <button (click)="removeCond($index)" class="ml-auto text-rose-400 hover:text-rose-300 cursor-pointer"><mat-icon class="text-sm !w-4 !h-4">close</mat-icon></button>
@@ -890,6 +901,7 @@ export class AutomationsView {
     this.set((d) => {
       if (kind === 'device_state') d.conditions.items[i] = { kind, deviceId: '', attribute: 'last_temperature', op: '<', value: 20 };
       else if (kind === 'inverter') d.conditions.items[i] = { kind, metric: 'pv_power', op: '>', value: 1000 };
+      else if (kind === 'sun') d.conditions.items[i] = { kind: 'sun', is: 'dark', offsetMin: 0 };
       else d.conditions.items[i] = { kind: 'time_between', from: '22:00', to: '06:00' };
     });
   }

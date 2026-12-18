@@ -61,7 +61,16 @@ export const BUTTON_ACTION_LABELS: Record<string, string> = {
 export type AutomationCondition =
   | { kind: 'device_state'; deviceId: string; attribute: string; op: AutomationOp; value?: number | string | boolean }
   | { kind: 'inverter'; metric: InverterMetric; op: AutomationOp; value: number }
-  | { kind: 'time_between'; from: string /* HH:MM */; to: string /* HH:MM */ };
+  | { kind: 'time_between'; from: string /* HH:MM */; to: string /* HH:MM */ }
+  /**
+   * Pora dnia według słońca: 'dark' = od zachodu do wschodu, 'light' = od wschodu do zachodu.
+   * offsetMin wydłuża ciemność (np. 30 = ciemno już 30 min przed zachodem i jeszcze 30 min po wschodzie);
+   * ujemny skraca.
+   */
+  | { kind: 'sun'; is: 'dark' | 'light'; offsetMin?: number };
+
+/** Największy zapas przy warunku słońca (min). */
+export const MAX_SUN_OFFSET_MIN = 180;
 
 /** Grupa warunków łączonych AND lub OR (v1: jedna płaska grupa; pusta = brak strażników). */
 export interface AutomationConditionGroup {

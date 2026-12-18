@@ -89,3 +89,40 @@ describe('rules/sun', () => {
     expect(hours).toBeLessThan(18);
   });
 });
+
+describe('rules/engine warunek słońca', () => {
+  // Warszawa, 18 grudnia: wschód ok. 7:42, zachód ok. 15:24 czasu lokalnego (UTC+1)
+  const loc = { lat: 52.2297, lon: 21.0122 };
+  const at = (iso: string): EvalContext => ({
+    deviceAttr: () => undefined,
+    inverterMetric: () => null,
+    now: new Date(iso),
+    sun: (d) => sunTimes(d, loc.lat, loc.lon),
+  });
+  const cond = (is: 'dark' | 'light', offsetMin?: number): AutomationConditionGroup => ({ logic: 'AND', items: [{ kind: 'sun', is, offsetMin }] });
+
+  it('ciemno od zachodu do wschodu, jasno w dzień', () => {
+    expect(evalConditionGroup(cond('dark'), at('2026-12-18T22:00:00+01:00'))).toBe(true);
+    expect(evalConditionGroup(cond('dark'), at('2026-12-18T05:00:00+01:00'))).toBe(true);
+    expect(evalConditionGroup(cond('dark'), at('2026-12-18T12:00:00+01:00'))).toBe(false);
+    expect(evalConditionGroup(cond('light'), at('2026-12-18T12:00:00+01:00'))).toBe(true);
+    expect(evalConditionGroup(cond('light'), at('2026-12-18T16:00:00+01:00'))).toBe(false);
+  });
+
+  it('zapas wydłuża ciemność przed zachodem i po wschodzie; ujemny skraca', () => {
+    // 15:00 — jeszcze przed zachodem (ok. 15:24)
+    expect(evalConditionGroup(cond('dark'), at('2026-12-18T15:00:00+01:00'))).toBe(false);
+    expect(evalConditionGroup(cond('dark', 30), at('2026-12-18T15:00:00+01:00'))).toBe(true);
+    // 8:00 — już po wschodzie (ok. 7:42)
+    expect(evalConditionGroup(cond('dark'), at('2026-12-18T08:00:00+01:00'))).toBe(false);
+    expect(evalConditionGroup(cond('dark', 30), at('2026-12-18T08:00:00+01:00'))).toBe(true);
+    // 15:40 — po zachodzie, ale ciemno dopiero 30 min po nim
+    expect(evalConditionGroup(cond('dark', -30), at('2026-12-18T15:40:00+01:00'))).toBe(false);
+  });
+
+  it('bez godzin słońca (brak lokalizacji, dzień polarny) warunek nie jest spełniony', () => {
+    const ctx: EvalContext = { deviceAttr: () => undefined, inverterMetric: () => null, now: new Date(), sun: () => ({ sunrise: null, sunset: null }) };
+    expect(evalConditionGroup(cond('dark'), ctx)).toBe(false);
+    expect(evalConditionGroup(cond('light'), ctx)).toBe(false);
+  });
+});
