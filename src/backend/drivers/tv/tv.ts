@@ -681,7 +681,8 @@ export class TvDriver implements Driver {
       this.registry.upsert(id, { last_error: null, ...(model ? { model } : {}) }, { silent: true });
       this.registry.setAvailability(id, true);
       const known = this.registry.get(id)?.tv_apps ?? [];
-      const apps = [...ATV_COMMON_APPS, ...known.filter((a) => !ATV_COMMON_APPS.some((c) => c.id === a.id) && !ATV_SYSTEM_APPS[a.id])];
+      const missing = new Set(this.registry.get(id)?.tv_apps_missing ?? []);
+      const apps = [...ATV_COMMON_APPS, ...known.filter((a) => !ATV_COMMON_APPS.some((c) => c.id === a.id) && !ATV_SYSTEM_APPS[a.id])].filter((a) => !missing.has(a.id));
       this.registry.applyState(id, { tv_inputs: ATV_INPUTS, tv_apps: apps }, { cached: true });
       this.atvApply(id, { ...st });
     } catch (err) {
@@ -736,6 +737,7 @@ export class TvDriver implements Driver {
       state['tv_input'] = isLiveTv(s['app']) ? 'TV' : null;
       // Lista aplikacji rośnie o te, które telewizor faktycznie uruchamiał (bez ekranu głównego i ustawień)
       if (!known && !system && !isLiveTv(s['app'])) state['tv_apps'] = [...apps, { id: s['app'], title }].slice(0, 120);
+      if (dev?.tv_apps_missing?.includes(s['app'])) state['tv_apps_missing'] = dev.tv_apps_missing.filter((a) => a !== s['app']);
     }
     if (Object.keys(state).length) this.registry.applyState(id, state);
   }
@@ -807,8 +809,14 @@ export class TvDriver implements Driver {
         r.launch(link ? app : (ATV_APP_LINKS[app] ?? `market://launch?id=${app}`));
         // Telewizor przyjmuje każde polecenie bez odpowiedzi — sprawdzamy, czy aplikacja naprawdę się otworzyła
         if (!link && !(await this.atvAppOpened(dev.ieee_address, app))) {
-          const title = (this.registry.get(dev.ieee_address)?.tv_apps ?? []).find((a) => a.id === app)?.title ?? prettyPackage(app);
-          throw new Error(`Telewizor nie otworzył aplikacji ${title} — ten model pozwala z zewnątrz uruchomić tylko niektóre aplikacje (YouTube, Netflix, Disney+, Prime Video, Spotify).`);
+          // Lista startowa to popularne aplikacje, nie zainstalowane — tej telewizor nie ma, znika z listy
+          const cur = this.registry.get(dev.ieee_address);
+          const title = (cur?.tv_apps ?? []).find((a) => a.id === app)?.title ?? prettyPackage(app);
+          this.registry.upsert(dev.ieee_address, {
+            tv_apps_missing: [...new Set([...(cur?.tv_apps_missing ?? []), app])].slice(-50),
+            tv_apps: (cur?.tv_apps ?? []).filter((a) => a.id !== app),
+          }, { silent: true });
+          throw new Error(`Telewizor nie otworzył aplikacji ${title} — pewnie nie jest zainstalowana. Usunąłem ją z listy.`);
         }
         done.push(`aplikacja ${app}`);
       }

@@ -148,6 +148,8 @@ export interface Device {
   tv_ambilight?: boolean | null;
   tv_inputs?: TvSource[] | null;
   tv_apps?: TvSource[] | null;
+  /** Android TV: aplikacje z listy startowej, których telewizor nie otworzył (nie są zainstalowane). */
+  tv_apps_missing?: string[];
   /** Funkcje dostępne dla tego telewizora (wg marki i API). */
   tv_caps?: string[] | null;
 
