@@ -78,7 +78,10 @@ export function stripWake(text: string): string {
   const t = text.replace(/\[unk\]/g, ' ').replace(/\s+/g, ' ').trim();
   const m = /(^|\s)hej\s+dom(\s|$)/i.exec(t);
   // resztka wybudzenia na początku („dom włącz telewizor”) — polecenia nie zaczynają się od „hej” ani „dom”
-  return (m ? t.slice(m.index + m[0].length) : t).trim().replace(/^(hej\s+)?dom(\s+|$)/i, '').replace(/^hej(\s+|$)/i, '');
+  const rest = (m ? t.slice(m.index + m[0].length) : t).trim().replace(/^(hej\s+)?dom(\s+|$)/i, '').replace(/^hej(\s+|$)/i, '');
+  // przypadkowe słowo przed czasownikiem („video wyłącz światła”) — szum albo oddech po „hej dom”
+  const VERB = '(?:włącz|wyłącz|zapal|zgaś)(?:\\s|$)';
+  return rest.replace(new RegExp(`^(?!${VERB})\\S+\\s+(?=${VERB})`, 'i'), '');
 }
 
 export interface HeardEntry {
@@ -148,7 +151,7 @@ export const WAKE_DECOYS =
  * daje od razu polecenie. Samo „hej dom” → słuchamy następnego zdania (do 8 s).
  */
 const WORKER = String.raw`
-import sys, json, struct
+import sys, json, struct, array, math
 sys.path.insert(0, sys.argv[2])
 from vosk import Model, KaldiRecognizer, SetLogLevel
 SetLogLevel(-1)
@@ -198,6 +201,51 @@ utt_start = 0
 mode = "wake"
 cmd = None
 cbuf = bytearray()
+# po końcu fragmentu mowy czekamy jeszcze tyle ciszy (bajty), zanim uznamy polecenie za skończone:
+# „włącz… światło w salonie” z pauzą w środku to wciąż jedno polecenie
+PAUSE_OK = int(RATE * 2 * 0.8)
+FRAME = RATE * 2 // 50
+heard = False
+quiet = None
+levels = []
+loud = 0
+def voiced(data):
+    # mowa = ramka 20 ms o 15 dB głośniejsza od tła (dolne 20% ostatnich 5 s), co najmniej 3 ramki z rzędu
+    global loud
+    out = False
+    for i in range(0, len(data) - FRAME + 1, FRAME):
+        a = array.array("h", data[i:i + FRAME])
+        db = 10 * math.log10(max(1.0, sum(x * x for x in a) / len(a)))
+        levels.append(db)
+        if len(levels) > 250:
+            del levels[0]
+        floor = sorted(levels)[len(levels) // 5]
+        loud = loud + 1 if db > floor + 15 else 0
+        out = out or loud >= 3
+    return out
+def cmd_feed(data):
+    global cbuf, heard, quiet
+    cbuf += data
+    speech = voiced(data)
+    if cmd.AcceptWaveform(data) and json.loads(cmd.Result()).get("text", "").strip():
+        heard = True
+        quiet = 0
+    elif speech:
+        quiet = None
+    elif quiet is not None:
+        quiet += len(data)
+pre = b""
+def start_cmd(seed, prefix):
+    global mode, cmd, cbuf, heard, quiet, loud, pre
+    mode = "cmd"
+    pre = prefix
+    loud = 0
+    cmd = KaldiRecognizer(model, RATE)
+    cbuf = bytearray()
+    heard = False
+    quiet = None
+    for i in range(0, len(seed), 8000):
+        cmd_feed(seed[i:i + 8000])
 emit({"ready": True})
 while True:
     t, n = struct.unpack("<cI", read(5))
@@ -218,29 +266,21 @@ while True:
                 items = res.get("result") or []
                 words = [w.get("word") for w in items]
                 last = max(i for i in range(len(words) - 1) if words[i] == "hej" and words[i + 1] == "dom")
-                # po „hej dom” jeszcze pół sekundy mowy — polecenie jednym tchem; krótkie dźwięki
-                # po „dom” (wabik, szum) nie liczą się, wtedy czekamy na następne zdanie
-                tail = float(items[-1].get("end", 0)) - float(items[last + 1].get("end", 0))
-                if tail >= 0.5:
-                    finish(utt)
-                else:
-                    # polecenie zaczyna się tuż po „dom” — końcówka tego zdania też do niego należy
-                    off = int(float(items[last + 1].get("end", 0)) * RATE) * 2 - utt_start
-                    cbuf = bytearray(utt[max(0, off):])
-                    mode = "cmd"
-                    cmd = KaldiRecognizer(model, RATE)
-                    if cbuf:
-                        cmd.AcceptWaveform(bytes(cbuf))
+                # polecenie zaczyna się tuż po „dom” (jednym tchem albo po pauzie); nie kończymy go
+                # razem z tym zdaniem — pauza w środku polecenia nie może go uciąć
+                off = int(float(items[last + 1].get("end", 0)) * RATE) * 2 - utt_start
+                # do rozpoznania idzie też „hej dom” przed poleceniem — granica słów bywa nieostra,
+                # a resztka „dom” na początku nagrania psuje czasownik
+                off = max(0, off)
+                start_cmd(bytes(utt[off:]), bytes(utt[max(0, off - RATE * 3):off]))
             utt = bytearray()
             utt_start = fed
     else:
-        cbuf += payload
+        cmd_feed(payload)
         dur = len(cbuf) / (RATE * 2)
-        ended = cmd.AcceptWaveform(payload)
-        spoke = ended and json.loads(cmd.Result()).get("text", "").strip()
-        if spoke or dur >= 8:
-            if spoke:
-                finish(cbuf)
+        if (heard and quiet is not None and quiet >= PAUSE_OK) or (heard and dur >= 12) or (not heard and dur >= 8):
+            if heard:
+                finish(pre + bytes(cbuf))
             mode = "wake"
             rec = wake_rec()
             utt = bytearray()

@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { SPOKEN_STANDINS } from './parse';
 
 /**
  * Rozpoznawanie mowy offline: Vosk (polski model) w długo działającym procesie Pythona.
@@ -40,14 +41,22 @@ export const VERB_FIX_PY = String.raw`
 import re as _re
 _VERBS = ["włącz", "wyłącz", "zapal", "zgaś"]
 _LACZ = _re.compile(r"^(wy|w)łącz")
+# słowa zastępcze (np. „kanapa” za „kanciapa”) brzmią jak krótkie „zapal” — na początku polecenia
+# bez czasownika to raczej przesłyszany czasownik niż pomieszczenie
+_SUSPECT = ${JSON.stringify(SPOKEN_STANDINS.flatMap((s) => Object.keys(s.words)))}
 def verb_fix(audio, text, rec):
     ws = text.split()
     i = 0
     while i < len(ws) and ws[i] in ("hej", "dom"):
         i += 1
-    if i >= len(ws) or ws[i] in _VERBS or not _LACZ.match(ws[i]):
+    if i >= len(ws) or ws[i] in _VERBS:
         return text
-    rest = [w for w in ws if not _LACZ.match(w)]
+    if _LACZ.match(ws[i]):
+        rest = [w for w in ws if not _LACZ.match(w)]
+    elif ws[i] in _SUSPECT and i + 1 < len(ws) and not any(w in _VERBS for w in ws):
+        rest = ws[:i] + ws[i + 1:]
+    else:
+        return text
     fixed = rec(audio, _VERBS + list(dict.fromkeys(rest)))
     return fixed if any(w in _VERBS for w in fixed.split()) else text
 `;

@@ -61,6 +61,11 @@ describe('nasłuch „hej dom” w kamerze', () => {
     expect(stripWake('hej dom')).toBe('');
     expect(stripWake('zgaś światło')).toBe('zgaś światło');
     expect(stripWake('dom włącz telewizor')).toBe('włącz telewizor');
+    // przypadkowe słowo przed czasownikiem odpada, ale tylko jedno i nie czasownik
+    expect(stripWake('video wyłącz światła')).toBe('wyłącz światła');
+    expect(stripWake('dom idę zapal światło w kuchni')).toBe('zapal światło w kuchni');
+    expect(stripWake('włącz gniazdko zapal dwa')).toBe('włącz gniazdko zapal dwa');
+    expect(stripWake('wyłącz zapal')).toBe('wyłącz zapal');
   });
 
   it('ustawienia: tylko znane wartości', () => {
@@ -245,6 +250,9 @@ describe('nasłuch „hej dom” w kamerze', () => {
     expect(script).toContain('"hej dom", "[unk]"] + ["domu"');
     expect(script).not.toMatch(/"(tej|jej)"/);
     expect(script).toContain('def verb_fix');
+    // po wybudzeniu polecenie zawsze dokańcza rozpoznawanie ogólne z tolerancją pauzy
+    expect(script).toContain('PAUSE_OK');
+    expect(script).not.toContain('finish(utt)');
     procs[0].p.stdout.write('{"ready": true}\n');
     procs[1].p.stdout.write('{"ready": true}\n');
     await flush();
