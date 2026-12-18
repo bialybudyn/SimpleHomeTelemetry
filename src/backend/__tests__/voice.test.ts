@@ -407,6 +407,28 @@ describe('VoiceService', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it('światło w pomieszczeniu: ustawienie „to światło” przy urządzeniu wygrywa z typem', async () => {
+    const extra = [
+      // przekaźnik dopuszkowy (bez pomiaru) sterujący gniazdkiem — oznaczony „nie”
+      dev('rel', 'Przekaźnik Salon', 'switch', { state: 'ON', room: 'Salon', voice_light: false }),
+      // przekaźnik bez oznaczenia, ale z „gniazdko” w nazwie — automatycznie nie światło
+      dev('rel2', 'Gniazdko Kanapa', 'switch', { state: 'ON', room: 'Salon' }),
+      // lampki w zwykłym gniazdku z pomiarem — oznaczone „tak”
+      dev('lamp', 'Stojąca', 'plug', { state: 'ON', room: 'Salon', voice_light: true }),
+      // gniazdko z pomiarem bez oznaczenia — nie światło
+      dev('gs', 'Gniazdko Salon', 'plug', { state: 'ON', room: 'Salon' }),
+    ];
+    DEVICES.push(...extra);
+    onTestFinished(() => void DEVICES.splice(DEVICES.length - extra.length, extra.length));
+    const { voice, send } = setup();
+    await voice.handle('zgaś światło w salonie');
+    expect(send.mock.calls.map((c) => c[0].ieee_address).sort()).toEqual(['lamp', 'salon', 'sled']);
+    send.mockClear();
+    // „gniazdka w salonie”: przekaźnik oznaczony „nie” i gniazdko, ale nie lampki oznaczone jako światło
+    await voice.handle('wyłącz gniazdka w salonie');
+    expect(send.mock.calls.map((c) => c[0].ieee_address).sort()).toEqual(['gs', 'rel']);
+  });
+
   it('polecenie mówione wykonuje się tak, jak usłyszane (bez zgadywania odwrotnego)', async () => {
     const { voice, send } = setup();
     // Gniazdko Kanciapa jest włączone — „włącz” nic nie zmienia, ale nie zamienia się w „wyłącz”

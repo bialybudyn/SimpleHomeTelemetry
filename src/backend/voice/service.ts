@@ -103,9 +103,9 @@ function typeFits(d: Device, t: SpokenType): boolean {
   const c = d.category ?? '';
   switch (t) {
     case 'light':
-      return c === 'switch' || c === 'plug';
+      return d.voice_light !== false && (c === 'switch' || c === 'plug');
     case 'plug':
-      return c === 'plug';
+      return d.voice_light !== true && (c === 'plug' || (c === 'switch' && d.voice_light === false));
     case 'tv':
       return c === 'tv';
     case 'fan':
@@ -217,7 +217,8 @@ export class VoiceService {
   }
 
   /**
-   * Światła w domu: wyłączniki światła (bez przekaźnika pieca) i gniazdka, które są światłem —
+   * Światła w domu. Najpierw ustawienie z panelu („To światło: tak / nie”), a bez niego:
+   * przełączniki (bez przekaźnika pieca i z „gniazdko” w nazwie) oraz gniazdka, które są światłem —
    * z nazwy („Lampki”, „Ledy”) albo użyte w automatyzacji świateł.
    */
   lights(): Device[] {
@@ -229,8 +230,9 @@ export class VoiceService {
     }
     return this.devices().filter((d) => {
       if (boilers.has(d.ieee_address) || isDinRelay(d)) return false;
-      if (d.category === 'switch') return true;
-      if (d.category !== 'plug') return false;
+      if (d.category !== 'switch' && d.category !== 'plug') return false;
+      if (typeof d.voice_light === 'boolean') return d.voice_light;
+      if (d.category === 'switch') return !/gniazd/.test(norm(d.friendly_name));
       return fromAutomations.has(d.ieee_address) || /(swiat|lamp|led|oswietl|zyrandol|kinkiet)/.test(norm(d.friendly_name));
     });
   }

@@ -41,6 +41,8 @@ export const PANEL_SETTING_KEYS = [
   'motion_camera_id',
   // Pomieszczenie (sterowanie głosem: „włącz światło w salonie”, grupowanie)
   'room',
+  // Światło czy nie (sterowanie głosem: „zgaś światło w salonie”); null = automatycznie
+  'voice_light',
 ] as const;
 
 const BATTERY_ALERT_LEVEL = 15;

@@ -107,6 +107,23 @@ import { formatEuropeanDateTime, formatChartTimeLabel } from '../../utils/date-f
                     <span class="text-rose-400">{{ roomError() }}</span>
                   }
                 </label>
+                <!-- Światło czy nie: polecenia głosowe „zgaś światło w salonie” -->
+                @if (canBeLight()) {
+                  <label class="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
+                    <mat-icon class="!text-sm !w-4 !h-4 text-amber-400">lightbulb</mat-icon>
+                    <span>To światło:</span>
+                    <select
+                      class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 text-xs outline-none focus:border-cyan-500 cursor-pointer"
+                      [disabled]="roomSaving()"
+                      (change)="setLight($any($event.target).value)"
+                      aria-label="Czy urządzenie steruje światłem"
+                    >
+                      <option value="auto" [selected]="currentLight() === null">automatycznie</option>
+                      <option value="yes" [selected]="currentLight() === true">tak — gaśnie z „zgaś światło”</option>
+                      <option value="no" [selected]="currentLight() === false">nie (np. gniazdko) — tylko po nazwie</option>
+                    </select>
+                  </label>
+                }
               </div>
             </div>
 
@@ -680,6 +697,31 @@ export class AnalyticsModal {
     const cur = this.currentRoom();
     return cur && !list.includes(cur) ? [...list, cur] : list;
   });
+
+  /** Przełączniki i gniazdka mogą sterować światłem — o tym decyduje użytkownik. */
+  readonly canBeLight = computed(() => {
+    const c = this.device()?.category;
+    return c === 'switch' || c === 'plug';
+  });
+
+  readonly currentLight = computed<boolean | null>(() => {
+    const d = this.device();
+    if (!d) return null;
+    const live = this.telemetry.devices().find((x) => x.ieee_address === d.ieee_address);
+    return (live ?? d).voice_light ?? null;
+  });
+
+  async setLight(value: string): Promise<void> {
+    const d = this.device();
+    if (!d) return;
+    const v = value === 'yes' ? true : value === 'no' ? false : null;
+    this.roomSaving.set(true);
+    this.roomError.set(null);
+    const ok = await this.telemetry.sendDeviceCommand(d.ieee_address, { voice_light: v });
+    this.roomSaving.set(false);
+    if (ok) this.telemetry.devices.update((list) => list.map((x) => (x.ieee_address === d.ieee_address ? { ...x, voice_light: v } : x)));
+    else this.roomError.set('Nie udało się zapisać.');
+  }
 
   async setRoom(value: string): Promise<void> {
     const d = this.device();

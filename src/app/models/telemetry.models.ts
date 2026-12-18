@@ -62,6 +62,11 @@ export interface Device {
   description?: string | null;
   /** Pomieszczenie nadane w panelu (np. „Salon”) — polecenia głosowe i szukajka. */
   room?: string | null;
+  /**
+   * Czy to światło (polecenia „zgaś światło w salonie”): true / false ustawione w panelu,
+   * brak = automatycznie (przełącznik — tak, gniazdko — według nazwy i automatyzacji świateł).
+   */
+  voice_light?: boolean | null;
 
   // Tuya (lokalny protokół 3.1-3.5)
   local_key?: string | null;

@@ -129,6 +129,9 @@ export function devicesRouter(b: Backend): Router {
       }
       panelPatch['room'] = b.rooms.ensure(typeof room === 'string' && room.trim() ? room.trim().replace(/\s+/g, ' ') : null);
     }
+    if ('voice_light' in panelPatch && panelPatch['voice_light'] !== null && typeof panelPatch['voice_light'] !== 'boolean') {
+      return void res.status(400).json({ status: 'error', detail: 'Nieprawidłowa wartość „światło”.' });
+    }
     if (Object.keys(panelPatch).length > 0) b.registry.upsert(dev.ieee_address, panelPatch as Partial<Device>);
 
     const deviceCommand = Object.fromEntries(Object.entries(command).filter(([k]) => !(k in panelPatch)));
