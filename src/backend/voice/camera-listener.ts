@@ -322,6 +322,39 @@ interface ChannelHost {
   onCommand: (ch: Channel, text: string, free: string) => void;
 }
 
+/** Wynik polecenia usłyszanego w przeglądarce (do pokazania i odczytania na tym urządzeniu). */
+export interface BrowserResult {
+  heard: string;
+  reply: string;
+  ok: boolean;
+  /** To samo zdanie usłyszała też kamera i ono już zostało wykonane. */
+  duplicate?: boolean;
+}
+
+export interface BrowserListen {
+  /** PCM s16le 16 kHz mono z mikrofonu przeglądarki. */
+  push(pcm: Buffer): void;
+  close(): void;
+}
+
+/** Ile przeglądarek / telefonów może słuchać naraz (każda to osobny proces rozpoznawania, ~200 MB). */
+export const MAX_BROWSER_LISTENERS = 3;
+
+/** Ramka dla procesu Vosk: typ (A = dźwięk, G = słownik) + długość + dane. */
+function frame(type: 'A' | 'G', data: Buffer): Buffer {
+  const head = Buffer.alloc(5);
+  head.write(type, 0, 'latin1');
+  head.writeUInt32LE(data.length, 1);
+  return Buffer.concat([head, data]);
+}
+
+/** Słownik poleceń (z „hej dom”) jako JSON — pusty, gdy się nie zmienił od `last`. */
+async function grammarFrame(deps: CameraListenerDeps, last: string): Promise<{ json: string; frame: Buffer | null }> {
+  const words = await deps.grammar().catch(() => [] as string[]);
+  const json = JSON.stringify([...new Set([...words, 'hej', 'dom'])]);
+  return { json, frame: json === last ? null : frame('G', Buffer.from(json, 'utf8')) };
+}
+
 /** Nasłuch jednej kamery: własny ffmpeg i własny proces Vosk. */
 class Channel {
   private ffmpeg: ChildProcess | null = null;
@@ -468,10 +501,7 @@ class Channel {
         this.failures = 0;
         this.setState('listening', null);
       }
-      const head = Buffer.alloc(5);
-      head.write('A', 0, 'latin1');
-      head.writeUInt32LE(chunk.length, 1);
-      worker.stdin.write(Buffer.concat([head, chunk]));
+      worker.stdin.write(frame('A', chunk));
     });
   }
 
@@ -502,15 +532,10 @@ class Channel {
     const w = this.worker;
     if (!w?.stdin?.writable) return;
     this.grammarAt = this.host.now();
-    const words = await this.host.deps.grammar().catch(() => [] as string[]);
-    const g = JSON.stringify([...new Set([...words, 'hej', 'dom'])]);
-    if (g === this.lastGrammar || this.worker !== w || !w.stdin?.writable) return;
-    this.lastGrammar = g;
-    const data = Buffer.from(g, 'utf8');
-    const head = Buffer.alloc(5);
-    head.write('G', 0, 'latin1');
-    head.writeUInt32LE(data.length, 1);
-    w.stdin.write(Buffer.concat([head, data]));
+    const g = await grammarFrame(this.host.deps, this.lastGrammar);
+    if (!g.frame || this.worker !== w || !w.stdin?.writable) return;
+    this.lastGrammar = g.json;
+    w.stdin.write(g.frame);
   }
 }
 
@@ -522,7 +547,10 @@ export class CameraListener {
   /** Ostatnio przyjęte polecenia — do wykrycia tej samej wypowiedzi z drugiej kamery. */
   private recent: { at: number; camera: string; heard: string }[] = [];
   private tick: ReturnType<typeof setInterval> | null = null;
-  private busy = Promise.resolve();
+  private busy: Promise<unknown> = Promise.resolve();
+  /** Otwarte nasłuchy z przeglądarek. */
+  private readonly browsers = new Set<string>();
+  private browserSeq = 0;
   private readonly host: ChannelHost;
   private readonly now: () => number;
 
@@ -608,27 +636,108 @@ export class CameraListener {
   }
 
   private queueCommand(ch: Channel, text: string, free: string): void {
-    const reminder = /przypomn/.test(free);
-    const heard = stripWake((reminder ? free : '') || text || free);
-    if (!heard) return;
-    const now = this.now();
-    this.recent = this.recent.filter((r) => now - r.at < DUPLICATE_MS);
-    // Obie kamery słyszały tę samą wypowiedź — wykonujemy tylko raz
-    if (this.recent.some((r) => r.camera !== ch.id && samePhrase(r.heard, heard))) return;
-    this.recent.push({ at: now, camera: ch.id, heard });
-    const camera = ch.status.name;
-    this.busy = this.busy.then(() => this.onCommand(camera, heard)).catch(() => undefined);
+    this.queue(ch.id, ch.status.name, text, free, true);
   }
 
-  private async onCommand(camera: string, heard: string): Promise<void> {
+  /**
+   * Polecenie z dowolnego źródła (kamera, przeglądarka). Ta sama wypowiedź z innego źródła
+   * w ciągu kilku sekund wykonuje się raz.
+   */
+  private queue(source: string, name: string, text: string, free: string, tv: boolean, done?: (r: BrowserResult) => void): void {
+    const reminder = /przypomn/.test(free);
+    const heard = stripWake((reminder ? free : '') || text || free);
+    if (!heard) return done?.({ heard: '', reply: 'Nie dosłyszałem polecenia po „hej dom”.', ok: false });
+    const now = this.now();
+    this.recent = this.recent.filter((r) => now - r.at < DUPLICATE_MS);
+    if (this.recent.some((r) => r.camera !== source && samePhrase(r.heard, heard))) {
+      return done?.({ heard, reply: 'To polecenie usłyszała też kamera — już je wykonuję.', ok: true, duplicate: true });
+    }
+    this.recent.push({ at: now, camera: source, heard });
+    this.busy = this.busy
+      .then(() => this.onCommand(name, heard, tv))
+      .then((r) => done?.({ heard, reply: r.reply, ok: r.ok }))
+      .catch(() => undefined);
+  }
+
+  /**
+   * Nasłuch „hej dom” z mikrofonu przeglądarki lub aplikacji: osobny proces rozpoznawania na czas
+   * otwartej karty. Działa niezależnie od nasłuchu w kamerach.
+   */
+  openBrowser(name: string, on: { ready(): void; wake(): void; result(r: BrowserResult): void; error(message: string): void }): BrowserListen {
+    const { deps } = this.host;
+    if (!deps.sttAvailable() || !existsSync(deps.modelDir)) throw new Error('Brak rozpoznawania mowy na serwerze (Vosk).');
+    if (this.browsers.size >= MAX_BROWSER_LISTENERS) throw new Error(`Naraz może słuchać najwyżej ${MAX_BROWSER_LISTENERS} przeglądarek lub telefonów.`);
+    const id = `browser:${++this.browserSeq}`;
+    const worker = this.host.spawnFn(deps.python, ['-I', '-c', WORKER, deps.modelDir, deps.libDir, String(WAKE_CONF[this.settings().sensitivity])]);
+    let open = true;
+    let ready = false;
+    let lastGrammar = '';
+    let grammarAt = 0;
+    const close = () => {
+      if (!open) return;
+      open = false;
+      this.browsers.delete(id);
+      worker.kill();
+    };
+    const pushGrammar = async () => {
+      grammarAt = this.now();
+      const g = await grammarFrame(deps, lastGrammar);
+      if (!open || !g.frame || !worker.stdin?.writable) return;
+      lastGrammar = g.json;
+      worker.stdin.write(g.frame);
+    };
+    this.browsers.add(id);
+    let werr = '';
+    worker.stderr?.on('data', (d: Buffer) => (werr = (werr + d.toString()).slice(-500)));
+    worker.stdin?.on('error', () => undefined);
+    worker.on('error', (e) => {
+      if (open) on.error(`Nie mogę uruchomić rozpoznawania mowy: ${e.message}`);
+      close();
+    });
+    worker.on('close', (code) => {
+      if (open) on.error(`Rozpoznawanie mowy zakończyło się (kod ${code}). ${werr.trim().split('\n').pop() ?? ''}`.trim());
+      close();
+    });
+    createInterface({ input: worker.stdout! }).on('line', (line) => {
+      let msg: { ready?: boolean; wake?: boolean; command?: string; free?: string };
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (!open) return;
+      if (msg.ready) {
+        void pushGrammar().then(() => {
+          ready = true;
+          if (open) on.ready();
+        });
+      } else if (msg.wake) {
+        this.lastWake = this.now();
+        on.wake();
+      } else if (typeof msg.command === 'string') {
+        this.queue(id, name, msg.command, msg.free ?? '', false, (r) => open && on.result(r));
+      }
+    });
+    return {
+      push: (pcm) => {
+        if (!open || !ready || !worker.stdin?.writable || !pcm.length) return;
+        if (this.now() - grammarAt > GRAMMAR_REFRESH_MS) void pushGrammar();
+        worker.stdin.write(frame('A', pcm.length % 2 ? pcm.subarray(0, pcm.length - 1) : pcm));
+      },
+      close,
+    };
+  }
+
+  private async onCommand(camera: string, heard: string, tv = true): Promise<VoiceReply> {
     const r = await this.deps.handle(heard.slice(0, 300)).catch(
       (e: unknown): VoiceReply => ({ ok: false, reply: `Nie udało się: ${e instanceof Error ? e.message : String(e)}`, intent: 'unknown', devices: [] }),
     );
     this.history = [{ at: this.now(), camera, heard, reply: r.reply, ok: r.ok }, ...this.history].slice(0, HISTORY);
     // Komunikat na telewizorze trwa kilka sekund — nie czekamy na niego z następnym poleceniem
-    if (this.settings().reply_tv && r.reply) {
+    if (tv && this.settings().reply_tv && r.reply) {
       void this.deps.say(r.reply, r.devices ?? []).catch((e: unknown) => console.warn(`[GŁOS/KAMERA] Odpowiedź na telewizorze nieudana: ${e instanceof Error ? e.message : String(e)}`));
     }
+    return r;
   }
 }
 

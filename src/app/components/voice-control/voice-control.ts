@@ -4,6 +4,8 @@ import { isPlatformBrowser } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { Icon } from '../../utils/icon';
+import { toPcm16 } from '../../utils/pcm';
+import { WakeListener } from '../../services/wake-listener';
 import { Telemetry } from '../../services/telemetry';
 import { normalizeSearch } from '../../services/device-search';
 import type { Device } from '../../models/telemetry.models';
@@ -42,7 +44,6 @@ interface CameraListenInfo {
   cameras: { id: string; name: string; enabled: boolean; audio?: boolean | null }[];
 }
 
-const TARGET_RATE = 16_000;
 const MAX_SEC = 8;
 const SILENCE_MS = 1100;
 const NO_SPEECH_MS = 4500;
@@ -72,7 +73,25 @@ const ROOM_WORDS = [
       [title]="state() === 'listening' ? 'Słucham… (kliknij, żeby zakończyć)' : 'Sterowanie głosem'"
       aria-label="Sterowanie głosem">
       <mat-icon class="!text-3xl !w-8 !h-8">{{ state() === 'thinking' ? 'hourglass_top' : 'mic' }}</mat-icon>
+      @if (wake.enabled()) {
+        <span class="absolute top-0.5 right-0.5 w-3 h-3 rounded-full border-2 border-slate-900"
+          [class]="wake.state() === 'listening' ? 'bg-emerald-400' : wake.state() === 'error' ? 'bg-rose-400' : 'bg-amber-400'"
+          [title]="wake.state() === 'listening' ? 'Słucham „hej dom”' : (wake.message() ?? 'Nasłuch „hej dom”')"></span>
+      }
     </button>
+
+    <!-- „hej dom” z mikrofonu tego urządzenia: czekam na polecenie / wynik -->
+    @if (!open() && wakeBubble(); as b) {
+      <div class="fixed z-40 right-4 bottom-22 sm:right-6 sm:bottom-24 max-w-[min(22rem,calc(100vw-2rem))] rounded-xl px-3 py-2 text-sm shadow-xl border"
+        [class]="b.kind === 'wake' ? 'bg-cyan-950/95 border-cyan-700 text-cyan-100' : b.ok ? 'bg-emerald-950/95 border-emerald-800 text-emerald-100' : 'bg-amber-950/95 border-amber-800 text-amber-100'">
+        @if (b.kind === 'wake') {
+          <span class="animate-pulse">Słucham polecenia…</span>
+        } @else {
+          @if (b.heard) { <div class="text-xs opacity-70">„{{ b.heard }}”</div> }
+          <div>{{ b.reply }}</div>
+        }
+      </div>
+    }
 
     @if (open()) {
       <div class="fixed z-40 right-4 bottom-22 sm:right-6 sm:bottom-24 w-[min(26rem,calc(100vw-2rem))] max-h-[75vh] flex flex-col rounded-2xl border border-slate-700 bg-slate-900/95 backdrop-blur shadow-2xl">
@@ -119,6 +138,19 @@ const ROOM_WORDS = [
             <label class="flex items-center gap-2 text-xs text-slate-400 cursor-pointer select-none">
               <input type="checkbox" [checked]="speak()" (change)="setSpeak($any($event.target).checked)" class="accent-cyan-500" /> Odpowiadaj głosem
             </label>
+
+            <div class="rounded-lg border border-slate-800 px-3 py-2 space-y-1">
+              <label class="flex items-center gap-2 text-sm text-slate-200 cursor-pointer select-none">
+                <input type="checkbox" [checked]="wake.enabled()" (change)="wake.setEnabled($any($event.target).checked)" class="accent-cyan-500" />
+                Słuchaj „hej dom” na tym urządzeniu
+              </label>
+              @if (wake.enabled()) {
+                <div class="text-xs" [class]="wake.state() === 'listening' ? 'text-emerald-300' : wake.state() === 'error' ? 'text-rose-300' : 'text-amber-300'">
+                  {{ wake.state() === 'listening' ? 'Słucham — powiedz „hej dom”, a potem polecenie.' : wake.state() === 'starting' ? 'Uruchamiam…' : '' }}{{ wake.message() ?? '' }}
+                </div>
+              }
+              <p class="text-[11px] text-slate-500">Działa, dopóki panel jest otwarty i widoczny — w telefonie aplikacja w tle albo przy zgaszonym ekranie nie ma dostępu do mikrofonu. Dźwięk rozpoznaje serwer w domu, nic nie jest nagrywane.</p>
+            </div>
 
             <details class="text-xs text-slate-400">
               <summary class="cursor-pointer hover:text-slate-200">Przykładowe polecenia</summary>
@@ -322,7 +354,22 @@ export class VoiceControl {
   setSpeak(v: boolean): void {
     this.speak.set(v);
     localStorage.setItem('voice.speak', v ? '1' : '0');
+    this.wake.setSpeak(v);
   }
+
+  // --- „hej dom” z mikrofonu tego urządzenia ---
+  readonly wake = inject(WakeListener);
+  /** Zegar dla dymka (znika po kilku sekundach). */
+  private readonly tickNow = signal(Date.now());
+  private readonly tickTimer = this.browser ? setInterval(() => this.tickNow.set(Date.now()), 1000) : null;
+  readonly wakeBubble = computed<{ kind: 'wake' } | { kind: 'result'; heard: string; reply: string; ok: boolean } | null>(() => {
+    const now = this.tickNow();
+    const w = this.wake.woke();
+    const r = this.wake.last();
+    if (w && now - w < 12_000 && (!r || r.at < w)) return { kind: 'wake' };
+    if (r && now - r.at < 8_000) return { kind: 'result', heard: r.heard, reply: r.reply, ok: r.ok };
+    return null;
+  });
 
   private async startListening(): Promise<void> {
     this.error.set(null);
@@ -619,28 +666,4 @@ export class VoiceControl {
       this.savingRooms.set(false);
     }
   }
-}
-
-/** Próbki z mikrofonu (Float32, np. 48 kHz) → PCM 16 bit 16 kHz mono. */
-export function toPcm16(chunks: Float32Array[], rate: number): Int16Array {
-  const total = chunks.reduce((n, c) => n + c.length, 0);
-  const all = new Float32Array(total);
-  let off = 0;
-  for (const c of chunks) {
-    all.set(c, off);
-    off += c.length;
-  }
-  const ratio = rate / TARGET_RATE;
-  const n = Math.floor(total / ratio);
-  const out = new Int16Array(n);
-  for (let i = 0; i < n; i++) {
-    // średnia z okna (prosty filtr antyaliasingowy)
-    const s = Math.floor(i * ratio);
-    const e = Math.min(total, Math.floor((i + 1) * ratio));
-    let sum = 0;
-    for (let j = s; j < e; j++) sum += all[j];
-    const v = e > s ? sum / (e - s) : all[s] ?? 0;
-    out[i] = Math.max(-32768, Math.min(32767, Math.round(v * 32767)));
-  }
-  return out;
 }

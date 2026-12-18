@@ -14,6 +14,7 @@ import { cctvRouter } from './backend/routes/cctv';
 import { announceRouter } from './backend/routes/announce';
 import { stormRouter, weatherAlertsRouter } from './backend/routes/weather-alerts';
 import { handleCctvSocket } from './backend/cctv/socket';
+import { handleVoiceSocket } from './backend/voice/socket';
 import { systemRouter } from './backend/routes/system';
 import { weatherRouter } from './backend/routes/weather';
 import { wifiRouter } from './backend/routes/wifi';
@@ -101,12 +102,23 @@ if (isMainModule(import.meta.url) && backend) {
 
   // Obraz z kamer: osobne gniazdo, żeby klatki nie szły do wszystkich kart z pulpitem
   const cctvWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  // Mikrofon przeglądarki / aplikacji dla „hej dom”: PCM w małych kawałkach
+  const voiceWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 
   server.on('upgrade', async (req, socket, head) => {
-    const known = req.url === '/ws' || req.url === '/ws/cctv';
+    const known = req.url === '/ws' || req.url === '/ws/cctv' || req.url === '/ws/voice';
     if (!known || !(await auth!.upgradeAllowed(req).catch(() => false))) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
       socket.destroy();
+      return;
+    }
+    if (req.url === '/ws/voice') {
+      voiceWss.handleUpgrade(req, socket, head, (ws) =>
+        handleVoiceSocket(ws, {
+          listener: backend.cameraListener,
+          synth: (text) => (backend.tts.available() ? backend.tts.synth(text, backend.announcer.settings().voice, false) : Promise.resolve(null)),
+        }),
+      );
       return;
     }
     if (req.url === '/ws/cctv') {
@@ -140,7 +152,7 @@ if (isMainModule(import.meta.url) && backend) {
     backend.stop();
     stopWeatherServices();
     // Otwarte podglądy kamer i pulpity mają liczniki czytające bazę — rozłączamy je od razu
-    for (const c of [...cctvWss.clients, ...wss.clients]) c.terminate();
+    for (const c of [...cctvWss.clients, ...voiceWss.clients, ...wss.clients]) c.terminate();
     // Bazę zamykamy dopiero, gdy nie ma już żadnego zapytania HTTP (keep-alive z przeglądarek)
     let finished = false;
     const finish = () => {

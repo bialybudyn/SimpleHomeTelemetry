@@ -1,0 +1,83 @@
+import { WebSocket } from 'ws';
+import type { BrowserListen, BrowserResult, CameraListener } from './camera-listener';
+
+/** Nic z mikrofonu przez tyle czasu = karta uśpiona albo zerwane połączenie. */
+const IDLE_MS = 30_000;
+
+export interface VoiceSocketDeps {
+  listener: CameraListener;
+  /** Odpowiedź głosem (MP3) — null, gdy syntezy mowy nie ma. */
+  synth: (text: string) => Promise<Buffer | null>;
+}
+
+/**
+ * Nasłuch „hej dom” z mikrofonu przeglądarki lub aplikacji (/ws/voice).
+ *
+ * Klient → serwer:
+ *  - JSON {"type":"start","name":"Telefon","speak":true} — otwiera nasłuch
+ *  - binarnie: PCM s16le 16 kHz mono (kawałki do 64 KB)
+ * Serwer → klient (JSON):
+ *  - {"type":"ready"} — słucham
+ *  - {"type":"wake"} — usłyszałem „hej dom”
+ *  - {"type":"result","heard","reply","ok","audio"?} — polecenie wykonane (audio: MP3 base64)
+ *  - {"type":"error","message"} — nasłuch nie działa (gniazdo zostaje zamknięte)
+ *
+ * Dźwięk nie jest zapisywany — idzie prosto do procesu rozpoznawania.
+ */
+export function handleVoiceSocket(ws: WebSocket, deps: VoiceSocketDeps): void {
+  let listen: BrowserListen | null = null;
+  let speak = false;
+  let lastAudio = Date.now();
+
+  const send = (o: Record<string, unknown>) => {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(o));
+  };
+  const fail = (message: string) => {
+    send({ type: 'error', message });
+    ws.close(1011, 'voice');
+  };
+  const result = async (r: BrowserResult) => {
+    const audio = speak && r.reply && !r.duplicate ? await deps.synth(r.reply).catch(() => null) : null;
+    send({ type: 'result', heard: r.heard, reply: r.reply, ok: r.ok, ...(audio ? { audio: audio.toString('base64') } : {}) });
+  };
+
+  const idle = setInterval(() => {
+    if (Date.now() - lastAudio > IDLE_MS) ws.close(1000, 'idle');
+  }, 5_000);
+  idle.unref?.();
+
+  ws.on('message', (data, isBinary) => {
+    if (isBinary) {
+      lastAudio = Date.now();
+      listen?.push(Buffer.isBuffer(data) ? data : Buffer.concat(data as Buffer[]));
+      return;
+    }
+    let msg: { type?: unknown; name?: unknown; speak?: unknown };
+    try {
+      msg = JSON.parse(data.toString());
+    } catch {
+      return;
+    }
+    if (msg.type === 'speak') speak = msg.speak === true;
+    if (msg.type !== 'start' || listen) return;
+    speak = msg.speak === true;
+    const name = typeof msg.name === 'string' && msg.name.trim() ? msg.name.trim().slice(0, 30) : 'Przeglądarka';
+    try {
+      listen = deps.listener.openBrowser(name, {
+        ready: () => send({ type: 'ready' }),
+        wake: () => send({ type: 'wake' }),
+        result: (r) => void result(r),
+        error: (m) => fail(m),
+      });
+      lastAudio = Date.now();
+    } catch (e) {
+      fail(e instanceof Error ? e.message : String(e));
+    }
+  });
+
+  ws.on('close', () => {
+    clearInterval(idle);
+    listen?.close();
+    listen = null;
+  });
+}

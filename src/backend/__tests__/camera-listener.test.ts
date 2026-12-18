@@ -271,3 +271,73 @@ describe('nasłuch „hej dom” w kamerze', () => {
     l.stop();
   });
 });
+
+describe('„hej dom” z mikrofonu przeglądarki', () => {
+  const events = () => {
+    const log: string[] = [];
+    return {
+      log,
+      on: {
+        ready: () => log.push('ready'),
+        wake: () => log.push('wake'),
+        result: (r: { heard: string; reply: string; ok: boolean; duplicate?: boolean }) => log.push(`result:${r.heard}|${r.reply}${r.duplicate ? '|dup' : ''}`),
+        error: (m: string) => log.push(`error:${m}`),
+      },
+    };
+  };
+
+  it('własny proces rozpoznawania: słownik, dźwięk dopiero po gotowości, polecenie z odpowiedzią', async () => {
+    const { l, procs, handle, say } = setup({ enabled: false, reply_tv: true });
+    const ev = events();
+    const s = l.openBrowser('Telefon', ev.on);
+    expect(procs).toHaveLength(1);
+    const w = procs[0].p;
+    s.push(Buffer.alloc(320)); // przed gotowością — odrzucone
+    expect(w.written).toHaveLength(0);
+    w.stdout.write('{"ready": true}\n');
+    await flush();
+    await flush();
+    expect(ev.log).toEqual(['ready']);
+    expect(Buffer.concat(w.written).subarray(0, 1).toString()).toBe('G');
+    w.written = [];
+    s.push(Buffer.alloc(321)); // nieparzysta długość — ucięta do pełnych próbek
+    const a = Buffer.concat(w.written);
+    expect(a.subarray(0, 1).toString()).toBe('A');
+    expect(a.readUInt32LE(1)).toBe(320);
+    w.stdout.write('{"wake": true}\n');
+    w.stdout.write('{"command": "hej dom zgaś światło w salonie", "free": ""}\n');
+    await flush();
+    await flush();
+    await flush();
+    expect(handle).toHaveBeenCalledWith('zgaś światło w salonie');
+    expect(ev.log).toEqual(['ready', 'wake', 'result:zgaś światło w salonie|OK: zgaś światło w salonie']);
+    expect(l.info().history[0]).toMatchObject({ camera: 'Telefon', heard: 'zgaś światło w salonie' });
+    // odpowiedź idzie do przeglądarki, nie na telewizor
+    expect(say).not.toHaveBeenCalled();
+    s.close();
+    expect(w.killed).toBe(true);
+  });
+
+  it('to samo zdanie z kamery i z przeglądarki wykonuje się raz; limit urządzeń', async () => {
+    const { l, procs, handle } = setup({ reply_tv: false });
+    l.start();
+    const ev = events();
+    const s = l.openBrowser('Przeglądarka', ev.on);
+    const cam = procs[0].p;
+    const br = procs[1].p;
+    cam.stdout.write('{"command": "hej dom zgaś światło w salonie", "free": ""}\n');
+    await flush();
+    br.stdout.write('{"command": "hej dom zgaś światło salonie", "free": ""}\n');
+    await flush();
+    await flush();
+    expect(handle).toHaveBeenCalledTimes(1);
+    expect(ev.log.at(-1)).toMatch(/\|dup$/);
+    const more = [l.openBrowser('a', events().on), l.openBrowser('b', events().on)];
+    expect(() => l.openBrowser('c', events().on)).toThrow(/najwyżej 3/);
+    more[0].close();
+    expect(() => l.openBrowser('c', events().on).close()).not.toThrow();
+    s.close();
+    more[1].close();
+    l.stop();
+  });
+});
