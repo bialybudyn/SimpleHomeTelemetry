@@ -29,6 +29,9 @@ import { fetchPointWeather } from './weather/grid';
 import { WeatherAlerts, alertSentence, alertsSummary } from './weather/alerts';
 import { StormWatch } from './weather/storm';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { SnapshotStore } from './cctv/snapshot-store';
+import { ArmService } from './arm';
 import { AccountStore } from './accounts';
 import { SpeechRecognizer } from './voice/stt';
 import { CAMERA_LISTEN_KEY, CameraListener, loadCameraListen } from './voice/camera-listener';
@@ -54,6 +57,8 @@ export interface Backend {
   inverter: InverterService;
   cctv: CctvService;
   motionSnapshots: MotionSnapshots;
+  snapshotStore: SnapshotStore;
+  arm: ArmService;
   personAlarms: PersonAlarms;
   motionTracker: MotionTracker;
   recorder: Recorder;
@@ -82,7 +87,7 @@ export interface MqttSettings {
   topic?: string;
 }
 
-export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchOutdoor?: OutdoorFetcher; recordingsDir?: string } = {}): Backend {
+export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchOutdoor?: OutdoorFetcher; recordingsDir?: string; snapshotsDir?: string } = {}): Backend {
   const db = new Db(dbPath);
   const accounts = new AccountStore(db);
   const events = new EventBus();
@@ -118,7 +123,8 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     // Trasy kamer, które jeździły przed restartem, ruszają dalej
     cctv.ptz.resumeTours((id) => cctv.cameras().some((c) => c.id === id && c.ptz));
   }, 5000).unref();
-  const motionSnapshots = new MotionSnapshots(events, registry, (id) => cctv.snapshot(id));
+  const snapshotStore = new SnapshotStore(db, opts.snapshotsDir ?? (dbPath === ':memory:' ? join(tmpdir(), `simplehome-snaps-${process.pid}`) : join(config.dataDir, 'snapshots')));
+  const motionSnapshots = new MotionSnapshots(events, registry, (id) => cctv.snapshot(id), Date.now, snapshotStore);
   const recorder = new Recorder(db, cctv, events, registry, {
     dir: opts.recordingsDir ?? join(config.dataDir, 'recordings'),
     ffmpegPath: config.ffmpegPath,
@@ -136,6 +142,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     location: () => scheduleLocation(db),
     alsoWanted: (c) => c.track_mode === 'camera' && !c.track_motion && cctv.ptz.tourRunning(c.id),
   });
+  personAlarms.onSnapshot = (id, jpeg) => snapshotStore.add(id, 'person', 'Kamera wykryła osobę', jpeg);
   const motionTracker = new MotionTracker(cctv);
   const castMedia = new MediaServer(config.castMediaPort);
   const tts = new Tts({ piperPath: config.piperPath, voicesDir: config.piperVoices, ffmpegPath: config.ffmpegPath });
@@ -156,6 +163,18 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   // Ostrzeżenia IMGW dla powiatu domu: powiadomienie, komunikat na TV, automatyzacje
   const weatherAlerts = new WeatherAlerts(db);
   rules.warningsText = () => alertsSummary(weatherAlerts.active());
+  // Uzbrojenie domu: automatyzacje „tylko gdy uzbrojony”, wyzwalacz i akcja „uzbrój / rozbrój”
+  const arm = new ArmService(db, events);
+  rules.isArmed = () => arm.armed();
+  rules.setArmed = (armed, by) => {
+    arm.set(armed, by);
+    return armed ? 'dom uzbrojony' : 'dom rozbrojony';
+  };
+  arm.onChange((s) => {
+    notifier.system('arm', 'info', s.armed ? 'Dom uzbrojony' : 'Dom rozbrojony', `${s.armed ? 'Uzbroił' : 'Rozbroił'}: ${s.by ?? 'panel'}.`);
+    rules.onArm(s.armed);
+  });
+  rules.cctvAlarm = (act) => cctv.cameraAlarm(act.cameraId, act.on);
   // Zdjęcie po obrocie: czekamy na szacowany dojazd kamery (+ zapas na opóźnienie obrazu)
   rules.ptzSnapshot = async (cameraId, label) => {
     const detected = Date.now();
@@ -201,6 +220,8 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   const voice = new VoiceService({
     devices: () => registry.all(),
     roomList: () => rooms.list(),
+    floors: () => rooms.floors(),
+    arm,
     send: async (dev, command) => {
       const driver = registry.driverFor(dev);
       if (!driver) return { success: false, message: 'brak sterownika' };
@@ -294,6 +315,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       setLight: (id, on) => cctv.sonoffSetLight(id, on),
     },
   });
+  rules.floorPower = (act) => voice.floorPower(act.floor, act.on, act.what);
 
   let maintenance: ReturnType<typeof setInterval> | null = null;
   let scheduleTimer: ReturnType<typeof setInterval> | null = null;
@@ -306,7 +328,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     isActive: (cam) => cctv.isActive(cam),
     sttAvailable: () => stt.available(),
     grammar: () => voice.grammar(),
-    handle: (text) => voice.handle(text, { spoken: true }),
+    handle: (text, source) => voice.handle(text, { spoken: true, source }),
     say: async (text, exclude) => {
       // Bez telewizora, którego dotyczyło polecenie (komunikat włączyłby go z powrotem)
       const targets = announcer.settings().targets.filter((id) => !exclude.includes(id));
@@ -334,6 +356,8 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     inverter,
     cctv,
     motionSnapshots,
+    snapshotStore,
+    arm,
     personAlarms,
     motionTracker,
     recorder,
@@ -366,6 +390,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       switchLinks.start();
       sensorFeeds.start();
       motionSnapshots.start();
+      snapshotStore.start();
       personAlarms.start();
       motionTracker.start();
       recorder.start();
@@ -396,6 +421,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       switchLinks.stop();
       sensorFeeds.stop();
       motionSnapshots.stop();
+      snapshotStore.stop();
       personAlarms.stop();
       motionTracker.stop();
       recorder.stop();

@@ -604,6 +604,25 @@ export class CctvService {
     return client;
   }
 
+  /**
+   * Alarm dźwiękowy kamery (akcja automatyzacji): Sonoff — odstraszanie (syrena/światło przy wykryciu
+   * ruchu albo człowieka) włączone/wyłączone; Hanwha — wyjście alarmowe (przekaźnik syreny).
+   */
+  async cameraAlarm(id: string, on: boolean): Promise<string> {
+    const cam = this.find(id);
+    if (!cam) throw new CctvValidationError('Nie ma takiej kamery.');
+    if (cam.sonoff_password) {
+      await this.wrapSonoff(() => this.sonoffClient(cam).apply({ section: 'alarm', enableAlarm: on }));
+      return `${cam.name}: odstraszanie ${on ? 'włączone' : 'wyłączone'}`;
+    }
+    const client = this.vendorClient(cam);
+    if (client?.alarmOutput) {
+      await this.wrapSonoff(() => client.alarmOutput!(on));
+      return `${cam.name}: wyjście alarmowe ${on ? 'włączone' : 'wyłączone'}`;
+    }
+    throw new CctvValidationError(`${cam.name}: ta kamera nie ma alarmu dźwiękowego.`);
+  }
+
   async vendorState(id: string): Promise<VendorCamState> {
     return this.wrapSonoff(() => this.vendorCam(id).state());
   }

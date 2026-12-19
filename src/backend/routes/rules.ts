@@ -29,6 +29,8 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
     if (![1, 2, 3].includes(Number(trigger?.['minLevel']))) return { ok: false, error: 'Wybierz stopień ostrzeżenia (1–3).' };
     trigger!['minLevel'] = Number(trigger!['minLevel']);
     trigger!['match'] = String(trigger?.['match'] ?? '').trim().slice(0, 40);
+  } else if (kind === 'arm') {
+    trigger!['armed'] = trigger?.['armed'] === true;
   } else if (kind === 'sun') {
     if (trigger?.['event'] !== 'sunrise' && trigger?.['event'] !== 'sunset') return { ok: false, error: 'Nieprawidłowe zdarzenie słoneczne.' };
   } else {
@@ -55,6 +57,19 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
     else delete act['returnAfterSec'];
     if (act['op'] === 'preset' && act['snapshot'] === true) act['snapshot'] = true;
     else delete act['snapshot'];
+  }
+  for (const act of actions as Record<string, unknown>[]) {
+    if (act?.['kind'] === 'arm') act['armed'] = act['armed'] === true;
+    if (act?.['kind'] === 'floor_power') {
+      if (typeof act['floor'] !== 'string' || !act['floor'].trim()) return { ok: false, error: 'Wybierz piętro w akcji.' };
+      act['floor'] = act['floor'].trim().slice(0, 30);
+      act['on'] = act['on'] === true;
+      act['what'] = act['what'] === 'all' ? 'all' : 'lights';
+    }
+    if (act?.['kind'] === 'cctv_alarm') {
+      if (typeof act['cameraId'] !== 'string' || !act['cameraId']) return { ok: false, error: 'Wybierz kamerę w akcji alarmu.' };
+      act['on'] = act['on'] === true;
+    }
   }
   let active: Automation['active'];
   const aw = b['active'] as Record<string, unknown> | undefined;
@@ -84,6 +99,7 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
     actions: actions as Automation['actions'],
     active,
     cooldownSec: typeof b['cooldownSec'] === 'number' ? b['cooldownSec'] : undefined,
+    armedOnly: b['armedOnly'] === true ? true : undefined,
     room: typeof b['room'] === 'string' && b['room'].trim() ? b['room'].trim().replace(/\s+/g, ' ').slice(0, 40) : null,
     lastRun: null,
     lastResult: null,

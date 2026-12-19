@@ -2,6 +2,9 @@ import type { Db } from './db';
 import type { DeviceRegistry } from './registry';
 import type { Automation } from '../app/models/automation.models';
 import { tokens, wordMatch } from './voice/parse';
+import { MAX_FLOORS, MAX_FLOOR_LEN, type Floor } from '../app/models/floors.models';
+
+export const FLOORS_KEY = 'floors';
 
 /**
  * Pomieszczenia domu: jedna lista (Ustawienia → Pomieszczenia), do której przypisuje się urządzenia,
@@ -104,8 +107,59 @@ export class RoomsService {
         automations++;
       }
     }
+    // piętra (zapisane przed zmianą listy): przemianowane pomieszczenia idą za nazwą, usunięte znikają
+    const oldFloors = this.floors();
     this.db.setSetting(ROOMS_KEY, rooms);
+    this.db.setSetting(FLOORS_KEY, oldFloors.map((f) => ({ name: f.name, rooms: f.rooms.map((r) => resolve(r)).filter((r): r is string => !!r) })));
     return { rooms, devices, automations };
+  }
+
+  /** Piętra z pomieszczeniami (tylko pomieszczenia z listy; każde najwyżej na jednym piętrze). */
+  floors(): Floor[] {
+    const stored = this.db.getSetting<Floor[] | null>(FLOORS_KEY, null);
+    if (!Array.isArray(stored)) return [];
+    const rooms = this.list();
+    const used = new Set<string>();
+    return stored
+      .filter((f) => f && typeof f.name === 'string' && f.name.trim())
+      .map((f) => ({
+        name: f.name,
+        rooms: (Array.isArray(f.rooms) ? f.rooms : [])
+          .map((r) => rooms.find((x) => typeof r === 'string' && key(x) === key(r)))
+          .filter((r): r is string => !!r && !used.has(key(r)) && !!used.add(key(r))),
+      }));
+  }
+
+  /** Zapis pięter: [{ name, rooms }] w kolejności wyświetlania. */
+  saveFloors(input: unknown): Floor[] {
+    if (!Array.isArray(input)) throw new RoomError('Brak listy pięter.');
+    if (input.length > MAX_FLOORS) throw new RoomError(`Najwyżej ${MAX_FLOORS} pięter.`);
+    const rooms = this.list();
+    const out: Floor[] = [];
+    const used = new Set<string>();
+    for (const f of input as Record<string, unknown>[]) {
+      const name = typeof f?.['name'] === 'string' ? f['name'].trim().replace(/\s+/g, ' ') : '';
+      if (!name) continue;
+      if (name.length > MAX_FLOOR_LEN) throw new RoomError(`Nazwa piętra: maks. ${MAX_FLOOR_LEN} znaków.`);
+      if (out.some((x) => key(x.name) === key(name))) throw new RoomError(`Piętro „${name}” jest na liście dwa razy.`);
+      const fr: string[] = [];
+      for (const r of Array.isArray(f['rooms']) ? (f['rooms'] as unknown[]) : []) {
+        const hit = rooms.find((x) => typeof r === 'string' && key(x) === key(r));
+        if (!hit) continue;
+        if (used.has(key(hit))) throw new RoomError(`Pomieszczenie „${hit}” jest na dwóch piętrach.`);
+        used.add(key(hit));
+        fr.push(hit);
+      }
+      out.push({ name, rooms: fr });
+    }
+    this.db.setSetting(FLOORS_KEY, out);
+    return out;
+  }
+
+  /** Piętro pomieszczenia (null — bez piętra). */
+  floorOf(room: string | null | undefined): string | null {
+    if (!room) return null;
+    return this.floors().find((f) => f.rooms.some((r) => key(r) === key(room)))?.name ?? null;
   }
 
   /**

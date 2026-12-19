@@ -25,6 +25,8 @@ export type AutomationTrigger =
   | { kind: 'weather_warning'; minLevel: 1 | 2 | 3; match?: string }
   /** Burza w pobliżu: wyładowanie w promieniu alarmu burzowego (raz na burzę). */
   | { kind: 'storm_near' }
+  /** Uzbrojenie (armed: true) albo rozbrojenie domu — z Pulpitu, głosem albo z innej automatyzacji. */
+  | { kind: 'arm'; armed: boolean }
   /** Ruch albo otwarcie na którymkolwiek z czujników (brak ruchu → ruch, zamknięte → otwarte). */
   | { kind: 'motion'; deviceIds: string[] };
 
@@ -95,6 +97,15 @@ export type AutomationAction = (
   | { kind: 'cctv_ptz'; cameraId: string; op: PtzActionOp; target?: string; returnAfterSec?: number; snapshot?: boolean }
   /** Komunikat głosowy na telewizorach (Chromecast); brak targets = telewizory z ustawień komunikatów. */
   | { kind: 'announce'; text: string; targets?: string[] }
+  /** Uzbrój / rozbrój dom (np. przyciskiem przy drzwiach). */
+  | { kind: 'arm'; armed: boolean }
+  /**
+   * Alarm dźwiękowy kamery. Sonoff: włącza/wyłącza odstraszanie (syrena i światło, gdy kamera sama
+   * wykryje ruch albo człowieka). Hanwha: przekaźnik wyjścia alarmowego (podłączona syrena).
+   */
+  | { kind: 'cctv_alarm'; cameraId: string; on: boolean }
+  /** Całe piętro (Ustawienia → Pomieszczenia → Piętra): światła albo wszystkie urządzenia (bez pieca i styczników). */
+  | { kind: 'floor_power'; floor: string; on: boolean; what: 'lights' | 'all' }
 ) & { delaySec?: number };
 
 /** Najdłuższe opóźnienie akcji (s) — doba. */
@@ -134,6 +145,8 @@ export interface Automation {
   cooldownSec?: number;
   /** Pomieszczenie (Ustawienia → Pomieszczenia): grupowanie i głos („uruchom scenę w salonie”). */
   room?: string | null;
+  /** Działa tylko, gdy dom jest uzbrojony (przycisk „Uzbrój alarm” na Pulpicie albo głosem). */
+  armedOnly?: boolean;
   /** Ustawiane przez silnik po uruchomieniu. */
   lastRun?: string | null;
   lastResult?: string | null;

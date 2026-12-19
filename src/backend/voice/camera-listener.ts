@@ -343,7 +343,8 @@ export interface CameraListenerDeps {
   isActive: (cam: CameraConfig) => boolean;
   sttAvailable: () => boolean;
   grammar: () => Promise<string[]>;
-  handle: (text: string) => Promise<VoiceReply>;
+  /** source: skąd polecenie — mikrofon kamery (słyszy każdy) albo zalogowana przeglądarka/telefon. */
+  handle: (text: string, source?: 'camera' | 'browser') => Promise<VoiceReply>;
   /** `exclude`: urządzenia, których dotyczyło polecenie — „wyłącz telewizor” nie może go budzić komunikatem. */
   say: (text: string, exclude: string[]) => Promise<unknown>;
   python: string;
@@ -787,7 +788,7 @@ export class CameraListener {
     }
     this.recent.push({ at: now, camera: source, heard });
     this.busy = this.busy
-      .then(() => this.onCommand(name, heard, tv))
+      .then(() => this.onCommand(name, heard, tv, source.startsWith('browser:') ? 'browser' : 'camera'))
       .then((r) => done?.({ heard, reply: r.reply, ok: r.ok }))
       .catch(() => undefined);
   }
@@ -862,12 +863,12 @@ export class CameraListener {
     };
   }
 
-  private async onCommand(camera: string, heard: string, tv = true): Promise<VoiceReply> {
+  private async onCommand(camera: string, heard: string, tv = true, source: 'camera' | 'browser' = 'camera'): Promise<VoiceReply> {
     // Długi ciąg słów to rozmowa albo telewizor w tle, nie polecenie — nie zgadujemy, co z niego wykonać
     const words = heard.split(/\s+/).filter(Boolean).length;
     const r = words > MAX_COMMAND_WORDS && !/przypomn/.test(heard)
       ? { ok: false, reply: 'Usłyszałem za dużo słów naraz — pewnie rozmowę w tle. Powtórz samo polecenie.', intent: 'unknown' as const, devices: [] }
-      : await this.deps.handle(heard.slice(0, 300)).catch(
+      : await this.deps.handle(heard.slice(0, 300), source).catch(
       (e: unknown): VoiceReply => ({ ok: false, reply: `Nie udało się: ${e instanceof Error ? e.message : String(e)}`, intent: 'unknown', devices: [] }),
     );
     this.history = [{ at: this.now(), camera, heard, reply: r.reply, ok: r.ok }, ...this.history].slice(0, HISTORY);

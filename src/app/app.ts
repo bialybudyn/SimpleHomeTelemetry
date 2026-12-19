@@ -11,6 +11,7 @@ import { isPlatformBrowser } from '@angular/common';
 import { Icon } from './utils/icon';
 import { CdkDragDrop, CdkDropList, CdkDrag, CdkDragHandle, moveItemInArray } from '@angular/cdk/drag-drop';
 import { Telemetry } from './services/telemetry';
+import { Rooms } from './services/rooms';
 import { AppRefresh } from './services/app-refresh';
 import { Weather } from './services/weather';
 import { Device, DeviceCategory } from './models/telemetry.models';
@@ -26,6 +27,7 @@ import { CctvView } from './components/cctv-view/cctv-view';
 import { WeatherWidget } from './components/weather-widget/weather-widget';
 import { VoiceControl } from './components/voice-control/voice-control';
 import { HeatingTiles } from './components/heating-modal/heating-tiles';
+import { ArmToggle } from './components/arm-toggle/arm-toggle';
 import { DeviceSearch, normalizeSearch } from './services/device-search';
 import { DeviceConfigModal } from './components/device-config-modal/device-config-modal';
 import { AutomationsView } from './components/automations-view/automations-view';
@@ -43,6 +45,19 @@ interface ZigbeeGroupDef {
   label: string;
   icon: string;
   color: string;
+}
+
+/** Sekcja Pulpitu: typ urządzeń albo pomieszczenie (wtedy z piętrem). */
+interface DashGroup {
+  key: string;
+  label: string;
+  icon: string;
+  color: string;
+  devices: Device[];
+  /** Piętro pomieszczenia (tryb „wg pomieszczeń”); null = bez piętra. */
+  floor?: string | null;
+  /** Pierwsza sekcja piętra — nad nią nagłówek piętra. */
+  floorStart?: boolean;
 }
 
 @Component({
@@ -64,6 +79,7 @@ interface ZigbeeGroupDef {
     CctvView,
     WeatherWidget,
     HeatingTiles,
+    ArmToggle,
     DeviceConfigModal,
     AutomationsView,
     MotionCameraPopups,
@@ -84,6 +100,7 @@ export class App {
   constructor() {
     // Ekrany na ścianie same przeładują się po aktualizacji serwera
     inject(AppRefresh).start();
+    void this.roomsSvc.load();
   }
 
   // Stan modala / rozwinięcia szczegółów ostrzeżenia meteorologicznego
@@ -434,8 +451,81 @@ export class App {
       .filter((g) => g.devices.length > 0);
   });
 
+  // --- Pulpit wg pomieszczeń (i pięter) ---
+  readonly roomsSvc = inject(Rooms);
+  /** Grupowanie kafelków: wg rodzaju (domyślnie) albo wg pomieszczeń i pięter — zapamiętane w przeglądarce. */
+  readonly dashGroupBy = signal<'type' | 'room'>(this.loadJson<'type' | 'room'>('dash_group_by', 'type') === 'room' ? 'room' : 'type');
+  /** Wybrane piętro w trybie pomieszczeń: 'all', nazwa piętra albo '' (bez piętra). */
+  readonly selectedFloor = signal<string>('all');
+
+  setGroupBy(mode: 'type' | 'room'): void {
+    this.dashGroupBy.set(mode);
+    this.saveJson('dash_group_by', mode);
+    if (mode === 'room') void this.roomsSvc.load();
+  }
+
+  /** Wszystkie urządzenia (Zigbee i Wi-Fi, bez telewizorów) w sekcjach pomieszczeń, piętro po piętrze. */
+  readonly roomGroups = computed<DashGroup[]>(() => {
+    const devs = [...this.sortedZigbeeDevices(), ...this.sortedWifiDevices()].filter((d) => this.deviceSearch.matches(d));
+    const floors = this.roomsSvc.floors();
+    const rooms = this.roomsSvc.list();
+    const k = (s: string) => s.toLocaleLowerCase('pl-PL');
+    const byRoom = new Map<string, Device[]>();
+    const none: Device[] = [];
+    for (const d of devs) {
+      const r = d.room ? (rooms.find((x) => k(x) === k(d.room!)) ?? d.room) : null;
+      if (!r) none.push(d);
+      else byRoom.set(r, [...(byRoom.get(r) ?? []), d]);
+    }
+    const sortModes = this.zigbeeGroupSort();
+    const make = (room: string, floor: string | null): DashGroup => {
+      let devices = byRoom.get(room) ?? [];
+      const mode = sortModes['room:' + room] || 'manual';
+      if (mode !== 'manual') devices = [...devices].sort((a, b) => (mode === 'asc' ? 1 : -1) * a.friendly_name.localeCompare(b.friendly_name, 'pl'));
+      return { key: 'room:' + room, label: room, icon: 'meeting_room', color: '#22d3ee', devices, floor };
+    };
+    const out: DashGroup[] = [];
+    const done = new Set<string>();
+    for (const f of floors) {
+      let first = true;
+      for (const r of f.rooms) {
+        done.add(r);
+        if (!byRoom.has(r)) continue;
+        out.push({ ...make(r, f.name), floorStart: first });
+        first = false;
+      }
+    }
+    let first = true;
+    for (const r of [...rooms, ...[...byRoom.keys()].filter((x) => !rooms.includes(x))]) {
+      if (done.has(r) || !byRoom.has(r)) continue;
+      done.add(r);
+      out.push({ ...make(r, null), floorStart: floors.length > 0 && first });
+      first = false;
+    }
+    if (none.length) out.push({ key: 'room:', label: 'Bez pomieszczenia', icon: 'help_outline', color: '#94a3b8', devices: none, floor: null, floorStart: floors.length > 0 && first });
+    return out;
+  });
+
+  /** Piętra z urządzeniami (przyciski nad sekcjami w trybie pomieszczeń). */
+  readonly floorChips = computed(() => {
+    const groups = this.roomGroups();
+    const chips = this.roomsSvc.floors()
+      .map((f) => ({ key: f.name, label: f.name, count: groups.filter((g) => g.floor === f.name).reduce((n, g) => n + g.devices.length, 0) }))
+      .filter((c) => c.count > 0);
+    const rest = groups.filter((g) => !g.floor).reduce((n, g) => n + g.devices.length, 0);
+    if (chips.length && rest) chips.push({ key: '', label: 'Bez piętra', count: rest });
+    return chips;
+  });
+
   /** Które grupy pokazać: wszystkie (segregacja na sekcje) albo tylko wybrana podzakładka. */
-  readonly visibleZigbeeGroups = computed(() => {
+  readonly visibleZigbeeGroups = computed<DashGroup[]>(() => {
+    if (this.dashGroupBy() === 'room') {
+      const fl = this.selectedFloor();
+      const groups = this.roomGroups();
+      if (fl === 'all' || this.deviceSearch.active()) return groups;
+      const match = groups.filter((g) => (g.floor ?? '') === fl);
+      return match.length ? match.map((g, i) => ({ ...g, floorStart: i === 0 })) : groups;
+    }
     const f = this.selectedZigbeeFilter();
     const groups = this.zigbeeGroups();
     if (f === 'all' || this.deviceSearch.active()) return groups; // szukajka przeszukuje wszystkie typy

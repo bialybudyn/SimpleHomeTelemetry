@@ -553,6 +553,9 @@
       </div>
     }
 
+    <!-- UZBROJENIE DOMU -->
+    <app-arm-toggle class="block mb-6" />
+
     <!-- WIDŻET POGODY IMGW DLA WYBRANEJ ULUBIONEJ LOKALIZACJI -->
     <div class="mb-6">
       <app-weather-widget (navigateToWeatherTab)="setTab('weather')"></app-weather-widget>
@@ -583,7 +586,7 @@
           <div>
             <h2 class="text-xl font-bold tracking-tight text-white flex items-center gap-2">
               <mat-icon class="text-cyan-400 !w-5 !h-5 text-xl">router</mat-icon>
-              <span>Pulpit Urządzeń Zigbee</span>
+              <span>{{ dashGroupBy() === 'room' ? 'Pulpit urządzeń — pomieszczenia' : 'Pulpit Urządzeń Zigbee' }}</span>
               @if (telemetry.alertCount() > 0) {
                 <span class="px-2 py-0.5 text-xs rounded-full bg-rose-950/80 border border-rose-800 text-rose-300 font-normal">
                   Wymaga uwagi: {{ telemetry.alertCount() }}
@@ -654,6 +657,34 @@
         <!-- Podzakładki (typy) urządzeń Zigbee: wstępna segregacja wg rodzaju -->
         @if (allZigbeeDevices().length > 0) {
           <div class="flex flex-wrap items-center gap-2 mb-6">
+            <!-- Grupowanie: wg rodzaju albo wg pomieszczeń (i pięter) -->
+            <div class="flex items-center p-0.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold mr-1" role="group" aria-label="Grupowanie kafelków">
+              <button (click)="setGroupBy('type')" class="px-2.5 py-1 rounded-lg cursor-pointer flex items-center gap-1"
+                [class.bg-slate-800]="dashGroupBy() === 'type'" [class.text-white]="dashGroupBy() === 'type'" [class.text-slate-400]="dashGroupBy() !== 'type'">
+                <mat-icon class="text-xs !w-3.5 !h-3.5">category</mat-icon>Rodzaj
+              </button>
+              <button (click)="setGroupBy('room')" class="px-2.5 py-1 rounded-lg cursor-pointer flex items-center gap-1"
+                [class.bg-slate-800]="dashGroupBy() === 'room'" [class.text-white]="dashGroupBy() === 'room'" [class.text-slate-400]="dashGroupBy() !== 'room'"
+                title="Wszystkie urządzenia (Zigbee i Wi-Fi) pogrupowane po pomieszczeniach i piętrach (Ustawienia → Pomieszczenia)">
+                <mat-icon class="text-xs !w-3.5 !h-3.5">meeting_room</mat-icon>Pomieszczenia
+              </button>
+            </div>
+            @if (dashGroupBy() === 'room') {
+              @if (floorChips().length) {
+                <button (click)="selectedFloor.set('all')" class="px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer border"
+                  [class.bg-slate-800]="selectedFloor() === 'all'" [class.text-white]="selectedFloor() === 'all'" [class.border-slate-700]="selectedFloor() === 'all'"
+                  [class.text-slate-400]="selectedFloor() !== 'all'" [class.border-transparent]="selectedFloor() !== 'all'">Cały dom</button>
+                @for (f of floorChips(); track f.key) {
+                  <button (click)="selectedFloor.set(f.key)" class="px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer border flex items-center gap-1"
+                    [class.bg-cyan-950]="selectedFloor() === f.key" [class.text-cyan-200]="selectedFloor() === f.key" [class.border-cyan-800]="selectedFloor() === f.key"
+                    [class.text-slate-400]="selectedFloor() !== f.key" [class.border-transparent]="selectedFloor() !== f.key">
+                    <mat-icon class="text-xs !w-3.5 !h-3.5">layers</mat-icon>{{ f.label }} ({{ f.count }})
+                  </button>
+                }
+              } @else {
+                <span class="text-[11px] text-slate-500">Piętra dodasz w Ustawieniach → Pomieszczenia.</span>
+              }
+            } @else {
             <button
               (click)="setZigbeeFilter('all')"
               class="px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer border"
@@ -680,10 +711,18 @@
                 <span>{{ g.label }} ({{ g.devices.length }})</span>
               </button>
             }
+            }
           </div>
 
           <!-- Sekcje per typ urządzenia (segregacja) z Drag & Drop wewnątrz grupy -->
           @for (group of visibleZigbeeGroups(); track group.key) {
+            @if (dashGroupBy() === 'room' && group.floorStart) {
+              <div class="flex items-center gap-2 mb-4 mt-2">
+                <mat-icon class="text-base !w-5 !h-5 text-cyan-400">layers</mat-icon>
+                <h3 class="text-base font-bold text-white">{{ group.floor ?? 'Bez piętra' }}</h3>
+                <div class="flex-1 h-px bg-cyan-900/60"></div>
+              </div>
+            }
             <div class="mb-8">
               <div class="flex items-center gap-2 mb-3">
                 <!-- Nagłówek klikalny: zwijanie / rozwijanie sekcji typu -->
@@ -728,12 +767,12 @@
                     <div
                       cdkDrag
                       [cdkDragData]="device"
-                      [cdkDragDisabled]="groupSortMode(group.key) !== 'manual'"
+                      [cdkDragDisabled]="groupSortMode(group.key) !== 'manual' || dashGroupBy() === 'room'"
                       [attr.id]="'dev-' + device.ieee_address"
                       class="group/card relative rounded-2xl transition-all scroll-mt-24"
                     >
                       <!-- Uchwyt drag'n'drop (tylko w trybie ręcznym) -->
-                      @if (groupSortMode(group.key) === 'manual') {
+                      @if (groupSortMode(group.key) === 'manual' && dashGroupBy() !== 'room') {
                         <div
                           cdkDragHandle
                           class="absolute top-3.5 right-3.5 z-20 p-1 rounded-md bg-slate-950/90 hover:bg-slate-800 text-slate-500 hover:text-cyan-400 cursor-grab active:cursor-grabbing border border-slate-800 transition-all opacity-0 group-hover/card:opacity-100 shadow-md"
@@ -829,7 +868,12 @@
       }
     </div>
 
-    <!-- 2. PULPIT URZĄDZEŃ WI-FI -->
+    <!-- 2. PULPIT URZĄDZEŃ WI-FI (w trybie pomieszczeń urządzenia Wi-Fi są w sekcjach pomieszczeń) -->
+    @if (dashGroupBy() === 'room') {
+      <div class="border-t border-slate-800/80 pt-8 mb-10">
+        <app-tv-section (cardClicked)="openAnalytics($event)" (renameRequested)="openRenameDialog($event)" />
+      </div>
+    } @else {
     <div class="border-t border-slate-800/80 pt-8 mb-10">
       <!-- Nagłówek Pulpitu Wi-Fi z możliwością zwijania -->
       <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-5">
@@ -1079,6 +1123,7 @@
         <app-tv-section (cardClicked)="openAnalytics($event)" (renameRequested)="openRenameDialog($event)" />
       }
     </div>
+    }
 
   }
 

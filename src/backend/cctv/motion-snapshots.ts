@@ -1,7 +1,8 @@
 import type { EventBus } from '../events';
 import type { DeviceRegistry } from '../registry';
 import type { CctvService } from './service';
-import { cameraSensorActive, type Device, type MotionSnapshotInfo } from '../../app/models/telemetry.models';
+import { cameraSensorActive, isOpenSensor, type Device, type MotionSnapshotInfo } from '../../app/models/telemetry.models';
+import type { SnapshotStore } from './snapshot-store';
 
 export type { MotionSnapshotInfo };
 
@@ -29,6 +30,8 @@ export class MotionSnapshots {
     private readonly registry: DeviceRegistry,
     private readonly capture: Capture,
     private readonly now: () => number = Date.now,
+    /** Rejestr zdjęć z 48 h (każdy zrzut trafia też tam). */
+    private readonly store: SnapshotStore | null = null,
   ) {}
 
   start(): void {
@@ -75,7 +78,7 @@ export class MotionSnapshots {
     const started = this.now();
     if (this.pending.has(cameraId)) return;
     if (started - (this.lastStart.get(cameraId) ?? 0) < MIN_INTERVAL_MS) return;
-    await this.shoot(cameraId, d.ieee_address, d.friendly_name, started);
+    await this.shoot(cameraId, d.ieee_address, d.friendly_name, started, isOpenSensor(d) ? `${d.friendly_name}: otwarcie` : `${d.friendly_name}: ruch`);
   }
 
   /**
@@ -86,10 +89,10 @@ export class MotionSnapshots {
   async takeNow(cameraId: string, label: string, detectedAt: number): Promise<string> {
     // trwa zrzut z chwili wykrycia — czekamy na niego, żeby nie nadpisał późniejszej klatki
     for (let i = 0; i < 40 && this.pending.has(cameraId); i++) await new Promise((r) => setTimeout(r, 250));
-    return this.shoot(cameraId, '', label, detectedAt);
+    return this.shoot(cameraId, '', label, detectedAt, label, 'automation');
   }
 
-  private async shoot(cameraId: string, ieee: string, name: string, started: number): Promise<string> {
+  private async shoot(cameraId: string, ieee: string, name: string, started: number, logLabel = name, kind: 'motion' | 'automation' = 'motion'): Promise<string> {
     this.pending.add(cameraId);
     this.lastStart.set(cameraId, this.now());
     try {
@@ -111,6 +114,7 @@ export class MotionSnapshots {
         jpeg: res.frame,
       };
       this.shots.set(cameraId, shot);
+      this.store?.add(cameraId, kind, logLabel, res.frame, captured);
       const { jpeg: _jpeg, ...info } = shot;
       this.events.broadcast({ type: 'motion_snapshot', snapshot: info });
       return 'zdjęcie zrobione';

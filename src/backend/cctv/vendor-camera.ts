@@ -21,6 +21,8 @@ export interface VendorCamera {
   state(): Promise<VendorCamState>;
   apply(patch: VendorPatch): Promise<void>;
   action(action: VendorAction, now?: Date): Promise<void>;
+  /** Wyjście alarmowe (przekaźnik, np. podłączona syrena); brak = kamera go nie ma. */
+  alarmOutput?(on: boolean): Promise<void>;
   /** Strumień zdarzeń: działa do przerwania (signal) albo zerwania połączenia (wtedy kończy się błędem). */
   events(signal: AbortSignal, onDetect: (kind: VendorDetection) => void): Promise<void>;
 }
@@ -596,6 +598,11 @@ export class HanwhaCamera extends BaseCamera implements VendorCamera {
         return;
       }
     }
+  }
+
+  /** Przekaźnik wyjścia alarmowego 1 (SUNAPI io.cgi): On trzyma do Off (tryb ręczny „Always”). */
+  async alarmOutput(on: boolean): Promise<void> {
+    await this.cgi(`io.cgi?msubmenu=alarmoutput&action=control&AlarmOutput.1.State=${on ? 'On' : 'Off'}`);
   }
 
   async action(action: VendorAction, now = new Date()): Promise<void> {

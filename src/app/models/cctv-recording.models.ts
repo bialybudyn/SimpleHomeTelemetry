@@ -48,3 +48,16 @@ export interface RecordingUsage {
   cameras: { id: string; bytes: number; oldest: string | null; recording: boolean; error: string | null }[];
   settings: RecordingSettings;
 }
+
+/**
+ * Zdjęcie z rejestru (48 h): motion = czujnik ruchu/otwarcia z przypisaną kamerą, person = kamera wykryła
+ * osobę, automation = zdjęcie z automatyzacji (np. po obrocie kamery na drzwi).
+ */
+export interface SnapshotEntry {
+  id: number;
+  camera_id: string;
+  /** ms od epoki */
+  ts: number;
+  kind: 'motion' | 'person' | 'automation';
+  label: string;
+}

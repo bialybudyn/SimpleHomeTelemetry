@@ -20,6 +20,7 @@ import { weatherRouter } from './backend/routes/weather';
 import { wifiRouter } from './backend/routes/wifi';
 import { tvRouter } from './backend/routes/tv';
 import { rulesRouter } from './backend/routes/rules';
+import { armRouter } from './backend/routes/arm';
 import { heatingRouter } from './backend/routes/heating';
 import { pushRouter } from './backend/routes/push';
 import { updateRouter } from './backend/routes/update';
@@ -72,6 +73,7 @@ if (backend) {
   app.use(stormRouter(backend));
   app.use(weatherRouter());
   app.use(rulesRouter(backend));
+  app.use(armRouter(backend));
   app.use(heatingRouter(backend));
   app.use(pushRouter(backend));
   app.use(updateRouter(backend));

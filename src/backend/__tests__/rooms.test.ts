@@ -21,6 +21,18 @@ function setup(devRooms: Record<string, string | null>, autoRooms: Record<string
 }
 
 describe('pomieszczenia', () => {
+  it('piętra: zapis, pomieszczenie na jednym piętrze, zmiana nazwy i usunięcie pomieszczenia', () => {
+    const { svc } = setup({ a: 'Salon', b: 'Kuchnia', c: 'Sypialnia' });
+    expect(svc.floors()).toEqual([]);
+    svc.saveFloors([{ name: ' Parter ', rooms: ['salon', 'Kuchnia', 'nieznane'] }, { name: 'Góra', rooms: ['Sypialnia'] }, { name: '', rooms: [] }]);
+    expect(svc.floors()).toEqual([{ name: 'Parter', rooms: ['Salon', 'Kuchnia'] }, { name: 'Góra', rooms: ['Sypialnia'] }]);
+    expect(svc.floorOf('kuchnia')).toBe('Parter');
+    expect(() => svc.saveFloors([{ name: 'A', rooms: ['Salon'] }, { name: 'B', rooms: ['Salon'] }])).toThrow(RoomError);
+    expect(() => svc.saveFloors([{ name: 'A', rooms: [] }, { name: 'a', rooms: [] }])).toThrow(/dwa razy/);
+    svc.save(['Salon główny', 'Sypialnia'], { Salon: 'Salon główny' });
+    expect(svc.floors()).toEqual([{ name: 'Parter', rooms: ['Salon główny'] }, { name: 'Góra', rooms: ['Sypialnia'] }]);
+  });
+
   it('pierwszy odczyt przepisuje pomieszczenia nadane urządzeniom (bez duplikatów, alfabetycznie)', () => {
     const { svc } = setup({ a: 'Salon', b: 'salon', c: 'Kuchnia', d: null });
     expect(svc.list()).toEqual(['Kuchnia', 'salon']);

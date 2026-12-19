@@ -118,6 +118,51 @@ export function wordMatch(a: string, b: string): boolean {
   return p >= 3 && p >= min - 2;
 }
 
+// --- piętra ---
+
+/** Potoczne nazwy pięter: „góra” = „piętro”, „dół” = „parter”, „strych” = „poddasze”. */
+const FLOOR_ALIASES = [
+  ['gora', 'pietro', 'gorne'],
+  ['parter', 'dol', 'dolne'],
+  ['strych', 'poddasze'],
+  ['piwnica', 'suterena'],
+];
+
+/** Słowa, po których rozpoznajemy piętro: z nazwy i potoczne zamienniki. */
+export function floorWords(name: string): string[] {
+  const t = tokens(name);
+  const out = new Set(t);
+  for (const group of FLOOR_ALIASES) if (t.some((w) => group.some((a) => wordMatch(w, a)))) for (const a of group) out.add(a);
+  return [...out];
+}
+
+/**
+ * Piętra w słowach polecenia („na górze”, „parter”) i słowa, które zostały. Gdy dwa piętra pasują
+ * tak samo (np. „piętro 1” i „piętro 2” przy samym „piętro”), żadne nie jest wybrane.
+ */
+export function floorsIn<F extends { name: string }>(words: string[], floors: F[]): { floors: F[]; rest: string[] } {
+  const found: F[] = [];
+  const used = new Set<string>();
+  const scored = floors.map((f) => {
+    const fw = floorWords(f.name);
+    const hit = words.filter((w) => fw.some((x) => wordMatch(w, x)));
+    // numer z nazwy („piętro 2”) musi paść
+    const nums = tokens(f.name).filter((x) => /^\d+$/.test(x));
+    const numsOk = nums.every((n) => words.includes(n));
+    return { f, hit, score: numsOk ? hit.length + nums.length : 0 };
+  });
+  for (const s of scored) {
+    if (!s.score) continue;
+    const rivals = scored.filter((o) => o !== s && o.score >= s.score && o.hit.some((w) => s.hit.includes(w)));
+    if (rivals.length) continue;
+    found.push(s.f);
+    for (const w of s.hit) used.add(w);
+    for (const n of tokens(s.f.name).filter((x) => /^\d+$/.test(x))) used.add(n);
+  }
+  const rest = words.filter((w) => !used.has(w) && !/^(i|oraz|a|w|we|na|po|tez|calym|cale|calej|cala|calego|pietrze)$/.test(w));
+  return { floors: found, rest };
+}
+
 // --- typy urządzeń w mowie ---
 
 export type SpokenType = 'light' | 'plug' | 'tv' | 'fan' | 'climate' | 'sensor' | 'contact' | 'occupancy' | 'heating' | 'fireplace' | 'automation';
@@ -208,6 +253,8 @@ export type Intent =
   | { kind: 'adjust_temp'; delta: number; target: string[]; types: SpokenType[] }
   | { kind: 'clock'; what: 'time' | 'date'; offset: number }
   | { kind: 'help' }
+  /** Uzbrojenie domu: true = uzbrój, false = rozbrój, null = pytanie o stan. */
+  | { kind: 'arm'; armed: boolean | null }
   | { kind: 'unknown' };
 
 /** Polecenia kamer PTZ: pozycja, pozycja domowa, trasa, obrót w kierunku, śledzenie ruchu, „gdzie patrzy”. */
@@ -394,6 +441,19 @@ function parseNow(text: string): Intent {
   if ((has(t, /^(ktorego|data|date|daty)$/) || (has(t, /^(dzien|dzis|dzisiaj|jutro)$/) && has(t, /^(jaki|jaka|mamy)$/) && has(t, /^dzien$/)))
     && !has(t, /^(pogod|prognoz|padac|pada|temperatur|stopni)/)) {
     return { kind: 'clock', what: 'date', offset: t.includes('pojutrze') ? 2 : t.includes('jutro') ? 1 : t.includes('wczoraj') ? -1 : 0 };
+  }
+
+  // Alarm (uzbrojenie domu): „uzbrój alarm”, „rozbrój dom”, „czy alarm jest uzbrojony”, „włącz alarm”
+  {
+    const armWord = has(t, /^(uzbroj|zazbroj)/);
+    const disarmWord = has(t, /^(rozbroj|odbroj)/);
+    const alarmWord = has(t, /^(alarm|alarmu|alarmy)$/);
+    const onlyAlarm = target.every((w) => /^(alarm|alarmu|alarmy|dom|domu|w|caly|calym|calego)$/.test(w));
+    if (isQuestion && (armWord || disarmWord || (alarmWord && t.length <= 5))) return { kind: 'arm', armed: null };
+    if (disarmWord) return { kind: 'arm', armed: false };
+    if (armWord) return { kind: 'arm', armed: true };
+    if (alarmWord && onlyAlarm && has(t, /^(wlacz|aktywuj|ustaw)$/)) return { kind: 'arm', armed: true };
+    if (alarmWord && onlyAlarm && has(t, /^(wylacz|dezaktywuj)$/)) return { kind: 'arm', armed: false };
   }
 
   // Easter eggi: „lumos maxima” zapala, „nox” gasi wszystkie światła
@@ -631,6 +691,8 @@ export function standinsFor(names: string[]): Map<string, string> {
 }
 
 export const COMMAND_WORDS = (
+  'alarm alarmu uzbrój rozbrój uzbrojony uzbrojona rozbrojony dom domu ' +
+  'góra górze górę piętro piętrze parter parterze dół dole strych strychu poddasze poddaszu piwnica piwnicy całym całe ' +
   'wszędzie oraz włącz wyłącz włączyć wyłączyć zapal zgaś przełącz uruchom odpal aktywuj wykonaj zatrzymaj ustaw zmień zrób nastaw podnieś obniż ' +
   'światło światła białe lampa lampę lampy lampka lampkę lampki oświetlenie żyrandol gniazdko gniazdka gniazdku wtyczkę ' +
   'telewizor telewizora telewizorze telewizję wentylator wentylatora wiatrak termostat termostatu głowicę głowica kaloryfer grzejnik czujnik termometr ' +

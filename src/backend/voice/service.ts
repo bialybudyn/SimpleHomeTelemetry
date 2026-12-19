@@ -2,8 +2,9 @@ import type { Device } from '../../app/models/telemetry.models';
 import type { HeatingController, HeatingStatus } from '../../app/models/heating.models';
 import type { Automation } from '../../app/models/automation.models';
 import type { CommandResult } from '../registry';
+import type { Floor } from '../../app/models/floors.models';
 import { weatherText, type DayForecast, type HomeForecast } from './forecast';
-import { buildGrammar, norm, parseCommand, standinsFor, tokens, TV_APPS, wordMatch, wordsToNumbers, type Intent, type SpokenType } from './parse';
+import { buildGrammar, floorsIn, norm, parseCommand, standinsFor, tokens, TV_APPS, wordMatch, wordsToNumbers, type Intent, type SpokenType } from './parse';
 import type { InverterEnergy, InverterLive } from '../../app/models/inverter.models';
 import { formatDuration, VoiceTimers, type TimerStore, type VoiceTimer } from './timers';
 
@@ -44,6 +45,10 @@ export interface VoiceDeps {
   remind?: (text: string) => void;
   /** Pamięć drobnych stanów (np. kiedy wyszliśmy z domu). */
   memory?: { get: <T>(key: string, def: T) => T; set: (key: string, value: unknown) => void };
+  /** Piętra z pomieszczeniami („wyłącz oświetlenie na górze”). */
+  floors?: () => Floor[];
+  /** Uzbrojenie domu („uzbrój alarm”). */
+  arm?: { get: () => { armed: boolean }; set: (armed: boolean, by: string) => unknown };
   /** Do testów: zegar i odstęp między włączeniem telewizora a uruchomieniem aplikacji. */
   now?: () => number;
   tvWakeMs?: number;
@@ -222,6 +227,26 @@ export class VoiceService {
    * przełączniki (bez przekaźnika pieca i z „gniazdko” w nazwie) oraz gniazdka, które są światłem —
    * z nazwy („Lampki”, „Ledy”) albo użyte w automatyzacji świateł.
    */
+  floors(): Floor[] {
+    return this.deps.floors?.() ?? [];
+  }
+
+  /** Automatyzacja „całe piętro”: światła albo wszystko (bez pieca i styczników DIN) w pomieszczeniach piętra. */
+  async floorPower(floorName: string, on: boolean, what: 'lights' | 'all'): Promise<string> {
+    const f = this.floors().find((x) => norm(x.name) === norm(floorName));
+    if (!f) return `nie ma piętra „${floorName}”`;
+    const inFloor = (d: Device) => f.rooms.some((r) => this.inRoom(d, r));
+    const boilerIds = new Set(this.deps.heating.list().map((c) => c.boilerId));
+    const ds =
+      what === 'lights'
+        ? this.lights().filter(inFloor)
+        : this.devices().filter((d) => inFloor(d) && CONTROLLABLE.has(d.category ?? '') && !boilerIds.has(d.ieee_address) && !isDinRelay(d) && !this.lockReason(d));
+    if (!ds.length) return `piętro ${f.name}: brak ${what === 'lights' ? 'świateł' : 'urządzeń'}`;
+    const res = await Promise.all(ds.map((d) => this.send(d, { state: on ? 'ON' : 'OFF' }).then((x) => ({ d, ok: x.success }))));
+    const bad = res.filter((x) => !x.ok).map((x) => x.d.friendly_name);
+    return `piętro ${f.name}: ${on ? 'włączono' : 'wyłączono'} ${res.length - bad.length}/${res.length}${bad.length ? ` (nie wyszło: ${bad.join(', ')})` : ''}`;
+  }
+
   lights(): Device[] {
     const boilers = new Set(this.deps.heating.list().map((c) => c.boilerId));
     const fromAutomations = new Set<string>();
@@ -252,6 +277,7 @@ export class VoiceService {
       ...devs.map((d) => d.room ?? ''),
       ...this.deps.automations().map((a) => a.name),
       ...this.rooms(),
+      ...this.floors().map((f) => f.name),
       ...this.deps.heating.list().map((c) => c.name),
     ];
   }
@@ -351,7 +377,7 @@ export class VoiceService {
   }
 
   /** `spoken`: polecenie z rozpoznawania mowy (mikrofon, kamera) — przywracamy nazwy spoza słownika modelu. */
-  async handle(text: string, opts: { spoken?: boolean } = {}): Promise<VoiceReply> {
+  async handle(text: string, opts: { spoken?: boolean; source?: 'camera' | 'browser' } = {}): Promise<VoiceReply> {
     if (opts.spoken) text = this.restoreNames(text);
     const intent = parseCommand(text, new Date(this.now()));
     const r = await this.run(intent, text, opts).catch((e: unknown): VoiceReply => ({
@@ -364,7 +390,7 @@ export class VoiceService {
     return r;
   }
 
-  private async run(intent: Intent, text: string, opts: { spoken?: boolean } = {}): Promise<VoiceReply> {
+  private async run(intent: Intent, text: string, opts: { spoken?: boolean; source?: 'camera' | 'browser' } = {}): Promise<VoiceReply> {
     const done = (ok: boolean, reply: string, devices: Device[] = []): VoiceReply => ({ ok, reply, intent: intent.kind, devices: devices.map((d) => d.ieee_address) });
     const all = this.devices();
     const boilerIds = new Set(this.deps.heating.list().map((c) => c.boilerId));
@@ -378,6 +404,18 @@ export class VoiceService {
 
       case 'unknown':
         return done(false, 'Nie zrozumiałem polecenia. Powiedz na przykład: włącz światło w salonie.');
+
+      case 'arm': {
+        const arm = this.deps.arm;
+        if (!arm) return done(false, 'Uzbrajanie domu jest niedostępne.');
+        const cur = arm.get();
+        if (intent.armed === null) return done(true, cur.armed ? 'Dom jest uzbrojony.' : 'Alarm jest rozbrojony.');
+        if (intent.armed === cur.armed) return done(true, cur.armed ? 'Dom już jest uzbrojony.' : 'Alarm już jest rozbrojony.');
+        // Mikrofon kamery słyszy każdego (także przez okno) — rozbroić można tylko z panelu albo telefonu
+        if (!intent.armed && opts.source === 'camera') return done(false, 'Ze względów bezpieczeństwa nie rozbrajam alarmu przez mikrofon kamery. Rozbrój go na Pulpicie albo w aplikacji na telefonie.');
+        arm.set(intent.armed, opts.source === 'camera' ? 'głos (kamera)' : 'głos');
+        return done(true, intent.armed ? 'Uzbroiłem dom.' : 'Rozbroiłem alarm.');
+      }
 
       case 'power': {
         const switchAll = async (ds: Device[], skipped: Device[] = []) => {
@@ -398,6 +436,18 @@ export class VoiceService {
         const refuse = (ds: Device[]) => done(false, ds.map((d) => `${d.friendly_name}: ${this.lockReason(d)}`).join('. ') + '.', []);
         if (intent.all) {
           if (!intent.target.length) return done(false, 'Powiedz, w którym pomieszczeniu, np. wyłącz wszystko w salonie.');
+          // „wyłącz wszystko na górze”: całe piętro (bez pieca i styczników DIN)
+          {
+            const r1 = this.roomsIn(intent.target);
+            const fl = r1.rooms.length ? { floors: [], rest: r1.rest } : floorsIn(r1.rest, this.floors());
+            if (fl.floors.length && !fl.rest.length) {
+              const typedF = intent.types.filter((t) => !['heating', 'fireplace', 'automation'].includes(t));
+              const inFloor = (d: Device) => fl.floors.some((f) => f.rooms.some((r) => this.inRoom(d, r)));
+              const ds = pool.filter((d) => inFloor(d) && (!typedF.length || typedF.some((t) => typeFits(d, t))));
+              if (!ds.length) return done(false, `Na piętrze ${fl.floors.map((f) => f.name).join(' i ')} nie ma takich urządzeń.`);
+              return switchAll(ds, locked.filter(inFloor));
+            }
+          }
           const r0 = this.resolve(pool, intent.target, intent.types);
           // „wszystkie gniazdka w kanciapie”: tylko gniazdka, nie telewizor z tego pomieszczenia
           const typed = intent.types.filter((t) => !['heating', 'fireplace', 'automation'].includes(t));
@@ -413,10 +463,14 @@ export class VoiceService {
         // „wyłącz światło w salonie”, „zgaś w kuchni i w salonie”: wszystkie światła w tych pomieszczeniach
         // (tylko światła — nie każde gniazdko w pomieszczeniu)
         if (((intent.types.length && intent.types.every((t) => t === 'light')) || (intent.lightVerb && !intent.types.length)) && intent.target.length) {
-          const { rooms, rest } = this.roomsIn(intent.target);
-          if (rooms.length && !rest.length) {
+          const r1 = this.roomsIn(intent.target);
+          // „wyłącz oświetlenie na górze”, „zgaś światło parter”: wszystkie pomieszczenia piętra
+          const fl = floorsIn(r1.rest, this.floors());
+          const rooms = [...r1.rooms, ...fl.floors.flatMap((f) => f.rooms)];
+          if ((r1.rooms.length || fl.floors.length) && !fl.rest.length) {
             const lights = this.lights().filter((d) => rooms.some((r) => this.inRoom(d, r)));
-            if (!lights.length) return done(false, `${rooms.length > 1 ? `W pomieszczeniach ${list(rooms)}` : `W pomieszczeniu ${rooms[0]}`} nie ma przypisanych świateł. Przypisz je w ustawieniach (Pomieszczenia) albo w okienku urządzenia.`);
+            const where = [...r1.rooms, ...fl.floors.map((f) => `piętro ${f.name}`)];
+            if (!lights.length) return done(false, `${where.length > 1 ? `W ${list(where)}` : fl.floors.length && !r1.rooms.length ? `Na piętrze ${fl.floors[0].name}` : `W pomieszczeniu ${where[0]}`} nie ma przypisanych świateł. Przypisz pomieszczenia do pięter i światła do pomieszczeń w ustawieniach (Pomieszczenia).`);
             return switchAll(lights);
           }
         }

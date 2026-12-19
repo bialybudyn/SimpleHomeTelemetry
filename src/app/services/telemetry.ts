@@ -1,4 +1,5 @@
 import { Injectable, signal, computed, inject, PLATFORM_ID, DestroyRef } from '@angular/core';
+import type { ArmState } from '../models/arm.models';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
@@ -136,6 +137,26 @@ export class Telemetry {
     for (const id of ids) this.http.post(`/api/notifications/${id}/acknowledge`, {}).subscribe({ error: () => this.fetchNotifications() });
   }
 
+  /** Uzbrojenie domu (przycisk na Pulpicie); null = jeszcze nie pobrane. */
+  readonly armState = signal<ArmState | null>(null);
+
+  fetchArmState(): void {
+    this.http.get<ArmState>('/api/alarm/arm').subscribe({ next: (s) => this.armState.set(s), error: () => undefined });
+  }
+
+  /** Uzbraja / rozbraja dom; zwraca nowy stan. */
+  setArmed(armed: boolean): Promise<ArmState> {
+    return new Promise((resolve, reject) =>
+      this.http.post<{ state: ArmState }>('/api/alarm/arm', { armed }).subscribe({
+        next: (r) => {
+          this.armState.set(r.state);
+          resolve(r.state);
+        },
+        error: reject,
+      }),
+    );
+  }
+
   /** Ostatnia klatka z chwili wykrycia ruchu (okienka kamer na Pulpicie). */
   readonly lastMotionSnapshot = signal<MotionSnapshotInfo | null>(null);
 
@@ -197,6 +218,7 @@ export class Telemetry {
     this.fetchSystemStatus();
     this.fetchMqttStatus();
     this.fetchNotifications();
+    this.fetchArmState();
     this.initRealtime();
 
     // Stan na żywo przychodzi przez WebSocket; okresowo odświeżamy tylko status systemu
@@ -726,6 +748,9 @@ export class Telemetry {
         break;
       case 'bridge_state':
         if (event['state']) this.bridgeState.set(String(event['state']));
+        break;
+      case 'arm_state':
+        if (event['state']) this.armState.set(event['state'] as ArmState);
         break;
       case 'motion_snapshot':
         if (event['snapshot']) this.lastMotionSnapshot.set(event['snapshot'] as MotionSnapshotInfo);

@@ -22,6 +22,7 @@ import { SonoffPanel } from './sonoff-panel';
 import { VendorPanel } from './vendor-panel';
 import type { VendorApi } from '../../models/cctv-vendor.models';
 import { RecordingsPanel } from './recordings-panel';
+import { SnapshotGallery } from './snapshot-gallery';
 import { ScheduleEditor } from './schedule-editor';
 import { CameraAudio } from './camera-audio';
 import type { CameraSchedule, ScheduleState, SunInfo } from '../../models/cctv-schedule.models';
@@ -66,7 +67,7 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-cctv-view',
-  imports: [Icon, CctvStreamCanvas, PtzPad, SonoffPanel, VendorPanel, RecordingsPanel, ScheduleEditor, CameraAudio],
+  imports: [Icon, CctvStreamCanvas, PtzPad, SonoffPanel, VendorPanel, RecordingsPanel, ScheduleEditor, CameraAudio, SnapshotGallery],
   providers: [CctvPlayers],
   template: `
     <div class="space-y-4">
@@ -77,7 +78,7 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
             <span>RTSP · podgląd na żywo</span>
           </div>
           <h2 class="text-xl font-bold text-white tracking-tight">Kamery CCTV</h2>
-          <p class="text-xs text-slate-400 mt-1">Obraz nie jest nagrywany ani zapisywany — serwer tylko przekazuje go do przeglądarki, gdy ktoś ogląda.</p>
+          <p class="text-xs text-slate-400 mt-1">Podgląd idzie z serwera do przeglądarki tylko wtedy, gdy ktoś ogląda. Nagrania (wg ustawień kamery) i zdjęcia ze zdarzeń z 48 h trzyma serwer.</p>
         </div>
         <div class="flex items-center gap-2">
           <span class="text-xs font-mono px-2 py-1 rounded-lg border"
@@ -85,6 +86,13 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
             [class.border-amber-700]="socketState() !== 'open'" [class.text-amber-300]="socketState() !== 'open'">
             {{ socketState() === 'open' ? 'połączono' : 'łączenie…' }}
           </span>
+          <button (click)="snapshotsOpen.set(!snapshotsOpen())"
+            class="px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            [class.bg-amber-600]="snapshotsOpen()" [class.text-white]="snapshotsOpen()" [class.bg-slate-800]="!snapshotsOpen()" [class.text-slate-200]="!snapshotsOpen()"
+            title="Zdjęcia z kamer z ostatnich 48 h (ruch, otwarcie, osoba, automatyzacje)">
+            <mat-icon class="text-sm !w-4 !h-4">photo_library</mat-icon>
+            Zdjęcia (48 h)
+          </button>
           <button (click)="toggleManage()"
             class="px-3 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-1.5 cursor-pointer">
             <mat-icon class="text-sm !w-4 !h-4">{{ manage() ? 'close' : 'settings' }}</mat-icon>
@@ -92,6 +100,10 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
           </button>
         </div>
       </div>
+
+      @if (snapshotsOpen()) {
+        <app-snapshot-gallery [cameras]="cameras()" (closed)="snapshotsOpen.set(false)" />
+      }
 
       @if (message(); as m) {
         <div class="px-4 py-2 rounded-xl text-sm" [class.bg-emerald-950]="m.ok" [class.text-emerald-300]="m.ok" [class.bg-rose-950]="!m.ok" [class.text-rose-300]="!m.ok">{{ m.text }}</div>
@@ -388,6 +400,7 @@ export class CctvView implements OnDestroy {
   /** Okno ustawień kamery Hikvision/Hanwha (API producenta). */
   readonly vendorOpen = signal(false);
   readonly recordingsOpen = signal(false);
+  readonly snapshotsOpen = signal(false);
   /** Dzisiejszy wschód i zachód słońca (opis harmonogramów). */
   readonly sun = signal<SunInfo | null>(null);
 

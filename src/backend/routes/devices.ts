@@ -67,14 +67,15 @@ export function devicesRouter(b: Backend): Router {
   /** Polecenie do urządzenia. Stan zmienia się dopiero po potwierdzeniu z urządzenia. */
   /** Pomieszczenia domu (Ustawienia → Pomieszczenia). */
   r.get('/api/rooms', (_req, res) => {
-    res.json({ rooms: b.rooms.list() });
+    res.json({ rooms: b.rooms.list(), floors: b.rooms.floors() });
   });
   r.put('/api/rooms', (req, res) => {
     try {
-      const body = (req.body ?? {}) as { rooms?: unknown; renames?: unknown };
+      const body = (req.body ?? {}) as { rooms?: unknown; renames?: unknown; floors?: unknown };
       const out = b.rooms.save(body.rooms, body.renames);
+      const floors = body.floors !== undefined ? b.rooms.saveFloors(body.floors) : b.rooms.floors();
       b.registry.audit('control', { ieee_address: 'rooms', friendly_name: 'Pomieszczenia' }, `Pomieszczenia: ${out.rooms.join(', ') || 'brak'} (zmienione urządzenia: ${out.devices}, automatyzacje: ${out.automations})`);
-      res.json({ success: true, ...out });
+      res.json({ success: true, ...out, floors });
     } catch (err) {
       res.status(err instanceof RoomError ? 400 : 500).json({ success: false, message: err instanceof Error ? err.message : String(err) });
     }

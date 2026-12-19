@@ -152,7 +152,7 @@ describe('nasłuch „hej dom” w kamerze', () => {
     worker.stdout.write('{"command": "hej dom zgaś światło w salonie", "free": ""}\n');
     await flush();
     await flush();
-    expect(handle).toHaveBeenCalledWith('zgaś światło w salonie');
+    expect(handle).toHaveBeenCalledWith('zgaś światło w salonie', 'camera');
     expect(say).toHaveBeenCalledWith('OK: zgaś światło w salonie', []);
     const info = l.info();
     expect(info.last_wake).not.toBeNull();
@@ -182,7 +182,7 @@ describe('nasłuch „hej dom” w kamerze', () => {
     worker.stdout.write('{"command": "przypomnij", "free": "hej dom przypomnij mi za godzinę o praniu"}\n');
     await flush();
     await flush();
-    expect(handle).toHaveBeenCalledWith('przypomnij mi za godzinę o praniu');
+    expect(handle).toHaveBeenCalledWith('przypomnij mi za godzinę o praniu', 'camera');
     l.stop();
   });
 
@@ -426,7 +426,7 @@ describe('„hej dom” z mikrofonu przeglądarki', () => {
     await flush();
     await flush();
     await flush();
-    expect(handle).toHaveBeenCalledWith('zgaś światło w salonie');
+    expect(handle).toHaveBeenCalledWith('zgaś światło w salonie', 'browser');
     expect(ev.log).toEqual(['ready', 'wake', 'result:zgaś światło w salonie|OK: zgaś światło w salonie']);
     expect(l.info().history[0]).toMatchObject({ camera: 'Telefon', heard: 'zgaś światło w salonie' });
     // odpowiedź idzie do przeglądarki, nie na telewizor

@@ -219,6 +219,8 @@ class Watcher implements Runner {
 export class PersonAlarms {
   private readonly watchers = new Map<string, Runner>();
   private readonly snapshots = new Map<string, PersonSnapshot>();
+  /** Każde zdjęcie z wykrycia osoby (do rejestru 48 h). */
+  onSnapshot: ((cameraId: string, jpeg: Buffer) => void) | null = null;
   private readonly lastSnapshotAt = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly makeClient: (cam: CameraConfig) => EventSource | null;
@@ -326,7 +328,10 @@ export class PersonAlarms {
     this.lastSnapshotAt.set(cameraId, at.getTime());
     try {
       const res = await this.cctv.snapshot(cameraId);
-      if ('frame' in res) this.snapshots.set(cameraId, { camera_id: cameraId, detected_at: at.toISOString(), jpeg: res.frame });
+      if ('frame' in res) {
+        this.snapshots.set(cameraId, { camera_id: cameraId, detected_at: at.toISOString(), jpeg: res.frame });
+        this.onSnapshot?.(cameraId, res.frame);
+      }
       else console.warn(`[CCTV] Zdjęcie przy wykryciu osoby nieudane: ${res.error}`);
     } catch (err) {
       console.warn('[CCTV] Zdjęcie przy wykryciu osoby nieudane:', err);

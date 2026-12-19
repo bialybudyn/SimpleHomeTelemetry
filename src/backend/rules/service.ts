@@ -49,6 +49,14 @@ export class RulesService {
   private lastOccupancy = new Map<string, boolean>(); // czujniki ruchu: poprzedni stan (ieee → ruch)
   /** Akcje z opóźnieniem czekające na wykonanie (automatyzacja → zaplanowane akcje). */
   private delayed = new Map<string, Delayed[]>();
+  /** Czy dom jest uzbrojony (automatyzacje „tylko gdy uzbrojony”); ustawia kontekst. */
+  isArmed: () => boolean = () => false;
+  /** Akcja „uzbrój / rozbrój dom”. */
+  setArmed: ((armed: boolean, by: string) => string) | null = null;
+  /** Akcja „całe piętro”. */
+  floorPower: ((act: Extract<AutomationAction, { kind: 'floor_power' }>) => Promise<string>) | null = null;
+  /** Akcja alarmu dźwiękowego kamery. */
+  cctvAlarm: ((act: Extract<AutomationAction, { kind: 'cctv_alarm' }>) => Promise<string>) | null = null;
   /** Zdjęcie z kamery po dojechaniu na pozycję (akcja cctv_ptz ze snapshot); ustawia kontekst. */
   ptzSnapshot: ((cameraId: string, label: string) => Promise<string>) | null = null;
   private ptzReturn = new Map<string, { timer: ReturnType<typeof setTimeout>; act: Extract<AutomationAction, { kind: 'cctv_ptz' }> }>(); // powrót kamery do pozycji domowej
@@ -277,6 +285,14 @@ export class RulesService {
     }
   }
 
+  /** Dom uzbrojony / rozbrojony: automatyzacje z takim wyzwalaczem. */
+  onArm(armed: boolean): void {
+    for (const a of this.automations) {
+      if (!a.enabled || a.trigger.kind !== 'arm' || a.trigger.armed !== armed) continue;
+      void this.fire(a, armed ? 'dom uzbrojony' : 'dom rozbrojony');
+    }
+  }
+
   /** Podstawia {wstawki} w tekście (nieznane zostają bez zmian). */
   expand(text: string, vars: Record<string, string> = {}): string {
     const now = new Date();
@@ -293,13 +309,14 @@ export class RulesService {
   async fire(a: Automation, reason: string, vars: Record<string, string> = {}): Promise<void> {
     const now = Date.now();
     // Przycisk i ostrzeżenie: każde zdarzenie ma działać — domyślnie tylko 1 s (Zigbee czasem dubluje wiadomość)
-    const cd = (a.cooldownSec ?? (a.trigger.kind === 'button' || a.trigger.kind === 'weather_warning' || a.trigger.kind === 'storm_near' ? 1 : DEFAULT_COOLDOWN_SEC)) * 1000;
+    const cd = (a.cooldownSec ?? (a.trigger.kind === 'button' || a.trigger.kind === 'weather_warning' || a.trigger.kind === 'storm_near' || a.trigger.kind === 'arm' ? 1 : DEFAULT_COOLDOWN_SEC)) * 1000;
     if (now - (this.lastFired.get(a.id) ?? 0) < cd) {
       // w odstępie między odpaleniami: odliczanie opóźnionych akcji zaczyna się od nowa
       this.extendDelayed(a.id);
       return;
     }
     if (!activeWindowAllows(a.active, new Date(now))) return;
+    if (a.armedOnly && !this.isArmed()) return;
     if (!evalConditionGroup(a.conditions, this.ctx())) return;
     this.lastFired.set(a.id, now);
     const result = await this.runActions(a, vars, reason);
@@ -407,6 +424,19 @@ export class RulesService {
         out += ', zdjęcie po dojechaniu';
       }
       return out;
+    }
+    if (act.kind === 'arm') {
+      if (!this.setArmed) return 'uzbrajanie niedostępne';
+      const name = this.get(automationId)?.name ?? 'automatyzacja';
+      return this.setArmed(act.armed === true, `automatyzacja „${name}”`);
+    }
+    if (act.kind === 'floor_power') {
+      if (!this.floorPower) return 'piętra niedostępne';
+      return this.floorPower(act);
+    }
+    if (act.kind === 'cctv_alarm') {
+      if (!this.cctvAlarm) return 'alarm kamer niedostępny';
+      return this.cctvAlarm(act);
     }
     if (act.kind === 'announce') {
       if (!this.announce) return 'komunikaty głosowe niedostępne';

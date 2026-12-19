@@ -204,7 +204,7 @@ function newDraft(): Automation {
                   </span>
                 }
                 <div class="font-bold text-white truncate">{{ a.name }}</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">{{ triggerSummary(a) }}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ triggerSummary(a) }}@if (a.armedOnly) { <span class="ml-1 px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800/60">tylko gdy uzbrojony</span> }</div>
               </div>
               <button (click)="toggle(a)" class="shrink-0 w-11 h-6 rounded-full transition-colors cursor-pointer relative" [class.bg-emerald-600]="a.enabled" [class.bg-slate-700]="!a.enabled" [title]="a.enabled ? 'Włączona' : 'Wyłączona'">
                 <span class="absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all" [style.left.px]="a.enabled ? 22 : 2"></span>
@@ -260,6 +260,7 @@ function newDraft(): Automation {
                 <option value="motion">Czujnik ruchu / otwarcia</option>
                 <option value="weather_warning">Ostrzeżenie IMGW (burza, upał…)</option>
                 <option value="storm_near">Burza w pobliżu (wyładowania)</option>
+                <option value="arm">Uzbrojenie / rozbrojenie domu</option>
               </select>
               @switch (d.trigger.kind) {
                 @case ('motion') {
@@ -361,6 +362,15 @@ function newDraft(): Automation {
                     <span class="text-[11px] text-slate-500 block">Każde nowe ostrzeżenie IMGW dla powiatu wybranego w Pogoda → Ostrzeżenia dla domu. W treści komunikatu użyj {{ '{' }}ostrzezenie{{ '}' }}.</span>
                   </div>
                 }
+                @case ('arm') {
+                  <div class="flex flex-wrap items-center gap-2">
+                    <select class="field !w-auto" [value]="anyTrig().armed ? '1' : '0'" (change)="patchTrig({ armed: val($event) === '1' })" aria-label="Uzbrojenie">
+                      <option value="1" [selected]="anyTrig().armed">Dom uzbrojony</option>
+                      <option value="0" [selected]="!anyTrig().armed">Dom rozbrojony</option>
+                    </select>
+                    <span class="text-[11px] text-slate-500">Przycisk „Uzbrój alarm” na Pulpicie, głos („uzbrój alarm”) albo akcja innej automatyzacji. Np. uzbrojenie → włącz syrenę w kamerze.</span>
+                  </div>
+                }
                 @case ('storm_near') {
                   <span class="text-[11px] text-slate-500 block">Raz na burzę, gdy wyładowanie jest bliżej niż promień alarmu burzowego (Pogoda → Ostrzeżenia dla domu → Burza). Następna burza — po godzinie bez wyładowań w pobliżu. W treści: {{ '{' }}burza{{ '}' }} albo {{ '{' }}odleglosc{{ '}' }}.</span>
                 }
@@ -445,7 +455,45 @@ function newDraft(): Automation {
                     <option value="notification">Powiadomienie</option>
                     @if (ptzCameras().length) { <option value="cctv_ptz">Obróć kamerę</option> }
                     <option value="announce">Powiedz na telewizorze</option>
+                    <option value="arm">Uzbrój / rozbrój dom</option>
+                    @if (roomsSvc.floors().length) { <option value="floor_power">Całe piętro</option> }
+                    @if (alarmCameras().length) { <option value="cctv_alarm">Alarm dźwiękowy kamery</option> }
                   </select>
+                  @if (act.kind === 'floor_power') {
+                    <select class="field !w-auto" [value]="anyA(act).on ? '1' : '0'" (change)="patchAct($index, { on: val($event) === '1' })" aria-label="Włącz albo wyłącz">
+                      <option value="0" [selected]="!anyA(act).on">Wyłącz</option>
+                      <option value="1" [selected]="anyA(act).on">Włącz</option>
+                    </select>
+                    <select class="field !w-auto" [value]="anyA(act).what" (change)="patchAct($index, { what: val($event) })" aria-label="Co na piętrze">
+                      <option value="lights" [selected]="anyA(act).what !== 'all'">światła</option>
+                      <option value="all" [selected]="anyA(act).what === 'all'">wszystkie urządzenia</option>
+                    </select>
+                    <span class="text-xs text-slate-400">na piętrze</span>
+                    <select class="field !w-auto" [value]="anyA(act).floor" (change)="patchAct($index, { floor: val($event) })" aria-label="Piętro">
+                      <option value="">— piętro —</option>
+                      @for (f of roomsSvc.floors(); track f.name) { <option [value]="f.name" [selected]="f.name === anyA(act).floor">{{ f.name }} ({{ f.rooms.length }})</option> }
+                    </select>
+                    @if (anyA(act).what === 'all') {
+                      <span class="text-[11px] text-slate-500 basis-full">Gniazdka, przełączniki, wentylatory i telewizory z pomieszczeń piętra — bez pieca i styczników (DIN).</span>
+                    }
+                  }
+                  @if (act.kind === 'arm') {
+                    <select class="field !w-auto" [value]="anyA(act).armed ? '1' : '0'" (change)="patchAct($index, { armed: val($event) === '1' })" aria-label="Uzbrojenie">
+                      <option value="1" [selected]="anyA(act).armed">Uzbrój dom</option>
+                      <option value="0" [selected]="!anyA(act).armed">Rozbrój dom</option>
+                    </select>
+                  }
+                  @if (act.kind === 'cctv_alarm') {
+                    <select class="field !w-auto" [value]="anyA(act).cameraId" (change)="patchAct($index, { cameraId: val($event) })" aria-label="Kamera z alarmem">
+                      <option value="">— kamera —</option>
+                      @for (c of alarmCameras(); track c.id) { <option [value]="c.id" [selected]="c.id === anyA(act).cameraId">{{ c.name }}</option> }
+                    </select>
+                    <select class="field !w-auto" [value]="anyA(act).on ? '1' : '0'" (change)="patchAct($index, { on: val($event) === '1' })" aria-label="Włącz albo wyłącz alarm">
+                      <option value="1" [selected]="anyA(act).on">Włącz</option>
+                      <option value="0" [selected]="!anyA(act).on">Wyłącz</option>
+                    </select>
+                    <span class="text-[11px] text-slate-500 basis-full">{{ alarmHint(anyA(act).cameraId) }}</span>
+                  }
                   @if (act.kind === 'announce') {
                     <input class="field flex-1 min-w-[12rem]" maxlength="400" [value]="anyA(act).text ?? ''" (input)="patchAct($index, { text: val($event) })"
                       placeholder="Np. Pranie skończone" aria-label="Treść komunikatu" />
@@ -543,6 +591,13 @@ function newDraft(): Automation {
               }
             </div>
 
+            <label class="flex items-center gap-2 cursor-pointer text-sm text-slate-300">
+              <input type="checkbox" class="accent-rose-500" [checked]="d.armedOnly === true" (change)="patch({ armedOnly: checked($event) })" />
+              <mat-icon class="text-sm !w-4 !h-4 text-rose-400">shield</mat-icon>
+              Tylko gdy dom uzbrojony
+              <span class="text-[11px] text-slate-500">(przycisk „Uzbrój alarm” na Pulpicie albo głosem)</span>
+            </label>
+
             <div class="flex items-center gap-2">
               <label class="lbl !mb-0">Odstęp między odpaleniami (s)</label>
               <input type="number" class="field !w-24" [value]="d.cooldownSec ?? 30" (input)="patch({ cooldownSec: num($event) })" />
@@ -614,6 +669,15 @@ export class AutomationsView {
   private readonly cctv = inject(CctvCameras);
   /** Kamery obrotowe do akcji „Obróć kamerę”. */
   readonly ptzCameras = computed(() => this.cctv.cameras().filter((c) => c.ptz));
+  /** Kamery z alarmem dźwiękowym: Sonoff (syrena przy wykryciu) i Hanwha (wyjście alarmowe). */
+  readonly alarmCameras = computed(() => this.cctv.cameras().filter((c) => c.sonoff_api || c.vendor_api === 'hanwha'));
+  alarmHint(id: string): string {
+    const c = this.cctv.cameras().find((x) => x.id === id);
+    if (!c) return '';
+    return c.sonoff_api
+      ? 'Sonoff: włącza odstraszanie — kamera sama zawyje i błyśnie światłem, gdy wykryje ruch albo człowieka (dźwięk, czas i rodzaj ustawisz w CCTV → ustawienia kamery). Nie da się jej kazać zawyć od razu.'
+      : 'Hanwha: przełącza wyjście alarmowe (przekaźnik). Zadziała tylko z podłączoną do kamery syreną. Wyłącz po czasie: druga akcja „Wyłącz” z opóźnieniem.';
+  }
   readonly ptzOps: PtzActionOp[] = ['preset', 'tour', 'stop_tour', 'home'];
   readonly ptzOpLabels = PTZ_OP_LABELS;
   private readonly ptzStates = signal<Record<string, PtzState>>({});
@@ -862,6 +926,7 @@ export class AutomationsView {
     }
     if (t.kind === 'schedule') return `o ${t.time}${t.days.length ? ' (' + t.days.map((d) => DAYS.find((x) => x.v === d)?.l).join(',') + ')' : ' codziennie'}`;
     if (t.kind === 'storm_near') return 'burza w pobliżu (wyładowania)';
+    if (t.kind === 'arm') return t.armed ? 'dom uzbrojony' : 'dom rozbrojony';
     if (t.kind === 'motion') return `ruch/otwarcie: ${t.deviceIds.map((id) => this.deviceName(id)).join(', ') || '—'}`;
     if (t.kind === 'weather_warning') return `ostrzeżenie IMGW od ${t.minLevel}°${t.match ? ` („${t.match}”)` : ''}`;
     if (t.kind === 'sun') return `${t.event === 'sunrise' ? 'wschód' : 'zachód'} słońca${t.offsetMin ? (t.offsetMin > 0 ? ' +' : ' ') + t.offsetMin + ' min' : ''}`;
@@ -885,7 +950,7 @@ export class AutomationsView {
     this.set((d) => {
       // Przycisk ma reagować na każde kliknięcie — 30 s przerwy gubiłoby kolejne
       if (kind === 'button' && (d.cooldownSec ?? 30) >= 30) d.cooldownSec = 1;
-      else if (kind !== 'button' && kind !== 'weather_warning' && kind !== 'storm_near' && d.cooldownSec === 1) d.cooldownSec = 30;
+      else if (kind !== 'button' && kind !== 'weather_warning' && kind !== 'storm_near' && kind !== 'arm' && d.cooldownSec === 1) d.cooldownSec = 30;
       if (kind === 'device_state') d.trigger = { kind, deviceId: '', attribute: 'last_temperature', op: '<', value: 20 };
       else if (kind === 'motion') d.trigger = { kind, deviceIds: [] };
       else if (kind === 'schedule') d.trigger = { kind, time: '07:00', days: [] };
@@ -895,6 +960,9 @@ export class AutomationsView {
         d.trigger = { kind, deviceId: first, action: first ? this.buttonActions(first)[0] : 'single' };
       } else if (kind === 'storm_near') {
         d.trigger = { kind };
+        d.cooldownSec = 1;
+      } else if (kind === 'arm') {
+        d.trigger = { kind, armed: true };
         d.cooldownSec = 1;
       } else if (kind === 'weather_warning') {
         d.trigger = { kind, minLevel: 1, match: '' };
@@ -940,6 +1008,12 @@ export class AutomationsView {
           ? { kind, cameraId: '', op: 'preset', target: '' }
           : kind === 'announce'
             ? { kind, text: '' }
+          : kind === 'arm'
+            ? { kind, armed: true }
+          : kind === 'floor_power'
+            ? { kind, floor: this.roomsSvc.floors()[0]?.name ?? '', on: false, what: 'lights' as const }
+          : kind === 'cctv_alarm'
+            ? { kind, cameraId: this.alarmCameras()[0]?.id ?? '', on: true }
           : { kind: 'device_command', deviceId: '', command: { state: 'ON' } };
     });
   }

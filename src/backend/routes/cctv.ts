@@ -58,6 +58,7 @@ export function cctvRouter(b: Backend): Router {
     const cam = cctv.cameras().find((c) => c.id === req.params['id']);
     cctv.remove(req.params['id']);
     b.motionSnapshots.forget(req.params['id']);
+    b.snapshotStore.forget(req.params['id']);
     b.personAlarms.sync();
     b.motionTracker.sync();
     b.recorder.sync();
@@ -115,6 +116,23 @@ export function cctvRouter(b: Backend): Router {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Detected-At', shot.detected_at);
     res.end(shot.jpeg);
+  });
+
+  /** Rejestr zdjęć z ostatnich 48 h (ruch, otwarcie, osoba, automatyzacja). */
+  r.get('/api/cctv/snapshots', (req, res) => {
+    const cam = typeof req.query['camera'] === 'string' && req.query['camera'] ? req.query['camera'] : undefined;
+    res.json({ snapshots: b.snapshotStore.list(cam) });
+  });
+
+  r.get('/api/cctv/snapshots/:id', (req, res) => {
+    const id = Number(req.params['id']);
+    const file = Number.isInteger(id) && id > 0 ? b.snapshotStore.filePath(id) : null;
+    if (!file) return void res.status(404).json({ success: false, message: 'Nie ma takiego zdjęcia (starsze niż 48 h znikają).' });
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'private, max-age=86400, immutable');
+    res.sendFile(file, (err) => {
+      if (err && !res.headersSent) res.status(404).end();
+    });
   });
 
   /** Klatka z chwili, gdy kamera wykryła osobę (ostatnia; tylko w pamięci serwera). */
