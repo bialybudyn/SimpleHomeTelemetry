@@ -90,6 +90,8 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
 export class PtzControl {
+  /** Szacowana chwila dojazdu kamery na ostatnio zadaną pozycję (ms od epoki). */
+  private readonly arriveAt = new Map<string, number>();
   private readonly t: PtzTimings;
   private readonly ranges = new Map<string, PtzRange | null>();
   private readonly cameraPresets = new Map<string, PtzSavedPreset[]>();
@@ -339,7 +341,13 @@ export class PtzControl {
     if (range && p.pan !== undefined && p.tilt !== undefined) return this.goAbsolute(id, range, { pan: p.pan, tilt: p.tilt });
     if (!p.token) throw new CctvValidationError('Pozycja nie pasuje do tej kamery.');
     await this.call(id, (c) => c.gotoPreset(p.token!));
+    this.arriveAt.set(id, Date.now() + this.t.presetTravelMs);
     return this.t.presetTravelMs;
+  }
+
+  /** Za ile ms kamera dojedzie tam, dokąd ją ostatnio wysłano (szacunek; 0 = już stoi). */
+  arrivalIn(id: string): number {
+    return Math.max(0, (this.arriveAt.get(id) ?? 0) - Date.now());
   }
 
   private async goAbsolute(id: string, range: PtzRange, target: PtzPosition, settle = true): Promise<number> {
@@ -351,7 +359,9 @@ export class PtzControl {
     const share = from
       ? Math.max(Math.abs(to.pan - from.pan) / (range.panMax - range.panMin), Math.abs(to.tilt - from.tilt) / (range.tiltMax - range.tiltMin))
       : 1;
-    return Math.round(share * full) + (settle ? this.t.settleMs : 0);
+    const ms = Math.round(share * full) + (settle ? this.t.settleMs : 0);
+    this.arriveAt.set(id, Date.now() + ms);
+    return ms;
   }
 
   // --- dla śledzenia ruchu ---

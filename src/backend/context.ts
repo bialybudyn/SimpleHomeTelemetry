@@ -156,6 +156,12 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   // Ostrzeżenia IMGW dla powiatu domu: powiadomienie, komunikat na TV, automatyzacje
   const weatherAlerts = new WeatherAlerts(db);
   rules.warningsText = () => alertsSummary(weatherAlerts.active());
+  // Zdjęcie po obrocie: czekamy na szacowany dojazd kamery (+ zapas na opóźnienie obrazu)
+  rules.ptzSnapshot = async (cameraId, label) => {
+    const detected = Date.now();
+    await new Promise((r) => setTimeout(r, cctv.ptz.arrivalIn(cameraId) + 800));
+    return motionSnapshots.takeNow(cameraId, label, detected);
+  };
   weatherAlerts.onAlert((a, s) => {
     const sentence = alertSentence(a);
     if (s.notify) {

@@ -10,6 +10,11 @@ const sensor = {
   definition: { model: 'SNZB-03', vendor: 'SONOFF', exposes: [{ type: 'binary', property: 'occupancy', access: 1, value_on: true, value_off: false }] },
 };
 
+const door = {
+  ieee_address: '0xdoor', type: 'EndDevice', friendly_name: 'Drzwi wejściowe',
+  definition: { model: 'SNZB-04', vendor: 'SONOFF', exposes: [{ type: 'binary', property: 'contact', access: 1, value_on: false, value_off: true }] },
+};
+
 type Ptz = Extract<AutomationAction, { kind: 'cctv_ptz' }>;
 
 describe('automatyzacje: czujnik ruchu → obrót kamery', () => {
@@ -82,6 +87,52 @@ describe('automatyzacje: czujnik ruchu → obrót kamery', () => {
     msg('Czujnik taras', { occupancy: true });
     await new Promise((r) => setTimeout(r, 20));
     expect(calls).toEqual([]);
+  });
+});
+
+describe('automatyzacje: czujnik otwarcia → obrót kamery i zdjęcie po dojechaniu', () => {
+  let b: Backend;
+  let rules: RulesService | null = null;
+  afterEach(() => {
+    rules?.stop();
+    b?.stop();
+    b?.db.close();
+  });
+
+  it('otwarcie drzwi obraca kamerę, zdjęcie dopiero po obrocie; zamknięcie nic nie odpala', async () => {
+    b = createBackend(':memory:', { fetchOutdoor: async () => null });
+    const msg = (topic: string, payload: unknown) => b.z2m.handleMessage(`zigbee2mqtt/${topic}`, Buffer.from(JSON.stringify(payload)));
+    msg('bridge/devices', [door]);
+    msg('Drzwi wejściowe', { contact: true });
+    const calls: string[] = [];
+    rules = new RulesService(b.db, b.registry, b.notifier, b.events, () => null, async (act: Ptz) => {
+      calls.push(`${act.op}:${act.target ?? ''}`);
+      return 'Schody: pozycja „Drzwi”';
+    });
+    rules.ptzSnapshot = async (cameraId, label) => {
+      calls.push(`snap:${cameraId}:${label}`);
+      return 'zdjęcie zrobione';
+    };
+    rules.start();
+    rules.create({
+      id: 'd1', name: 'Drzwi → kamera', enabled: true,
+      trigger: { kind: 'motion', deviceIds: ['0xdoor'] },
+      conditions: { logic: 'AND', items: [] },
+      actions: [{ kind: 'cctv_ptz', cameraId: 'cam', op: 'preset', target: 'drzwi', snapshot: true }],
+      cooldownSec: 0,
+    });
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    msg('Drzwi wejściowe', { contact: false });
+    await wait(20);
+    expect(calls).toEqual(['preset:drzwi', 'snap:cam:Drzwi → kamera (po obrocie)']);
+    expect(rules.get('d1')?.lastResult).toContain('otwarcie: Drzwi wejściowe');
+    expect(rules.get('d1')?.lastResult).toContain('zdjęcie po dojechaniu');
+    msg('Drzwi wejściowe', { contact: true });
+    await wait(20);
+    expect(calls).toHaveLength(2);
+    msg('Drzwi wejściowe', { contact: false });
+    await wait(20);
+    expect(calls).toHaveLength(4);
   });
 });
 

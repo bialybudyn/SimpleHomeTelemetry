@@ -53,6 +53,17 @@ describe('Klatka z kamery w chwili wykrycia ruchu', () => {
     expect(capture).toHaveBeenCalledTimes(1);
   });
 
+  it('zdjęcie z automatyzacji: bez limitu 5 s, po zrzucie z chwili wykrycia, bez czujnika w opisie', async () => {
+    const { snaps, capture, events } = setup();
+    b.registry.applyState('0xa', { occupancy: true });
+    const r = await snaps.takeNow('cam1', 'Drzwi → kamera (po obrocie)', Date.now() - 3000);
+    expect(r).toBe('zdjęcie zrobione');
+    expect(capture).toHaveBeenCalledTimes(2);
+    expect(snaps.list()[0]).toMatchObject({ camera_id: 'cam1', sensor_ieee: '', sensor_name: 'Drzwi → kamera (po obrocie)' });
+    expect(snaps.list()[0].delay_ms).toBeGreaterThanOrEqual(3000);
+    expect(events).toHaveLength(2);
+  });
+
   it('czujnik otwarcia z kamerą: zrzut przy otwarciu (contact=false), nie przy zamknięciu', async () => {
     const { capture } = setup();
     b.registry.upsert('0xc', { friendly_name: 'Drzwi wejściowe', model: 'SNZB-04', motion_camera_id: 'cam2' }, { silent: true });

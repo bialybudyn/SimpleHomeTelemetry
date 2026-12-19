@@ -75,19 +75,34 @@ export class MotionSnapshots {
     const started = this.now();
     if (this.pending.has(cameraId)) return;
     if (started - (this.lastStart.get(cameraId) ?? 0) < MIN_INTERVAL_MS) return;
+    await this.shoot(cameraId, d.ieee_address, d.friendly_name, started);
+  }
+
+  /**
+   * Zrzut zamówiony przez automatyzację (np. po obrocie kamery w stronę drzwi): bez limitu 5 s —
+   * zastępuje klatkę z chwili wykrycia, bo pokazuje to, co kamera widzi już po obrocie.
+   * Zwraca opis wyniku do „ostatniego wyniku” automatyzacji.
+   */
+  async takeNow(cameraId: string, label: string, detectedAt: number): Promise<string> {
+    // trwa zrzut z chwili wykrycia — czekamy na niego, żeby nie nadpisał późniejszej klatki
+    for (let i = 0; i < 40 && this.pending.has(cameraId); i++) await new Promise((r) => setTimeout(r, 250));
+    return this.shoot(cameraId, '', label, detectedAt);
+  }
+
+  private async shoot(cameraId: string, ieee: string, name: string, started: number): Promise<string> {
     this.pending.add(cameraId);
-    this.lastStart.set(cameraId, started);
+    this.lastStart.set(cameraId, this.now());
     try {
       const res = await this.capture(cameraId);
       if ('error' in res) {
-        console.warn(`[CCTV] Zrzut przy ruchu (${d.friendly_name}) nieudany: ${res.error}`);
-        return;
+        console.warn(`[CCTV] Zrzut (${name}) nieudany: ${res.error}`);
+        return `zdjęcie nieudane: ${res.error}`;
       }
       const captured = this.now();
       const shot: Snapshot = {
         camera_id: cameraId,
-        sensor_ieee: d.ieee_address,
-        sensor_name: d.friendly_name,
+        sensor_ieee: ieee,
+        sensor_name: name,
         detected_at: new Date(started).toISOString(),
         captured_at: new Date(captured).toISOString(),
         delay_ms: captured - started,
@@ -98,8 +113,10 @@ export class MotionSnapshots {
       this.shots.set(cameraId, shot);
       const { jpeg: _jpeg, ...info } = shot;
       this.events.broadcast({ type: 'motion_snapshot', snapshot: info });
+      return 'zdjęcie zrobione';
     } catch (err) {
       console.warn('[CCTV] Zrzut przy ruchu nieudany:', err);
+      return 'zdjęcie nieudane';
     } finally {
       this.pending.delete(cameraId);
     }

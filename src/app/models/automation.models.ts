@@ -25,7 +25,7 @@ export type AutomationTrigger =
   | { kind: 'weather_warning'; minLevel: 1 | 2 | 3; match?: string }
   /** Burza w pobliżu: wyładowanie w promieniu alarmu burzowego (raz na burzę). */
   | { kind: 'storm_near' }
-  /** Ruch na którymkolwiek z czujników (occupancy: brak ruchu → ruch). */
+  /** Ruch albo otwarcie na którymkolwiek z czujników (brak ruchu → ruch, zamknięte → otwarte). */
   | { kind: 'motion'; deviceIds: string[] };
 
 /**
@@ -90,8 +90,9 @@ export type AutomationAction = (
   /**
    * Obrót kamery: pozycja, trasa (sekwencja pozycji), stop trasy, pozycja domowa.
    * returnAfterSec: po tylu sekundach od ostatniego odpalenia kamera wraca do pozycji domowej (0/brak = zostaje).
+   * snapshot: po dojechaniu na pozycję zdjęcie z kamery (okienko na Pulpicie, jak przy czujniku z kamerą).
    */
-  | { kind: 'cctv_ptz'; cameraId: string; op: PtzActionOp; target?: string; returnAfterSec?: number }
+  | { kind: 'cctv_ptz'; cameraId: string; op: PtzActionOp; target?: string; returnAfterSec?: number; snapshot?: boolean }
   /** Komunikat głosowy na telewizorach (Chromecast); brak targets = telewizory z ustawień komunikatów. */
   | { kind: 'announce'; text: string; targets?: string[] }
 ) & { delaySec?: number };

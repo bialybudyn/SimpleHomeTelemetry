@@ -33,6 +33,8 @@ interface Popup {
   sensorName: string;
   /** Ostatni czujnik to czujnik otwarcia (napis „Otwarte” zamiast „Ruch”). */
   open: boolean;
+  /** Okienko otworzyła automatyzacja (zdjęcie po obrocie), a nie czujnik. */
+  auto?: boolean;
   /** Czas ostatniego wykrycia ruchu. */
   motionAt: number;
   /** Od kiedy żaden z czujników nie widzi ruchu (null = ruch trwa). */
@@ -84,7 +86,7 @@ interface Popup {
                 <div class="absolute inset-x-0 bottom-0 p-2 flex items-center justify-between gap-2 bg-gradient-to-t from-black/80 to-transparent text-[10px] font-mono">
                   <span class="flex items-center gap-1 truncate" [class.text-rose-300]="p.idleSince === null" [class.text-slate-300]="p.idleSince !== null">
                     <mat-icon class="!text-[14px] !w-3.5 !h-3.5">directions_run</mat-icon>
-                    <span class="truncate">{{ p.open ? (p.idleSince === null ? 'Otwarte: ' : 'Zamknięte: ') : p.idleSince === null ? 'Ruch: ' : 'Ruch ustał: ' }}{{ p.sensorName }}</span>
+                    <span class="truncate">{{ p.auto ? 'Automatyzacja: ' : p.open ? (p.idleSince === null ? 'Otwarte: ' : 'Zamknięte: ') : p.idleSince === null ? 'Ruch: ' : 'Ruch ustał: ' }}{{ p.sensorName }}</span>
                   </span>
                   <mat-icon class="!text-[16px] !w-4 !h-4 text-white/60 group-hover:text-white shrink-0">open_in_full</mat-icon>
                 </div>
@@ -127,7 +129,7 @@ interface Popup {
             <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0"></span>
             <span class="font-bold text-white truncate">{{ c.name }}</span>
             @if (expandedPopup(); as p) {
-              <span class="text-xs text-slate-400 truncate">· {{ p.open ? (p.idleSince === null ? 'otwarte' : 'zamknięte') : p.idleSince === null ? 'ruch' : 'ruch ustał' }}: {{ p.sensorName }}</span>
+              <span class="text-xs text-slate-400 truncate">· {{ p.auto ? 'automatyzacja' : p.open ? (p.idleSince === null ? 'otwarte' : 'zamknięte') : p.idleSince === null ? 'ruch' : 'ruch ustał' }}: {{ p.sensorName }}</span>
             }
             @if (client.statusOf(c.id, 'main'); as st) {
               <span class="text-xs font-mono text-slate-500">{{ st.state === 'live' ? st.fps + ' kl/s' : '' }}</span>
@@ -282,7 +284,10 @@ export class MotionCameraPopups implements OnDestroy {
 
     effect(() => {
       const snap = this.telemetry.lastMotionSnapshot();
-      if (snap) untracked(() => this.putSnapshot(snap));
+      if (snap) untracked(() => {
+        this.putSnapshot(snap);
+        this.openForAutomation(snap);
+      });
     });
 
     effect(() => {
@@ -364,6 +369,19 @@ export class MotionCameraPopups implements OnDestroy {
     }
   }
 
+  /**
+   * Zdjęcie z automatyzacji (np. po obrocie kamery na drzwi) — bez czujnika z przypisaną kamerą okienka
+   * jeszcze nie ma: otwieramy je jak po ustaniu ruchu, więc samo zniknie po 30 s.
+   */
+  private openForAutomation(s: MotionSnapshotInfo): void {
+    if (s.sensor_ieee || this.popups().some((p) => p.cameraId === s.camera_id)) return;
+    const cam = this.cameraMap().get(s.camera_id);
+    if (!cam?.enabled) return;
+    const now = Date.now();
+    this.dismissed.delete(s.camera_id);
+    this.popups.update((list) => [...list, { cameraId: s.camera_id, sensors: [], sensorName: s.sensor_name, open: false, auto: true, motionAt: now, idleSince: now }].slice(-MAX_POPUPS));
+  }
+
   private putSnapshot(s: MotionSnapshotInfo): void {
     const cur = this.snapshots().get(s.camera_id);
     if (cur && cur.seq >= s.seq) return;
@@ -432,6 +450,7 @@ export class MotionCameraPopups implements OnDestroy {
           sensors: existing.sensors.includes(d.ieee_address) ? existing.sensors : [...existing.sensors, d.ieee_address],
           sensorName: d.friendly_name,
           open: isOpenSensor(d),
+          auto: false,
           motionAt: now,
           idleSince: null,
         };

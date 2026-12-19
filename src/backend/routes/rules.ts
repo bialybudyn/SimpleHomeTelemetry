@@ -53,6 +53,8 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
     if (!Number.isFinite(ret) || ret < 0 || ret > 86_400) return { ok: false, error: 'Powrót kamery: od 0 do 86400 s.' };
     if (act['op'] === 'preset' && ret > 0) act['returnAfterSec'] = Math.round(ret);
     else delete act['returnAfterSec'];
+    if (act['op'] === 'preset' && act['snapshot'] === true) act['snapshot'] = true;
+    else delete act['snapshot'];
   }
   let active: Automation['active'];
   const aw = b['active'] as Record<string, unknown> | undefined;

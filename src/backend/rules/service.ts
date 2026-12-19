@@ -16,6 +16,7 @@ import { BUTTON_ACTION_LABELS, DEFAULT_AUTOMATION_LOCATION, MAX_ACTION_DELAY_SEC
 import { activeWindowAllows, compareOp, evalConditionGroup, scheduleMatches, type EvalContext } from './engine';
 import { sunTimes } from './sun';
 import type { WeatherAlert } from '../../app/models/weather-alerts.models';
+import { cameraSensorActive, isOpenSensor, type Device } from '../../app/models/telemetry.models';
 
 const TICK_MS = 20_000;
 
@@ -48,6 +49,8 @@ export class RulesService {
   private lastOccupancy = new Map<string, boolean>(); // czujniki ruchu: poprzedni stan (ieee → ruch)
   /** Akcje z opóźnieniem czekające na wykonanie (automatyzacja → zaplanowane akcje). */
   private delayed = new Map<string, Delayed[]>();
+  /** Zdjęcie z kamery po dojechaniu na pozycję (akcja cctv_ptz ze snapshot); ustawia kontekst. */
+  ptzSnapshot: ((cameraId: string, label: string) => Promise<string>) | null = null;
   private ptzReturn = new Map<string, { timer: ReturnType<typeof setTimeout>; act: Extract<AutomationAction, { kind: 'cctv_ptz' }> }>(); // powrót kamery do pozycji domowej
 
   constructor(
@@ -110,7 +113,7 @@ export class RulesService {
     this.stop();
     // Stan czujników ruchu z rejestru: pierwszy ruch po restarcie też odpala
     for (const d of this.registry.all() as unknown as Record<string, unknown>[]) {
-      if (typeof d['occupancy'] === 'boolean') this.lastOccupancy.set(String(d['ieee_address']), d['occupancy'] as boolean);
+      if (typeof d['occupancy'] === 'boolean' || typeof d['contact'] === 'boolean') this.lastOccupancy.set(String(d['ieee_address']), cameraSensorActive(d as Pick<Device, 'occupancy' | 'contact'>));
     }
     this.unsub = this.events.subscribe((ev) => this.onEvent(ev));
     this.timer = setInterval(() => this.tick(), TICK_MS);
@@ -170,16 +173,18 @@ export class RulesService {
     const dev = ev['device'] as Record<string, unknown> | undefined;
     const id = dev?.['ieee_address'] as string | undefined;
     if (!id) return;
-    // Czujniki ruchu: odpal na przejściu brak ruchu → ruch (pierwszy odczyt po starcie nie odpala)
-    if (typeof dev!['occupancy'] === 'boolean') {
-      const occ = dev!['occupancy'] as boolean;
+    // Czujniki ruchu i otwarcia: odpal na przejściu brak ruchu → ruch / zamknięte → otwarte
+    // (pierwszy odczyt po starcie nie odpala)
+    if (typeof dev!['occupancy'] === 'boolean' || typeof dev!['contact'] === 'boolean') {
+      const d = dev as Pick<Device, 'occupancy' | 'contact'>;
+      const occ = cameraSensorActive(d);
       const prev = this.lastOccupancy.get(id);
       this.lastOccupancy.set(id, occ);
       if (occ) {
         const name = String(dev!['friendly_name'] ?? id);
         for (const a of this.automations) {
           if (!a.enabled || a.trigger.kind !== 'motion' || !a.trigger.deviceIds.includes(id)) continue;
-          if (prev === false) void this.fire(a, `ruch: ${name}`);
+          if (prev === false) void this.fire(a, `${isOpenSensor(d) ? 'otwarcie' : 'ruch'}: ${name}`);
           else {
             // ruch trwa — kamera jeszcze nie wraca, opóźnione akcje (np. zgaś światło) czekają dalej
             this.extendPtzReturn(a.id);
@@ -394,7 +399,14 @@ export class RulesService {
       if (!this.cctvPtz) return 'obrót kamer niedostępny';
       const res = await this.cctvPtz(act);
       this.schedulePtzReturn(automationId, act);
-      return act.op === 'preset' && act.returnAfterSec ? `${res} (powrót za ${act.returnAfterSec} s)` : res;
+      let out = act.op === 'preset' && act.returnAfterSec ? `${res} (powrót za ${act.returnAfterSec} s)` : res;
+      if (act.op === 'preset' && act.snapshot && this.ptzSnapshot) {
+        // zdjęcie dopiero po dojechaniu — nie wstrzymuje kolejnych akcji
+        const name = this.get(automationId)?.name ?? 'Automatyzacja';
+        void this.ptzSnapshot(act.cameraId, `${name} (po obrocie)`).catch((e: unknown) => console.warn(`[AUTOMATYZACJE] Zdjęcie po obrocie nieudane: ${e instanceof Error ? e.message : String(e)}`));
+        out += ', zdjęcie po dojechaniu';
+      }
+      return out;
     }
     if (act.kind === 'announce') {
       if (!this.announce) return 'komunikaty głosowe niedostępne';

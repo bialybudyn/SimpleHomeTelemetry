@@ -257,7 +257,7 @@ function newDraft(): Automation {
                 <option value="sun">Wschód / zachód słońca</option>
                 <option value="inverter">Falownik / PV</option>
                 <option value="button">Kliknięcie przycisku</option>
-                <option value="motion">Czujnik ruchu</option>
+                <option value="motion">Czujnik ruchu / otwarcia</option>
                 <option value="weather_warning">Ostrzeżenie IMGW (burza, upał…)</option>
                 <option value="storm_near">Burza w pobliżu (wyładowania)</option>
               </select>
@@ -269,12 +269,16 @@ function newDraft(): Automation {
                         <button (click)="toggleMotionSensor(dev.ieee_address)" class="px-2.5 py-1.5 rounded-lg text-xs cursor-pointer flex items-center gap-1"
                           [class.bg-fuchsia-600]="hasMotionSensor(dev.ieee_address)" [class.text-white]="hasMotionSensor(dev.ieee_address)"
                           [class.bg-slate-800]="!hasMotionSensor(dev.ieee_address)" [class.text-slate-300]="!hasMotionSensor(dev.ieee_address)">
-                          <mat-icon class="text-xs !w-3.5 !h-3.5" [class.text-amber-300]="dev.occupancy">{{ dev.occupancy ? 'directions_run' : 'sensors' }}</mat-icon>{{ dev.friendly_name }}
+                          @if (isContact(dev)) {
+                            <mat-icon class="text-xs !w-3.5 !h-3.5" [class.text-amber-300]="dev.contact === false">{{ dev.contact === false ? 'door_open' : 'door_front' }}</mat-icon>{{ dev.friendly_name }}
+                          } @else {
+                            <mat-icon class="text-xs !w-3.5 !h-3.5" [class.text-amber-300]="dev.occupancy">{{ dev.occupancy ? 'directions_run' : 'sensors' }}</mat-icon>{{ dev.friendly_name }}
+                          }
                         </button>
                       }
                     </div>
-                    @if (!motionSensors().length) { <div class="text-[11px] text-amber-300">Brak sparowanych czujników ruchu.</div> }
-                    <div class="text-[11px] text-slate-500">Działa, gdy którykolwiek z zaznaczonych czujników wykryje ruch (przejście z „brak ruchu” na „ruch”).</div>
+                    @if (!motionSensors().length) { <div class="text-[11px] text-amber-300">Brak sparowanych czujników ruchu ani otwarcia.</div> }
+                    <div class="text-[11px] text-slate-500">Działa, gdy którykolwiek z zaznaczonych czujników wykryje ruch (z „brak ruchu” na „ruch”) albo otwarcie (z „zamknięte” na „otwarte”).</div>
                   </div>
                 }
                 @case ('button') {
@@ -472,6 +476,11 @@ function newDraft(): Automation {
                           po <input type="number" min="5" max="86400" class="field !w-20 !py-1" [value]="anyA(act).returnAfterSec" (input)="patchAct($index, { returnAfterSec: num($event) })" aria-label="Sekundy do powrotu" /> s
                           <span class="text-slate-500">{{ d.trigger.kind === 'motion' ? '(liczone od ostatniego ruchu)' : '' }}</span>
                         }
+                      </label>
+                      <label class="basis-full flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                        <input type="checkbox" class="accent-fuchsia-500" [checked]="anyA(act).snapshot === true" (change)="patchAct($index, { snapshot: checked($event) })" />
+                        zrób zdjęcie po dojechaniu
+                        <span class="text-slate-500">(np. kto wchodzi drzwiami; pokaże się w okienku na Pulpicie)</span>
                       </label>
                     }
                   } @else if (act.kind === 'device_command') {
@@ -728,8 +737,14 @@ export class AutomationsView {
     return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
   }
 
-  /** Czujniki ruchu (kategoria „occupancy” albo pole occupancy). */
-  readonly motionSensors = computed(() => this.telemetry.devices().filter((d) => d.category === 'occupancy' || typeof d.occupancy === 'boolean'));
+  /** Czujniki ruchu i otwarcia (kategoria albo pole occupancy / contact). */
+  readonly motionSensors = computed(() =>
+    this.telemetry.devices().filter((d) => d.category === 'occupancy' || d.category === 'contact' || typeof d.occupancy === 'boolean' || typeof d.contact === 'boolean'),
+  );
+
+  isContact(d: Device): boolean {
+    return d.category === 'contact' || (typeof d.contact === 'boolean' && typeof d.occupancy !== 'boolean');
+  }
   hasMotionSensor(id: string): boolean {
     const t = this.draft()?.trigger;
     return t?.kind === 'motion' && t.deviceIds.includes(id);
@@ -847,7 +862,7 @@ export class AutomationsView {
     }
     if (t.kind === 'schedule') return `o ${t.time}${t.days.length ? ' (' + t.days.map((d) => DAYS.find((x) => x.v === d)?.l).join(',') + ')' : ' codziennie'}`;
     if (t.kind === 'storm_near') return 'burza w pobliżu (wyładowania)';
-    if (t.kind === 'motion') return `ruch: ${t.deviceIds.map((id) => this.deviceName(id)).join(', ') || '—'}`;
+    if (t.kind === 'motion') return `ruch/otwarcie: ${t.deviceIds.map((id) => this.deviceName(id)).join(', ') || '—'}`;
     if (t.kind === 'weather_warning') return `ostrzeżenie IMGW od ${t.minLevel}°${t.match ? ` („${t.match}”)` : ''}`;
     if (t.kind === 'sun') return `${t.event === 'sunrise' ? 'wschód' : 'zachód'} słońca${t.offsetMin ? (t.offsetMin > 0 ? ' +' : ' ') + t.offsetMin + ' min' : ''}`;
     return `falownik: ${METRICS.find((m) => m.v === t.metric)?.label} ${t.op}${t.op === 'changed' ? '' : ' ' + t.value}`;
