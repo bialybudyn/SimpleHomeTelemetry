@@ -1218,8 +1218,13 @@ export class VoiceService {
       const known = TV_APPS.find((a) => a.key === intent.app);
       if (known) {
         appFor = (d) => {
-          const listed = (d.tv_apps ?? []).find((a) => known.re.test(norm(a.title).replace(/[^a-z]/g, '')) || a.id.toLowerCase().includes(known.key));
+          // „YouTube” zamiast „YouTube Kids”: z pasujących najkrótsza nazwa
+          const listed = (d.tv_apps ?? [])
+            .filter((a) => known.re.test(norm(a.title).replace(/[^a-z]/g, '')) || a.id.toLowerCase().includes(known.key))
+            .sort((x, y) => x.title.length - y.title.length)[0];
           if (listed) return { id: listed.id, title: listed.title };
+          // telewizor podał listę aplikacji, a tej na niej nie ma — nie jest zainstalowana
+          if ((d.tv_apps ?? []).length) return null;
           const fallback = d.tv_brand === 'lg' ? LG_APP_IDS[known.key] : d.tv_brand === 'androidtv' ? ATV_APP_IDS[known.key] : undefined;
           // telewizor już raz jej nie otworzył — nie jest zainstalowana
           if (fallback && d.tv_apps_missing?.includes(fallback)) return null;

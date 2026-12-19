@@ -466,6 +466,28 @@ describe('VoiceService', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it('aplikacje: tylko z czasownikiem albo sama nazwa; telewizor z listą bez aplikacji jej nie dostaje; YouTube, nie YouTube Kids', async () => {
+    const extra = [
+      dev('tvk', 'Telewizor Kanciapa', 'tv', {
+        state: 'ON', room: 'Kanciapa', tv_brand: 'lg',
+        tv_apps: [{ id: 'youtube.leanback.kids.v4', title: 'YouTube Kids' }, { id: 'youtube.leanback.v4', title: 'YouTube' }, { id: 'netflix', title: 'Netflix' }],
+      }),
+    ];
+    DEVICES.push(...extra);
+    onTestFinished(() => void DEVICES.splice(DEVICES.length - extra.length, extra.length));
+    expect(parseCommand('jadalnią łazienki disney').kind).not.toBe('tv_app');
+    expect(parseCommand('hbo obróć kamerę na korytarz').kind).not.toBe('tv_app');
+    expect(parseCommand('włącz netflix w salonie').kind).toBe('tv_app');
+    expect(parseCommand('netflix na telewizorze').kind).toBe('tv_app');
+    const { voice, send } = setup();
+    await voice.handle('włącz youtube w kanciapie');
+    expect(send.mock.calls.map((c) => c[1])).toEqual([{ tv_app: 'youtube.leanback.v4' }]);
+    send.mockClear();
+    // Kodi jest tylko na telewizorze w salonie; LG w kanciapie (włączony) ma listę bez Kodi
+    await voice.handle('włącz kodi');
+    expect(send.mock.calls.map((c) => [c[0].ieee_address, c[1]])).toEqual([['tvs', { tv_app: 'org.xbmc.kodi' }]]);
+  });
+
   it('polecenie mówione wykonuje się tak, jak usłyszane (bez zgadywania odwrotnego)', async () => {
     const { voice, send } = setup();
     // Gniazdko Kanciapa jest włączone — „włącz” nic nie zmienia, ale nie zamienia się w „wyłącz”

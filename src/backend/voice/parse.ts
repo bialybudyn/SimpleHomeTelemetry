@@ -467,7 +467,11 @@ function parseNow(text: string): Intent {
   const tvTarget = target.filter((w) => !TV_APPS.some((a) => a.re.test(w)) && !/^(aplikac|otworz|hdmi|kanal|nastepn|poprzedn|kolejn|gore|dol|wyzej|nizej|pauz|zapauzuj|wstrzymaj|odtwarzaj|odtworz|wznow|graj|leci|telewizj|wejsci|przelacz|film)/.test(w));
   // „hbo światło jadalnię” — przesłyszane „zapal”: zdanie o świetle nie uruchamia aplikacji w telewizorze
   const aboutLight = has(t, /^(swiatl|swiatel|oswietl|lamp|zarow|zyrandol|kinkiet)/);
-  if (!has(t, /^przypomn/) && !aboutLight) {
+  // Aplikacja tylko z czasownikiem („włącz netflix”) albo sama nazwa („netflix na telewizorze”):
+  // „jadalnią łazienki disney” to szum rozmowy, a nie polecenie
+  const appVerb = has(t, /^(wlacz|wlaczyc|uruchom|uruchomic|odpal|otworz|otworzyc|pusc|zapusc|daj|wejdz|przejdz)$/);
+  const appAlone = tvTarget.every((w) => /^(w|na|telewiz|tv$|tiwi)/.test(w));
+  if (!has(t, /^przypomn/) && !aboutLight && !has(t, /^(obroc|obrot|kamer)/) && (appVerb || appAlone)) {
     const app = TV_APPS.find((a) => has(t, a.re));
     if (app) return { kind: 'tv_app', app: app.key, target: tvTarget };
     if (has(t, /^aplikac/) && has(t, /^(otworz|uruchom|wlacz|odpal)$/)) return { kind: 'tv_app', app: '', target: tvTarget };

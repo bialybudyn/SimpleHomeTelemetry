@@ -65,6 +65,12 @@ function setup(over: Partial<CameraListenSettings> = {}, active = true) {
 }
 
 describe('nasłuch „hej dom” w kamerze', () => {
+  it('stripWake: „hbo” na początku to przesłyszane „hej dom”', () => {
+    expect(stripWake('hej dom hbo obróć kamerę na korytarz')).toBe('obróć kamerę na korytarz');
+    expect(stripWake('hbo światło jadalnię')).toBe('światło jadalnię');
+    expect(stripWake('hej dom włącz hbo')).toBe('włącz hbo');
+  });
+
   it('stripWake: usuwa „hej dom” i to, co przed nim', () => {
     expect(stripWake('hej dom zgaś światło w salonie')).toBe('zgaś światło w salonie');
     expect(stripWake('[unk] telewizor hej dom włącz kino')).toBe('włącz kino');
@@ -125,6 +131,16 @@ describe('nasłuch „hej dom” w kamerze', () => {
     expect(info.cameras).toEqual([expect.objectContaining({ id: 'c1', name: 'Sonoff PTZ', state: 'listening' })]);
     l.stop();
     expect(worker.killed && ff.p.killed).toBe(true);
+  });
+
+  it('długi ciąg słów (rozmowa w tle) nie jest wykonywany', async () => {
+    const { l, procs, handle } = setup({ reply_tv: false });
+    l.start();
+    procs[0].p.stdout.write('{"command": "hej dom emily obróć dobry dziewiątej pracuje jaki się okno zacznij lampę albercie luna trybie salonem", "free": ""}\n');
+    await flush();
+    await flush();
+    expect(handle).not.toHaveBeenCalled();
+    expect(l.info().history[0]).toMatchObject({ ok: false, reply: expect.stringContaining('za dużo słów') });
   });
 
   it('samo „hej dom” bez polecenia nic nie wykonuje; przypomnienie bierze rozpoznanie swobodne', async () => {

@@ -78,7 +78,12 @@ export function stripWake(text: string): string {
   const t = text.replace(/\[unk\]/g, ' ').replace(/\s+/g, ' ').trim();
   const m = /(^|\s)hej\s+dom(\s|$)/i.exec(t);
   // resztka wybudzenia na początku („dom włącz telewizor”) — polecenia nie zaczynają się od „hej” ani „dom”
-  const rest = (m ? t.slice(m.index + m[0].length) : t).trim().replace(/^(hej\s+)?dom(\s+|$)/i, '').replace(/^hej(\s+|$)/i, '');
+  // „hbo” na początku to przesłyszane „hej dom” z nagrania sprzed polecenia („hbo obróć kamerę na korytarz”)
+  const rest = (m ? t.slice(m.index + m[0].length) : t)
+    .trim()
+    .replace(/^(hej\s+)?dom(\s+|$)/i, '')
+    .replace(/^hej(\s+|$)/i, '')
+    .replace(/^hbo\s+(?=\S)/i, '');
   // przypadkowe słowo przed czasownikiem („video wyłącz światła”) — szum albo oddech po „hej dom”
   const VERB = '(?:włącz|wyłącz|zapal|zgaś)(?:\\s|$)';
   return rest.replace(new RegExp(`^(?!${VERB})\\S+\\s+(?=${VERB})`, 'i'), '');
@@ -316,6 +321,8 @@ export interface CameraListenerDeps {
 }
 
 const HISTORY = 15;
+/** Polecenie dłuższe niż tyle słów (bez przypomnień) to szum rozmowy, nie polecenie. */
+export const MAX_COMMAND_WORDS = 10;
 const STALL_MS = 30_000;
 /** Wyciszenie nasłuchu przy obrocie kamery (przejazd, ruch ciągły, zapas po zatrzymaniu). */
 export const PTZ_QUIET_GO_MS = 8_000;
@@ -816,7 +823,11 @@ export class CameraListener {
   }
 
   private async onCommand(camera: string, heard: string, tv = true): Promise<VoiceReply> {
-    const r = await this.deps.handle(heard.slice(0, 300)).catch(
+    // Długi ciąg słów to rozmowa albo telewizor w tle, nie polecenie — nie zgadujemy, co z niego wykonać
+    const words = heard.split(/\s+/).filter(Boolean).length;
+    const r = words > MAX_COMMAND_WORDS && !/przypomn/.test(heard)
+      ? { ok: false, reply: 'Usłyszałem za dużo słów naraz — pewnie rozmowę w tle. Powtórz samo polecenie.', intent: 'unknown' as const, devices: [] }
+      : await this.deps.handle(heard.slice(0, 300)).catch(
       (e: unknown): VoiceReply => ({ ok: false, reply: `Nie udało się: ${e instanceof Error ? e.message : String(e)}`, intent: 'unknown', devices: [] }),
     );
     this.history = [{ at: this.now(), camera, heard, reply: r.reply, ok: r.ok }, ...this.history].slice(0, HISTORY);
