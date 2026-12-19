@@ -252,8 +252,18 @@ export interface Device {
   motion_alarm_enabled?: boolean | null;
   contact_alarm_enabled?: boolean | null;
   water_alarm_enabled?: boolean | null;
-  /** Kamera CCTV (id) otwierana w okienku na Pulpicie, gdy czujnik ruchu wykryje ruch. */
+  /** Kamera CCTV (id) otwierana w okienku na Pulpicie, gdy czujnik ruchu wykryje ruch albo czujnik otwarcia — otwarcie. */
   motion_camera_id?: string | null;
+}
+
+/** Czujnik przypisany do kamery „działa”: wykrył ruch albo drzwi/okno są otwarte. */
+export function cameraSensorActive(d: Pick<Device, 'occupancy' | 'contact'>): boolean {
+  return d.occupancy === true || d.contact === false;
+}
+
+/** Czujnik otwarcia (a nie ruchu) — do opisów: „Otwarte” zamiast „Ruch”. */
+export function isOpenSensor(d: Pick<Device, 'occupancy' | 'contact'>): boolean {
+  return typeof d.contact === 'boolean' && typeof d.occupancy !== 'boolean';
 }
 
 /** Klatka z kamery zrobiona w chwili, gdy przypisany czujnik wykrył ruch (obraz: /api/cctv/cameras/:id/motion-snapshot). */

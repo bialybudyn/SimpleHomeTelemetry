@@ -52,4 +52,18 @@ describe('Klatka z kamery w chwili wykrycia ruchu', () => {
     await flush();
     expect(capture).toHaveBeenCalledTimes(1);
   });
+
+  it('czujnik otwarcia z kamerą: zrzut przy otwarciu (contact=false), nie przy zamknięciu', async () => {
+    const { capture } = setup();
+    b.registry.upsert('0xc', { friendly_name: 'Drzwi wejściowe', model: 'SNZB-04', motion_camera_id: 'cam2' }, { silent: true });
+    b.registry.applyState('0xc', { contact: true });
+    await flush();
+    expect(capture).not.toHaveBeenCalled();
+    b.registry.applyState('0xc', { contact: false });
+    await flush();
+    expect(capture).toHaveBeenCalledWith('cam2');
+    b.registry.applyState('0xc', { contact: true });
+    await flush();
+    expect(capture).toHaveBeenCalledTimes(1);
+  });
 });

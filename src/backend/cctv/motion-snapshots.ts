@@ -1,7 +1,7 @@
 import type { EventBus } from '../events';
 import type { DeviceRegistry } from '../registry';
 import type { CctvService } from './service';
-import type { Device, MotionSnapshotInfo } from '../../app/models/telemetry.models';
+import { cameraSensorActive, type Device, type MotionSnapshotInfo } from '../../app/models/telemetry.models';
 
 export type { MotionSnapshotInfo };
 
@@ -34,7 +34,7 @@ export class MotionSnapshots {
   start(): void {
     if (this.unsub) return;
     // Stan sprzed startu to punkt odniesienia, a nie nowy ruch
-    for (const d of this.registry.all()) this.last.set(d.ieee_address, d.occupancy === true);
+    for (const d of this.registry.all()) this.last.set(d.ieee_address, cameraSensorActive(d));
     this.unsub = this.events.subscribe((ev) => {
       if (ev['type'] === 'device_updated' && ev['device']) this.onDevice(ev['device'] as Device);
     });
@@ -59,7 +59,7 @@ export class MotionSnapshots {
   }
 
   private onDevice(d: Device): void {
-    const motion = d.occupancy === true;
+    const motion = cameraSensorActive(d);
     const prev = this.last.get(d.ieee_address);
     this.last.set(d.ieee_address, motion);
     if (!motion || prev === true || !d.motion_camera_id) return;

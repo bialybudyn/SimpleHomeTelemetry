@@ -1575,18 +1575,18 @@ import {
           }
 
           <!-- Kamera CCTV pokazywana w okienku na Pulpicie po wykryciu ruchu -->
-          @if (category() === 'occupancy') {
+          @if (category() === 'occupancy' || category() === 'contact') {
             <div class="flex items-center justify-between gap-2 pt-1">
               <span class="text-[11px] font-bold text-slate-400 flex items-center gap-1.5 shrink-0">
                 <mat-icon class="text-sm !w-4 !h-4" [class.text-rose-400]="!!device().motion_camera_id" [class.text-slate-500]="!device().motion_camera_id">videocam</mat-icon>
-                <span>Kamera przy ruchu</span>
+                <span>{{ category() === 'contact' ? 'Kamera przy otwarciu' : 'Kamera przy ruchu' }}</span>
               </span>
               @if (cameras().length > 0 || device().motion_camera_id) {
                 <select
                   (click)="$event.stopPropagation()"
                   (change)="setMotionCamera($any($event.target).value)"
                   class="min-w-0 max-w-[60%] px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-white focus:outline-none focus:border-rose-500 cursor-pointer"
-                  title="Po wykryciu ruchu na Pulpicie otworzy się okienko z podglądem tej kamery"
+                  [title]="category() === 'contact' ? 'Po otwarciu na Pulpicie otworzy się okienko z podglądem tej kamery (i zrzut klatki)' : 'Po wykryciu ruchu na Pulpicie otworzy się okienko z podglądem tej kamery'"
                 >
                   <option value="" [selected]="!device().motion_camera_id">— brak —</option>
                   @for (c of cameras(); track c.id) {
@@ -1762,7 +1762,7 @@ export class DeviceCard {
   });
 
   private readonly loadCameras = effect(() => {
-    if (this.category() === 'occupancy') untracked(() => void this.cctvCameras.load());
+    if (this.category() === 'occupancy' || this.category() === 'contact') untracked(() => void this.cctvCameras.load());
   });
 
   setMotionCamera(cameraId: string): void {

@@ -19,7 +19,7 @@ import { Telemetry } from '../../services/telemetry';
 import { CctvCameras, type CctvCamera } from '../../services/cctv-cameras';
 import { CctvPlayers, CctvStreamCanvas } from '../cctv-view/cctv-players';
 import { CctvClient, type CctvStreamRequest } from '../cctv-view/cctv-client';
-import type { Device, MotionSnapshotInfo } from '../../models/telemetry.models';
+import { cameraSensorActive, isOpenSensor, type Device, type MotionSnapshotInfo } from '../../models/telemetry.models';
 
 /** Ile okienek naraz (każde to osobny strumień z kamery). */
 const MAX_POPUPS = 4;
@@ -31,6 +31,8 @@ interface Popup {
   /** Czujniki, które otworzyły okienko (nazwa ostatniego jest w nagłówku). */
   sensors: string[];
   sensorName: string;
+  /** Ostatni czujnik to czujnik otwarcia (napis „Otwarte” zamiast „Ruch”). */
+  open: boolean;
   /** Czas ostatniego wykrycia ruchu. */
   motionAt: number;
   /** Od kiedy żaden z czujników nie widzi ruchu (null = ruch trwa). */
@@ -82,7 +84,7 @@ interface Popup {
                 <div class="absolute inset-x-0 bottom-0 p-2 flex items-center justify-between gap-2 bg-gradient-to-t from-black/80 to-transparent text-[10px] font-mono">
                   <span class="flex items-center gap-1 truncate" [class.text-rose-300]="p.idleSince === null" [class.text-slate-300]="p.idleSince !== null">
                     <mat-icon class="!text-[14px] !w-3.5 !h-3.5">directions_run</mat-icon>
-                    <span class="truncate">{{ p.idleSince === null ? 'Ruch: ' : 'Ruch ustał: ' }}{{ p.sensorName }}</span>
+                    <span class="truncate">{{ p.open ? (p.idleSince === null ? 'Otwarte: ' : 'Zamknięte: ') : p.idleSince === null ? 'Ruch: ' : 'Ruch ustał: ' }}{{ p.sensorName }}</span>
                   </span>
                   <mat-icon class="!text-[16px] !w-4 !h-4 text-white/60 group-hover:text-white shrink-0">open_in_full</mat-icon>
                 </div>
@@ -125,7 +127,7 @@ interface Popup {
             <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0"></span>
             <span class="font-bold text-white truncate">{{ c.name }}</span>
             @if (expandedPopup(); as p) {
-              <span class="text-xs text-slate-400 truncate">· {{ p.idleSince === null ? 'ruch' : 'ruch ustał' }}: {{ p.sensorName }}</span>
+              <span class="text-xs text-slate-400 truncate">· {{ p.open ? (p.idleSince === null ? 'otwarte' : 'zamknięte') : p.idleSince === null ? 'ruch' : 'ruch ustał' }}: {{ p.sensorName }}</span>
             }
             @if (client.statusOf(c.id, 'main'); as st) {
               <span class="text-xs font-mono text-slate-500">{{ st.state === 'live' ? st.fps + ' kl/s' : '' }}</span>
@@ -250,7 +252,7 @@ export class MotionCameraPopups implements OnDestroy {
 
   private readonly cameraMap = computed(() => new Map(this.camerasService.cameras().map((c) => [c.id, c])));
 
-  /** Czujniki ruchu z przypisaną kamerą. */
+  /** Czujniki ruchu i otwarcia z przypisaną kamerą. */
   private readonly watched = computed(() =>
     this.telemetry.devices().filter((d) => !!d.motion_camera_id),
   );
@@ -385,7 +387,7 @@ export class MotionCameraPopups implements OnDestroy {
     const seen = new Set<string>();
     for (const d of devices) {
       seen.add(d.ieee_address);
-      const motion = d.occupancy === true;
+      const motion = cameraSensorActive(d);
       const prev = this.lastMotion.get(d.ieee_address);
       this.lastMotion.set(d.ieee_address, motion);
       const cameraId = d.motion_camera_id!;
@@ -429,12 +431,13 @@ export class MotionCameraPopups implements OnDestroy {
           ...existing,
           sensors: existing.sensors.includes(d.ieee_address) ? existing.sensors : [...existing.sensors, d.ieee_address],
           sensorName: d.friendly_name,
+          open: isOpenSensor(d),
           motionAt: now,
           idleSince: null,
         };
         return list.map((p) => (p === existing ? updated : p));
       }
-      const next = [...list, { cameraId, sensors: [d.ieee_address], sensorName: d.friendly_name, motionAt: now, idleSince: null }];
+      const next = [...list, { cameraId, sensors: [d.ieee_address], sensorName: d.friendly_name, open: isOpenSensor(d), motionAt: now, idleSince: null }];
       // Za dużo okienek: najpierw znika to, w którym ruch ustał najdawniej
       while (next.length > MAX_POPUPS) {
         const victims = next.filter((p) => p.cameraId !== this.expandedId());

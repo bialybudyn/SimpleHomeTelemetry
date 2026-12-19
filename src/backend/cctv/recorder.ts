@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Db } from '../db';
 import type { EventBus } from '../events';
 import type { DeviceRegistry } from '../registry';
-import type { Device } from '../../app/models/telemetry.models';
+import { cameraSensorActive, isOpenSensor, type Device } from '../../app/models/telemetry.models';
 import type {
   RecordingEvent,
   RecordingEventKind,
@@ -144,7 +144,7 @@ export class Recorder {
     this.rotate();
     this.timers.push(setInterval(() => this.sync(), SYNC_MS), setInterval(() => this.rotate(), ROTATE_MS));
     for (const t of this.timers) t.unref?.();
-    if (this.registry) for (const d of this.registry.all()) this.occupancy.set(d.ieee_address, d.occupancy === true);
+    if (this.registry) for (const d of this.registry.all()) this.occupancy.set(d.ieee_address, cameraSensorActive(d));
     this.unsub =
       this.events?.subscribe((ev) => {
         if (ev['type'] === 'device_updated' && ev['device']) this.onDevice(ev['device'] as Device);
@@ -273,9 +273,9 @@ export class Recorder {
 
   private onDevice(d: Device): void {
     const was = this.occupancy.get(d.ieee_address);
-    const now = d.occupancy === true;
+    const now = cameraSensorActive(d);
     this.occupancy.set(d.ieee_address, now);
-    if (now && was === false && d.motion_camera_id) this.addEvent(d.motion_camera_id, 'sensor', d.friendly_name);
+    if (now && was === false && d.motion_camera_id) this.addEvent(d.motion_camera_id, 'sensor', isOpenSensor(d) ? `${d.friendly_name}: otwarcie` : d.friendly_name);
   }
 
   // --- pliki ---

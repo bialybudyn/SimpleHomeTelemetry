@@ -14,7 +14,7 @@ export interface RecordingSettings {
 
 /**
  * person = kamera wykryła osobę, motion = kamera wykryła ruch, line/zone/face/tamper = przekroczenie linii,
- * wtargnięcie w strefę, twarz, zasłonięcie (API Hikvision/Hanwha), sensor = czujnik ruchu przypisany
+ * wtargnięcie w strefę, twarz, zasłonięcie (API Hikvision/Hanwha), sensor = czujnik ruchu lub otwarcia przypisany
  * do kamery, alarm = alarm panelu.
  */
 export type RecordingEventKind = 'person' | 'motion' | 'line' | 'zone' | 'face' | 'tamper' | 'sensor' | 'alarm';
