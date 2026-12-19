@@ -150,6 +150,8 @@ export function aimTarget(
 export class MotionTracker {
   private readonly o: TrackerOptions;
   private readonly watches = new Map<string, Watch>();
+  /** Potwierdzony ruch w kadrze (np. zdjęcia przy uzbrojonym domu). */
+  onMotion: ((cameraId: string) => void) | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -318,7 +320,10 @@ export class MotionTracker {
       if (ptz.tourRunning(id)) ptz.holdTour(id, this.returnMs(id));
       w.streak++;
       const following = w.lastAimAt > 0 && now - w.lastAimAt < this.o.followWindowMs;
-      if (w.streak >= (following ? this.o.followConfirmFrames : this.o.confirmFrames)) void this.follow(id, w, r.blob);
+      if (w.streak >= (following ? this.o.followConfirmFrames : this.o.confirmFrames)) {
+        this.onMotion?.(id);
+        void this.follow(id, w, r.blob);
+      }
       return;
     }
     w.streak = 0;

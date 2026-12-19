@@ -1,5 +1,5 @@
 import { Injectable, signal, computed, inject, PLATFORM_ID, DestroyRef } from '@angular/core';
-import type { AlarmConfig, AlarmStatus, ArmState } from '../models/arm.models';
+import type { AlarmConfig, AlarmPhoto, AlarmStatus, ArmState } from '../models/arm.models';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
@@ -143,6 +143,8 @@ export class Telemetry {
   /** Alarm: faza (wyjście / czuwa / wejście / ALARM) i ustawienia. */
   readonly alarmStatus = signal<AlarmStatus | null>(null);
   readonly alarmConfig = signal<AlarmConfig | null>(null);
+  /** Zdjęcia z kamer przy uzbrojonym domu z tej sesji panelu (najnowsze pierwsze). */
+  readonly alarmPhotos = signal<AlarmPhoto[]>([]);
 
   fetchArmState(): void {
     this.http.get<{ arm: ArmState; status: AlarmStatus; config: AlarmConfig }>('/api/alarm/status').subscribe({
@@ -795,6 +797,9 @@ export class Telemetry {
       case 'alarm_status':
         if (event['status']) this.alarmStatus.set(event['status'] as AlarmStatus);
         if (typeof event['panelSiren'] === 'boolean') this.alarmConfig.update((c) => (c ? { ...c, panelSiren: event['panelSiren'] as boolean } : c));
+        break;
+      case 'alarm_photo':
+        if (event['photo']) this.alarmPhotos.update((l) => [event['photo'] as AlarmPhoto, ...l].slice(0, 24));
         break;
       case 'motion_snapshot':
         if (event['snapshot']) this.lastMotionSnapshot.set(event['snapshot'] as MotionSnapshotInfo);

@@ -33,6 +33,10 @@ export interface AlarmDeps {
   announce?: (text: string) => void;
   /** Automatyzacje z wyzwalaczem „alarm”. */
   onAlarm?: (sensor: string) => void;
+  /** Seria zdjęć z kamer (zdarzenie w uzbrojonym domu); critical = trwa alarm. */
+  photos?: (cameraIds: string[], label: string, critical: boolean) => void;
+  /** Włączone kamery (do „zdjęcia ze wszystkich kamer”). */
+  cameras?: () => string[];
 }
 
 const clampInt = (v: unknown, min: number, max: number, def: number) => {
@@ -57,6 +61,10 @@ export function normalizeAlarmConfig(input: unknown): AlarmConfig {
   const cameraIds = (Array.isArray(o['cameraIds']) ? o['cameraIds'] : []).filter(
     (c): c is string => typeof c === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(c) && !cams.has(c) && !!cams.add(c),
   );
+  const pcams = new Set<string>();
+  const photoCameraIds = (Array.isArray(o['photoCameraIds']) ? o['photoCameraIds'] : []).filter(
+    (c): c is string => typeof c === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(c) && !pcams.has(c) && !!pcams.add(c),
+  );
   return {
     allContacts: o['allContacts'] !== false,
     excluded,
@@ -67,6 +75,9 @@ export function normalizeAlarmConfig(input: unknown): AlarmConfig {
     cameraIds,
     panelSiren: o['panelSiren'] !== false,
     announce: o['announce'] !== false,
+    photos: o['photos'] !== false,
+    photoAllCameras: o['photoAllCameras'] !== false,
+    photoCameraIds,
   };
 }
 
@@ -85,6 +96,8 @@ export class AlarmSystem {
   private unsub: (() => void) | null = null;
   /** Kamery włączone przez ten alarm (do wyłączenia po syrenie / rozbrojeniu). */
   private camerasOn: string[] = [];
+  /** Kamery, którym alarm dźwiękowy włączyła automatyzacja — rozbrojenie też je wycisza. */
+  private readonly externalOn = new Set<string>();
   private pinFails = 0;
   private lockedUntil = 0;
 
@@ -226,9 +239,38 @@ export class AlarmSystem {
     } else this.setPhase('armed', null, null);
   }
 
+  /** Kamery do zdjęć według ustawień (tylko włączone). */
+  photoCameras(cfg = this.config()): string[] {
+    if (!cfg.photos) return [];
+    const all = this.deps.cameras?.() ?? [];
+    return cfg.photoAllCameras ? [...all] : cfg.photoCameraIds.filter((id) => all.includes(id));
+  }
+
+  /** Czy przy uzbrojonym domu słuchać wykryć tej kamery (dla zdjęć). */
+  wantsCamera(cameraId: string): boolean {
+    return this.arm.armed() && this.photoCameras().includes(cameraId);
+  }
+
+  /** Kamera sama wykryła ruch / osobę: przy uzbrojonym domu seria zdjęć z niej. */
+  cameraDetected(cameraId: string, label: string): void {
+    if (this.phase !== 'armed' && this.phase !== 'entry' && this.phase !== 'alarm') return;
+    if (!this.photoCameras().includes(cameraId)) return;
+    this.deps.photos?.([cameraId], label, this.phase === 'alarm');
+  }
+
+  /** Automatyzacja włączyła/wyłączyła alarm dźwiękowy kamery — rozbrojenie domu go wyłączy. */
+  noteCameraAlarm(cameraId: string, on: boolean): void {
+    if (on) this.externalOn.add(cameraId);
+    else this.externalOn.delete(cameraId);
+  }
+
   private disarmed(): void {
     this.clearTimer();
     this.camerasOff();
+    for (const id of [...this.externalOn]) {
+      this.externalOn.delete(id);
+      void this.deps.cameraAlarm(id, false).catch(() => undefined);
+    }
     this.setPhase('off', null, null);
   }
 
@@ -242,11 +284,23 @@ export class AlarmSystem {
       const seen = d.last_seen ? Date.parse(d.last_seen) : NaN;
       if (!Number.isFinite(seen) || this.now() - seen > 10_000) return;
     }
-    if (this.phase !== 'armed' && this.phase !== 'entry') return;
+    if (this.phase !== 'armed' && this.phase !== 'entry' && this.phase !== 'alarm') return;
     const cfg = this.config();
     const s = this.activeSensors().find((x) => x.id === d.ieee_address);
     if (!s) return;
     const label = this.label(d);
+    try {
+      this.react(cfg, s, label);
+    } finally {
+      // zdjęcia z kamery przypisanej do czujnika i kamer z ustawień — także w czasie syreny
+      const cams = this.photoCameras(cfg);
+      if (cfg.photos && d.motion_camera_id && !cams.includes(d.motion_camera_id)) cams.unshift(d.motion_camera_id);
+      if (cams.length) this.deps.photos?.(cams, label, this.phase === 'alarm');
+    }
+  }
+
+  private react(cfg: AlarmConfig, s: AlarmSensor, label: string): void {
+    if (this.phase === 'alarm') return; // syrena już wyje
     if (this.phase === 'armed' && s.delayed && cfg.entryDelaySec > 0) {
       console.log(`[ALARM] Wejście: ${label} — ${cfg.entryDelaySec} s na rozbrojenie.`);
       this.setPhase('entry', this.now() + cfg.entryDelaySec * 1000, label);

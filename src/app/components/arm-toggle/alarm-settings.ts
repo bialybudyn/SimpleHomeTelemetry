@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, output, signal } 
 import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
 import { CctvCameras } from '../../services/cctv-cameras';
-import { ALARM_DEFAULTS, effectiveAlarmSensors, looksLikeEntry, type AlarmConfig } from '../../models/arm.models';
+import { ALARM_DEFAULTS, ALARM_PHOTO_BURST as BURST_FRAMES, effectiveAlarmSensors, looksLikeEntry, type AlarmConfig } from '../../models/arm.models';
 import { PinPad } from './pin-pad';
 import { isOpenSensor, type Device } from '../../models/telemetry.models';
 
@@ -99,6 +99,33 @@ import { isOpenSensor, type Device } from '../../models/telemetry.models';
       </div>
 
       <div class="pt-3 border-t border-slate-800 space-y-2">
+        <div class="text-xs font-bold text-slate-300 flex items-center gap-2"><mat-icon class="!text-base !w-4 !h-4 text-rose-400">photo_camera</mat-icon>Zdjęcia z kamer</div>
+        <label class="flex items-start gap-2 text-xs text-slate-300 cursor-pointer">
+          <input type="checkbox" class="accent-rose-500 mt-0.5" [checked]="cfg().photos" (change)="patch({ photos: $any($event.target).checked })" />
+          <span>Przy uzbrojonym domu każdy ruch / otwarcie na czujniku alarmu i każde wykrycie przez kamerę robi serię {{ burst }} zdjęć
+            (kamera obrotowa w tym czasie jedzie za ruchem). Zdjęcia trafiają do CCTV → Zdjęcia (48 h), na Pulpit i w powiadomieniu (push / Telegram / e-mail, najwyżej co minutę z jednej kamery).
+            Nie trzeba do tego automatyzacji.</span>
+        </label>
+        @if (cfg().photos) {
+          <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer ml-5">
+            <input type="checkbox" class="accent-rose-500" [checked]="cfg().photoAllCameras" (change)="patch({ photoAllCameras: $any($event.target).checked })" />
+            Wszystkie kamery (także dodane później)
+          </label>
+          @if (!cfg().photoAllCameras) {
+            <div class="ml-5 grid gap-1 sm:grid-cols-2">
+              @for (c of cameras(); track c.id) {
+                <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                  <input type="checkbox" class="accent-rose-500" [checked]="cfg().photoCameraIds.includes(c.id)" (change)="togglePhotoCamera(c.id, $any($event.target).checked)" />
+                  {{ c.name }}
+                </label>
+              }
+            </div>
+          }
+          <div class="ml-5 text-[11px] text-slate-500">Czujnik z przypisaną kamerą (CCTV przy czujniku) robi zdjęcia zawsze z tej kamery. Kamera zewnętrzna przy wietrze potrafi często zgłaszać ruch — wtedy odznacz „wszystkie” i wybierz kamery w domu.</div>
+        }
+      </div>
+
+      <div class="pt-3 border-t border-slate-800 space-y-2">
         <div class="text-xs font-bold text-slate-300 flex items-center gap-2"><mat-icon class="!text-base !w-4 !h-4 text-rose-400">pin</mat-icon>PIN do rozbrajania</div>
         <div class="text-[11px] text-slate-500">
           {{ hasPin() ? 'PIN jest ustawiony: rozbrojenie i wyciszenie syreny wymagają PIN-u (5 błędów = blokada na 5 min i powiadomienie). Głosem nie da się wtedy rozbroić.' : 'Bez PIN-u rozbroi każdy, kto ma otwarty panel. Ustaw 4–8 cyfr.' }}
@@ -140,7 +167,7 @@ export class AlarmSettings {
   private readonly telemetry = inject(Telemetry);
   private readonly cctv = inject(CctvCameras);
   readonly closed = output<void>();
-  readonly cfg = signal<AlarmConfig>(structuredClone(this.telemetry.alarmConfig() ?? ALARM_DEFAULTS));
+  readonly cfg = signal<AlarmConfig>({ ...ALARM_DEFAULTS, ...structuredClone(this.telemetry.alarmConfig() ?? ALARM_DEFAULTS) });
   readonly busy = signal(false);
   readonly msg = signal<{ ok: boolean; text: string } | null>(null);
 
@@ -159,6 +186,8 @@ export class AlarmSettings {
   readonly pinNew = signal('');
   readonly pinMsg = signal<string | null>(null);
   readonly alarmCameras = computed(() => this.cctv.cameras().filter((c) => c.sonoff_api || c.vendor_api === 'hanwha'));
+  readonly cameras = computed(() => this.cctv.cameras().filter((c) => c.enabled));
+  readonly burst = BURST_FRAMES;
 
   constructor() {
     void this.cctv.load();
@@ -245,6 +274,10 @@ export class AlarmSettings {
     } catch (err) {
       this.pinMsg.set((err as { error?: { detail?: string; message?: string } })?.error?.detail ?? this.telemetry.alarmError(err, 'Nie udało się.'));
     }
+  }
+  togglePhotoCamera(id: string, on: boolean): void {
+    const rest = this.cfg().photoCameraIds.filter((c) => c !== id);
+    this.patch({ photoCameraIds: on ? [...rest, id] : rest });
   }
   toggleCamera(id: string, on: boolean): void {
     const rest = this.cfg().cameraIds.filter((c) => c !== id);

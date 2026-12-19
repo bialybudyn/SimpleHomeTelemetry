@@ -33,9 +33,14 @@ export interface AlarmConfig {
   panelSiren: boolean;
   /** Komunikat „Alarm!” na telewizorach (Ustawienia → Komunikaty). */
   announce: boolean;
+  /** Zdjęcia z kamer przy każdym zdarzeniu w uzbrojonym domu (czujnik albo wykrycie przez kamerę). */
+  photos: boolean;
+  /** Zdjęcia ze wszystkich kamer (także dodanych później); inaczej tylko z `photoCameraIds`. */
+  photoAllCameras: boolean;
+  photoCameraIds: string[];
 }
 
-export const ALARM_DEFAULTS: AlarmConfig = { allContacts: true, excluded: [], sensors: [], exitDelaySec: 30, entryDelaySec: 30, sirenSec: 180, cameraIds: [], panelSiren: true, announce: true };
+export const ALARM_DEFAULTS: AlarmConfig = { allContacts: true, excluded: [], sensors: [], exitDelaySec: 30, entryDelaySec: 30, sirenSec: 180, cameraIds: [], panelSiren: true, announce: true, photos: true, photoAllCameras: true, photoCameraIds: [] };
 
 /**
  * Faza alarmu: off — rozbrojony, exit — odliczanie na wyjście, armed — czuwa,
@@ -76,3 +81,16 @@ export function effectiveAlarmSensors(cfg: AlarmConfig, devices: Device[]): Alar
   for (const id of cfg.excluded) out.delete(id);
   return [...out.values()];
 }
+
+/** Zdjęcie z kamery przy uzbrojonym domu (ws „alarm_photo”); obraz: /api/cctv/snapshots/:id. */
+export interface AlarmPhoto {
+  id: number;
+  camera_id: string;
+  camera_name: string;
+  label: string;
+  ts: string;
+  critical: boolean;
+}
+
+/** Ile zdjęć robi jedno zdarzenie przy uzbrojonym domu. */
+export const ALARM_PHOTO_BURST = 3;

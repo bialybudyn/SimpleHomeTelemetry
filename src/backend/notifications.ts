@@ -39,6 +39,12 @@ export const SECRET_MASK = '********';
 const ALARM_COOLDOWN_MS = 10 * 60_000;
 const BATTERY_COOLDOWN_MS = 12 * 3600_000;
 
+/** Zdjęcie dołączone do powiadomienia: adres w panelu (push) i obraz (Telegram / e-mail). */
+export interface NotificationPhoto {
+  url: string;
+  jpeg: Buffer;
+}
+
 export class Notifier {
   private cooldowns = new Map<string, number>();
 
@@ -157,10 +163,10 @@ export class Notifier {
    * Powiadomienie systemowe (np. urządzenia przestały odpowiadać, Zigbee2MQTT nie działa):
    * wpis w panelu + zdarzenie na żywo + e-mail/Telegram. O powtórzeniach decyduje wywołujący.
    */
-  system(type: string, level: SystemNotification['level'], subject: string, message: string): void {
-    this.store(null, type, level, message, { device_name: subject });
+  system(type: string, level: SystemNotification['level'], subject: string, message: string, photo?: NotificationPhoto): void {
+    this.store(null, type, level, message, { device_name: subject, ...(photo ? { image: photo.url } : {}) });
     this.events.broadcast({ type: 'system_alert', alert_type: type, level, message, timestamp: new Date().toISOString() });
-    void this.sendExternal(message, subject, level);
+    void this.sendExternal(message, subject, level, photo);
   }
 
   private store(dev: Device | null, type: string, level: string, message: string, extra: Record<string, unknown> = {}): void {
@@ -171,14 +177,14 @@ export class Notifier {
     this.db.sql.exec('DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY id DESC LIMIT 1000)');
   }
 
-  async sendExternal(text: string, subject: string, level: SystemNotification['level'] = 'critical'): Promise<void> {
+  async sendExternal(text: string, subject: string, level: SystemNotification['level'] = 'critical', photo?: NotificationPhoto): Promise<void> {
     const cfg = this.getConfig();
     // Push tylko dla poziomów krytyczny/ostrzeżenie (wybór użytkownika); e-mail/Telegram jak dotąd.
     const pushOn = cfg.push_enabled && (level === 'critical' || level === 'warning');
     const results = await Promise.allSettled([
-      cfg.email_enabled ? this.sendEmail(cfg, subject, text) : Promise.resolve(),
-      cfg.telegram_enabled ? this.sendTelegram(cfg, text) : Promise.resolve(),
-      pushOn ? this.push.send({ title: subject, body: text, level, tag: subject }) : Promise.resolve(),
+      cfg.email_enabled ? this.sendEmail(cfg, subject, text, photo?.jpeg) : Promise.resolve(),
+      cfg.telegram_enabled ? (photo ? this.sendTelegramPhoto(cfg, text, photo.jpeg) : this.sendTelegram(cfg, text)) : Promise.resolve(),
+      pushOn ? this.push.send({ title: subject, body: text, level, tag: subject, ...(photo ? { image: photo.url, url: '/' } : {}) }) : Promise.resolve(),
     ]);
     // Nieudana wysyłka nie może przepaść bez śladu — trafia do dziennika usługi (journalctl -u simplehome)
     const channels = ['e-mail', 'Telegram', 'push'];
@@ -190,7 +196,7 @@ export class Notifier {
     });
   }
 
-  async sendEmail(cfg: NotificationConfig, subject: string, text: string): Promise<void> {
+  async sendEmail(cfg: NotificationConfig, subject: string, text: string, jpeg?: Buffer): Promise<void> {
     if (!cfg.smtp_host || !cfg.email_to) throw new Error('Brak serwera SMTP lub adresu odbiorcy.');
     const transporter = nodemailer.createTransport({
       host: cfg.smtp_host,
@@ -203,6 +209,7 @@ export class Notifier {
       to: cfg.email_to,
       subject: `[SimpleHome] ${subject}`,
       text,
+      ...(jpeg ? { attachments: [{ filename: 'zdjecie.jpg', content: jpeg, contentType: 'image/jpeg' }] } : {}),
     });
   }
 
@@ -214,6 +221,17 @@ export class Notifier {
       body: JSON.stringify({ chat_id: cfg.telegram_chat_id, text: `SimpleHome\n\n${text}` }),
       signal: AbortSignal.timeout(10_000),
     });
+    if (!res.ok) throw new Error(`Telegram HTTP ${res.status}: ${await res.text()}`);
+  }
+
+  /** Telegram ze zdjęciem (podpis do 1024 znaków). */
+  async sendTelegramPhoto(cfg: NotificationConfig, text: string, jpeg: Buffer): Promise<void> {
+    if (!cfg.telegram_token || !cfg.telegram_chat_id) throw new Error('Brak tokenu bota lub Chat ID.');
+    const form = new FormData();
+    form.append('chat_id', cfg.telegram_chat_id);
+    form.append('caption', `SimpleHome\n\n${text}`.slice(0, 1024));
+    form.append('photo', new Blob([new Uint8Array(jpeg)], { type: 'image/jpeg' }), 'zdjecie.jpg');
+    const res = await fetch(`https://api.telegram.org/bot${cfg.telegram_token}/sendPhoto`, { method: 'POST', body: form, signal: AbortSignal.timeout(20_000) });
     if (!res.ok) throw new Error(`Telegram HTTP ${res.status}: ${await res.text()}`);
   }
 }

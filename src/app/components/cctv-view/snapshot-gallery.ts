@@ -6,7 +6,7 @@ import { Telemetry } from '../../services/telemetry';
 import type { SnapshotEntry } from '../../models/cctv-recording.models';
 import { format24hTime, formatEuropeanDate } from '../../utils/date-format';
 
-const KIND_LABELS: Record<SnapshotEntry['kind'], string> = { motion: 'czujnik', person: 'osoba', automation: 'automatyzacja' };
+const KIND_LABELS: Record<SnapshotEntry['kind'], string> = { motion: 'czujnik', person: 'osoba', automation: 'automatyzacja', alarm: 'alarm' };
 
 /**
  * Rejestr zdjęć z kamer z ostatnich 48 h: zrzuty przy ruchu/otwarciu (czujnik z przypisaną kamerą),

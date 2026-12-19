@@ -4,6 +4,7 @@ import { Telemetry } from '../../services/telemetry';
 import { formatEuropeanDateTime } from '../../utils/date-format';
 import { AlarmSettings } from './alarm-settings';
 import { PinPad } from './pin-pad';
+import { AlarmPhotos } from './alarm-photos';
 import { effectiveAlarmSensors } from '../../models/arm.models';
 
 /**
@@ -13,7 +14,7 @@ import { effectiveAlarmSensors } from '../../models/arm.models';
 @Component({
   selector: 'app-arm-toggle',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, AlarmSettings, PinPad],
+  imports: [Icon, AlarmSettings, PinPad, AlarmPhotos],
   template: `
     @if (state(); as s) {
       <div class="p-4 rounded-2xl border flex flex-wrap items-center gap-3 shadow-xl"
@@ -34,6 +35,7 @@ import { effectiveAlarmSensors } from '../../models/arm.models';
           </div>
           @if (error(); as e) { <div class="text-[11px] text-amber-300">{{ e }}</div> }
         </div>
+        @if (s.armed) { <div class="basis-full order-last empty:hidden"><app-alarm-photos [minutes]="12 * 60" /></div> }
         <button (click)="settingsOpen.set(!settingsOpen())" class="w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer bg-slate-800/70 hover:bg-slate-700 text-slate-300"
           [attr.aria-expanded]="settingsOpen()" aria-label="Ustawienia alarmu" title="Ustawienia alarmu">
           <mat-icon class="text-lg !w-5 !h-5">settings</mat-icon>

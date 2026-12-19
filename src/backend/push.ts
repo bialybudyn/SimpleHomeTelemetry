@@ -53,7 +53,7 @@ export class PushService {
   }
 
   /** Wysyła powiadomienie do wszystkich subskrypcji; usuwa martwe (404/410). Zwraca liczbę dostarczonych. */
-  async send(payload: { title: string; body: string; level?: string; tag?: string }): Promise<number> {
+  async send(payload: { title: string; body: string; level?: string; tag?: string; image?: string; url?: string }): Promise<number> {
     const subs = this.subs();
     if (subs.length === 0) return 0;
     const v = this.vapid();

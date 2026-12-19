@@ -3,6 +3,7 @@ import { isPlatformBrowser } from '@angular/common';
 import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
 import { PinPad } from './pin-pad';
+import { AlarmPhotos } from './alarm-photos';
 
 /**
  * Alarm na każdym otwartym panelu: odliczanie na wyjście, odliczanie na rozbrojenie po wejściu
@@ -12,7 +13,7 @@ import { PinPad } from './pin-pad';
 @Component({
   selector: 'app-alarm-overlay',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, PinPad],
+  imports: [Icon, PinPad, AlarmPhotos],
   template: `
     @if (status(); as s) {
       @if (s.phase === 'alarm') {
@@ -22,6 +23,7 @@ import { PinPad } from './pin-pad';
             <div class="text-5xl font-black text-white tracking-tight">ALARM</div>
             <div class="text-xl text-rose-100 font-semibold">{{ s.sensor }}</div>
             <div class="text-sm text-rose-200">Syrena jeszcze {{ left() }} · potem dom dalej czuwa</div>
+            <app-alarm-photos [center]="true" [minutes]="15" />
             @if (audioBlocked()) {
               <button (click)="unlock()" class="px-4 py-2 rounded-xl bg-white/10 text-white text-sm cursor-pointer">Włącz dźwięk syreny na tym urządzeniu</button>
             }

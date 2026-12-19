@@ -58,6 +58,6 @@ export interface SnapshotEntry {
   camera_id: string;
   /** ms od epoki */
   ts: number;
-  kind: 'motion' | 'person' | 'automation';
+  kind: 'motion' | 'person' | 'automation' | 'alarm';
   label: string;
 }

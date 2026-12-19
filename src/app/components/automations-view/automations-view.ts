@@ -455,13 +455,13 @@ function newDraft(): Automation {
               @for (act of d.actions; track $index) {
                 <div class="flex flex-wrap items-center gap-2 p-2 rounded-lg bg-slate-950/60 border border-slate-800">
                   <select class="field !w-auto" [value]="act.kind" (change)="setActKind($index, val($event))">
-                    <option value="device_command">Steruj urządzeniem</option>
-                    <option value="notification">Powiadomienie</option>
-                    @if (ptzCameras().length) { <option value="cctv_ptz">Obróć kamerę</option> }
-                    <option value="announce">Powiedz na telewizorze</option>
-                    <option value="arm">Uzbrój / rozbrój dom</option>
-                    @if (roomsSvc.floors().length) { <option value="floor_power">Całe piętro</option> }
-                    @if (alarmCameras().length) { <option value="cctv_alarm">Alarm dźwiękowy kamery</option> }
+                    <option value="device_command" [selected]="act.kind === 'device_command'">Steruj urządzeniem</option>
+                    <option value="notification" [selected]="act.kind === 'notification'">Powiadomienie</option>
+                    @if (ptzCameras().length) { <option value="cctv_ptz" [selected]="act.kind === 'cctv_ptz'">Obróć kamerę</option> }
+                    <option value="announce" [selected]="act.kind === 'announce'">Powiedz na telewizorze</option>
+                    <option value="arm" [selected]="act.kind === 'arm'">Uzbrój / rozbrój dom</option>
+                    @if (roomsSvc.floors().length) { <option value="floor_power" [selected]="act.kind === 'floor_power'">Całe piętro</option> }
+                    @if (alarmCameras().length) { <option value="cctv_alarm" [selected]="act.kind === 'cctv_alarm'">Alarm dźwiękowy kamery</option> }
                   </select>
                   @if (act.kind === 'floor_power') {
                     <select class="field !w-auto" [value]="anyA(act).on ? '1' : '0'" (change)="patchAct($index, { on: val($event) === '1' })" aria-label="Włącz albo wyłącz">
@@ -552,7 +552,7 @@ function newDraft(): Automation {
                       </select>
                       @if (cmdMode(act) === 'setpoint') { <input type="number" class="field !w-20" [value]="setpointVal(act)" (input)="setSetpoint($index, num($event))" /> }
                     }
-                  } @else {
+                  } @else if (act.kind === 'notification') {
                     <select class="field !w-auto" [value]="anyA(act).level" (change)="patchAct($index, { level: val($event) })"><option value="info">Info</option><option value="warning">Ostrzeżenie</option><option value="critical">Krytyczne</option></select>
                     <input class="field !w-auto flex-1" [value]="anyA(act).subject" (input)="patchAct($index, { subject: val($event) })" placeholder="Tytuł" />
                     <input class="field !w-auto flex-1" [value]="anyA(act).message" (input)="patchAct($index, { message: val($event) })" placeholder="Treść" />
@@ -678,9 +678,10 @@ export class AutomationsView {
   alarmHint(id: string): string {
     const c = this.cctv.cameras().find((x) => x.id === id);
     if (!c) return '';
-    return c.sonoff_api
+    const prefix = 'Przy uzbrojonym domu tego nie potrzebujesz: alarm sam włącza kamery zaznaczone w ⚙ ustawieniach alarmu, a rozbrojenie je wycisza. ';
+    return prefix + (c.sonoff_api
       ? 'Sonoff: włącza odstraszanie — kamera sama zawyje i błyśnie światłem, gdy wykryje ruch albo człowieka (dźwięk, czas i rodzaj ustawisz w CCTV → ustawienia kamery). Nie da się jej kazać zawyć od razu.'
-      : 'Hanwha: przełącza wyjście alarmowe (przekaźnik). Zadziała tylko z podłączoną do kamery syreną. Wyłącz po czasie: druga akcja „Wyłącz” z opóźnieniem.';
+      : 'Hanwha: przełącza wyjście alarmowe (przekaźnik). Zadziała tylko z podłączoną do kamery syreną. Wyłącz po czasie: druga akcja „Wyłącz” z opóźnieniem.');
   }
   readonly ptzOps: PtzActionOp[] = ['preset', 'tour', 'stop_tour', 'home'];
   readonly ptzOpLabels = PTZ_OP_LABELS;

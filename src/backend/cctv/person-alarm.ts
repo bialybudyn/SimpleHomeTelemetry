@@ -261,6 +261,11 @@ export class PersonAlarms {
     return Boolean(c.record && c.record !== 'off' && scheduleActive(c.record_schedule, now, loc));
   }
 
+  /** Ponowne sprawdzenie, które kamery słuchać (np. po uzbrojeniu domu) — tylko gdy nasłuch działa. */
+  refresh(): void {
+    if (this.timer) this.sync();
+  }
+
   start(): void {
     this.sync();
     this.timer = setInterval(() => this.sync(), CONFIG_CHECK_MS);

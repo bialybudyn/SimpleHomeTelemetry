@@ -18,6 +18,7 @@ import { Tts } from './announce/tts';
 import { DETECT_LABELS, PersonAlarms } from './cctv/person-alarm';
 import { DEFAULT_TOUR_RESUME_SEC, MotionTracker } from './cctv/motion-tracker';
 import { MotionSnapshots } from './cctv/motion-snapshots';
+import { AlarmPhotos } from './alarm-photos';
 import { Recorder } from './cctv/recorder';
 import { RulesService } from './rules/service';
 import { PushService } from './push';
@@ -136,16 +137,20 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       recorder.addEvent(id, kind, DETECT_LABELS[kind]);
       // Śledzenie w kamerze ma pierwszeństwo przed trasą: ruch wstrzymuje trasę, cisza ją wznawia.
       // Zdarzenia tuż po przejeździe trasy pomijamy (kamera mogła zgłosić własny obrót jako ruch).
+      // Uzbrojony dom: wykrycie przez kamerę = seria zdjęć z niej
+      if (kind !== 'tamper') alarm.cameraDetected(id, DETECT_LABELS[kind]);
       if ((kind === 'motion' || kind === 'person') && cctv.ptz.tourRunning(id) && !cctv.ptz.tourTravelling(id, 5000)) {
         const cam = cctv.configsWithSecrets().find((c) => c.id === id);
         if (cam && !cam.track_motion && cam.track_mode === 'camera') cctv.ptz.holdTour(id, (cam.track_tour_resume_sec ?? DEFAULT_TOUR_RESUME_SEC) * 1000);
       }
     },
     location: () => scheduleLocation(db),
-    alsoWanted: (c) => c.track_mode === 'camera' && !c.track_motion && cctv.ptz.tourRunning(c.id),
+    alsoWanted: (c) => (c.track_mode === 'camera' && !c.track_motion && cctv.ptz.tourRunning(c.id)) || alarm.wantsCamera(c.id),
   });
   personAlarms.onSnapshot = (id, jpeg) => snapshotStore.add(id, 'person', 'Kamera wykryła osobę', jpeg);
   const motionTracker = new MotionTracker(cctv);
+  // Śledzenie ruchu przez serwer (kamera obrotowa): potwierdzony ruch przy uzbrojonym domu = zdjęcia
+  motionTracker.onMotion = (id) => alarm.cameraDetected(id, 'Kamera śledzi ruch');
   const castMedia = new MediaServer(config.castMediaPort);
   const tts = new Tts({ piperPath: config.piperPath, voicesDir: config.piperVoices, ffmpegPath: config.ffmpegPath });
   const announcer = new Announcer(db, registry, tts, castMedia);
@@ -175,8 +180,30 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   arm.onChange((s) => {
     notifier.system('arm', 'info', s.armed ? 'Dom uzbrojony' : 'Dom rozbrojony', `${s.armed ? 'Uzbroił' : 'Rozbroił'}: ${s.by ?? 'panel'}.`);
     rules.onArm(s.armed);
+    // nasłuch wykryć kamer potrzebny od razu (zdjęcia przy uzbrojonym domu), nie po 30 s
+    setTimeout(() => personAlarms.refresh(), 0).unref?.();
   });
-  rules.cctvAlarm = (act) => cctv.cameraAlarm(act.cameraId, act.on);
+  rules.cctvAlarm = async (act) => {
+    const r = await cctv.cameraAlarm(act.cameraId, act.on);
+    alarm.noteCameraAlarm(act.cameraId, act.on);
+    return r;
+  };
+  // Zdjęcia z kamer przy zdarzeniach w uzbrojonym domu: rejestr 48 h, panele, powiadomienie ze zdjęciem
+  const cameraName = (id: string) => cctv.cameras().find((c) => c.id === id)?.name ?? 'kamera';
+  const alarmPhotos = new AlarmPhotos({
+    capture: (id) => cctv.snapshot(id),
+    store: snapshotStore,
+    cameraName,
+    broadcast: (photo) => events.broadcast({ type: 'alarm_photo', photo }),
+    notify: (photo, jpeg) =>
+      notifier.system(
+        'alarm_photo',
+        photo.critical ? 'critical' : 'warning',
+        photo.critical ? `ALARM — ${photo.camera_name}` : `Uzbrojony dom — ${photo.camera_name}`,
+        `${photo.label} (${new Date(photo.ts).toLocaleTimeString('pl-PL', { timeZone: 'Europe/Warsaw' })}). Kolejne zdjęcia: CCTV → Zdjęcia.`,
+        { url: `/api/cctv/snapshots/${photo.id}`, jpeg },
+      ),
+  });
   // Alarm: czujniki przy uzbrojonym domu → powiadomienie, syrena w panelach i kamerach, komunikat na TV
   const alarm = new AlarmSystem(db, events, arm, {
     devices: () => registry.all(),
@@ -184,6 +211,8 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     cameraAlarm: (id, on) => cctv.cameraAlarm(id, on),
     announce: (text) => announcer.sayAlert(text, 'ALARM', true),
     onAlarm: (sensor) => rules.onAlarm(sensor),
+    photos: (ids, label, critical) => alarmPhotos.event(ids, label, critical),
+    cameras: () => cctv.cameras().filter((c) => c.enabled).map((c) => c.id),
   });
   // Zdjęcie po obrocie: czekamy na szacowany dojazd kamery (+ zapas na opóźnienie obrazu)
   rules.ptzSnapshot = async (cameraId, label) => {
