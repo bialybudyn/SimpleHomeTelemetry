@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
 import { formatEuropeanDateTime } from '../../utils/date-format';
+import { AlarmSettings } from './alarm-settings';
 
 /**
  * Pulpit: uzbrojenie domu. Uzbrojony dom uruchamia automatyzacje oznaczone „tylko gdy dom uzbrojony”
@@ -10,7 +11,7 @@ import { formatEuropeanDateTime } from '../../utils/date-format';
 @Component({
   selector: 'app-arm-toggle',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon],
+  imports: [Icon, AlarmSettings],
   template: `
     @if (state(); as s) {
       <div class="p-4 rounded-2xl border flex flex-wrap items-center gap-3 shadow-xl"
@@ -22,10 +23,18 @@ import { formatEuropeanDateTime } from '../../utils/date-format';
         <div class="min-w-0 flex-1">
           <div class="font-bold" [class.text-rose-200]="s.armed" [class.text-white]="!s.armed">{{ s.armed ? 'Dom uzbrojony' : 'Alarm rozbrojony' }}</div>
           <div class="text-[11px]" [class.text-rose-300]="s.armed" [class.text-slate-500]="!s.armed">
-            @if (s.since) { od {{ when(s.since) }}@if (s.by) { · {{ s.by }} } } @else { Uzbrojenie włącza automatyzacje „tylko gdy dom uzbrojony”. }
+            @if (s.since) { od {{ when(s.since) }}@if (s.by) { · {{ s.by }} } } @else { Uzbrojenie włącza alarm i automatyzacje „tylko gdy dom uzbrojony”. }
+          </div>
+          <div class="text-[11px]" [class.text-rose-300]="s.armed" [class.text-slate-500]="!s.armed">
+            @if (sensorCount(); as n) { Czujniki alarmu: {{ n }} } @else { <span class="text-amber-300">Alarm nie ma czujników — wybierz je w ustawieniach (⚙).</span> }
+            @if (alarm()?.lastAlarm; as la) { · ostatni alarm {{ when(la.at) }} ({{ la.sensor }}) }
           </div>
           @if (error(); as e) { <div class="text-[11px] text-amber-300">{{ e }}</div> }
         </div>
+        <button (click)="settingsOpen.set(!settingsOpen())" class="w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer bg-slate-800/70 hover:bg-slate-700 text-slate-300"
+          [attr.aria-expanded]="settingsOpen()" aria-label="Ustawienia alarmu" title="Ustawienia alarmu">
+          <mat-icon class="text-lg !w-5 !h-5">settings</mat-icon>
+        </button>
         @if (confirming()) {
           <span class="text-xs text-rose-200">Na pewno rozbroić?</span>
           <button (click)="toggle(false)" [disabled]="busy()" class="px-3 py-2 rounded-xl bg-slate-200 hover:bg-white text-slate-900 text-sm font-bold cursor-pointer disabled:opacity-50">Rozbrój</button>
@@ -40,6 +49,9 @@ import { formatEuropeanDateTime } from '../../utils/date-format';
           </button>
         }
       </div>
+      @if (settingsOpen()) {
+        <app-alarm-settings (closed)="settingsOpen.set(false)" />
+      }
     }
   `,
 })
@@ -48,6 +60,9 @@ export class ArmToggle {
   readonly state = computed(() => this.telemetry.armState());
   readonly busy = signal(false);
   readonly confirming = signal(false);
+  readonly settingsOpen = signal(false);
+  readonly alarm = computed(() => this.telemetry.alarmStatus());
+  readonly sensorCount = computed(() => this.telemetry.alarmConfig()?.sensors.length ?? 0);
   readonly error = signal<string | null>(null);
 
   async toggle(armed: boolean): Promise<void> {

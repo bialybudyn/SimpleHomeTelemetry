@@ -27,6 +27,8 @@ export type AutomationTrigger =
   | { kind: 'storm_near' }
   /** Uzbrojenie (armed: true) albo rozbrojenie domu — z Pulpitu, głosem albo z innej automatyzacji. */
   | { kind: 'arm'; armed: boolean }
+  /** Alarm wywołany (czujnik alarmu przy uzbrojonym domu, Ustawienia alarmu). */
+  | { kind: 'alarm' }
   /** Ruch albo otwarcie na którymkolwiek z czujników (brak ruchu → ruch, zamknięte → otwarte). */
   | { kind: 'motion'; deviceIds: string[] };
 

@@ -261,6 +261,7 @@ function newDraft(): Automation {
                 <option value="weather_warning">Ostrzeżenie IMGW (burza, upał…)</option>
                 <option value="storm_near">Burza w pobliżu (wyładowania)</option>
                 <option value="arm">Uzbrojenie / rozbrojenie domu</option>
+                <option value="alarm">Alarm (włamanie)</option>
               </select>
               @switch (d.trigger.kind) {
                 @case ('motion') {
@@ -361,6 +362,9 @@ function newDraft(): Automation {
                     </div>
                     <span class="text-[11px] text-slate-500 block">Każde nowe ostrzeżenie IMGW dla powiatu wybranego w Pogoda → Ostrzeżenia dla domu. W treści komunikatu użyj {{ '{' }}ostrzezenie{{ '}' }}.</span>
                   </div>
+                }
+                @case ('alarm') {
+                  <span class="text-[11px] text-slate-500 block">Gdy alarm zadziała: czujnik z ustawień alarmu (Ustawienia → Alarm) przy uzbrojonym domu. Np. włącz wszystkie światła albo obróć kamerę.</span>
                 }
                 @case ('arm') {
                   <div class="flex flex-wrap items-center gap-2">
@@ -927,6 +931,7 @@ export class AutomationsView {
     if (t.kind === 'schedule') return `o ${t.time}${t.days.length ? ' (' + t.days.map((d) => DAYS.find((x) => x.v === d)?.l).join(',') + ')' : ' codziennie'}`;
     if (t.kind === 'storm_near') return 'burza w pobliżu (wyładowania)';
     if (t.kind === 'arm') return t.armed ? 'dom uzbrojony' : 'dom rozbrojony';
+    if (t.kind === 'alarm') return 'alarm (włamanie)';
     if (t.kind === 'motion') return `ruch/otwarcie: ${t.deviceIds.map((id) => this.deviceName(id)).join(', ') || '—'}`;
     if (t.kind === 'weather_warning') return `ostrzeżenie IMGW od ${t.minLevel}°${t.match ? ` („${t.match}”)` : ''}`;
     if (t.kind === 'sun') return `${t.event === 'sunrise' ? 'wschód' : 'zachód'} słońca${t.offsetMin ? (t.offsetMin > 0 ? ' +' : ' ') + t.offsetMin + ' min' : ''}`;
@@ -950,7 +955,7 @@ export class AutomationsView {
     this.set((d) => {
       // Przycisk ma reagować na każde kliknięcie — 30 s przerwy gubiłoby kolejne
       if (kind === 'button' && (d.cooldownSec ?? 30) >= 30) d.cooldownSec = 1;
-      else if (kind !== 'button' && kind !== 'weather_warning' && kind !== 'storm_near' && kind !== 'arm' && d.cooldownSec === 1) d.cooldownSec = 30;
+      else if (kind !== 'button' && kind !== 'weather_warning' && kind !== 'storm_near' && kind !== 'arm' && kind !== 'alarm' && d.cooldownSec === 1) d.cooldownSec = 30;
       if (kind === 'device_state') d.trigger = { kind, deviceId: '', attribute: 'last_temperature', op: '<', value: 20 };
       else if (kind === 'motion') d.trigger = { kind, deviceIds: [] };
       else if (kind === 'schedule') d.trigger = { kind, time: '07:00', days: [] };
@@ -963,6 +968,9 @@ export class AutomationsView {
         d.cooldownSec = 1;
       } else if (kind === 'arm') {
         d.trigger = { kind, armed: true };
+        d.cooldownSec = 1;
+      } else if (kind === 'alarm') {
+        d.trigger = { kind };
         d.cooldownSec = 1;
       } else if (kind === 'weather_warning') {
         d.trigger = { kind, minLevel: 1, match: '' };

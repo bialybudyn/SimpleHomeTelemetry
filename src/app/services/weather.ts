@@ -438,6 +438,34 @@ export class Weather {
   });
 
   // Aktualnie wybrany czujnik domowy
+  /** Ręczne „czujnik na zewnątrz / w domu” dla czujników (null = rozpoznanie po nazwie i pomieszczeniu). */
+  readonly sensorPlacement = signal<Record<string, 'outdoor' | 'indoor'>>(this.parsePlacement(this.loadStored<string | null>('imgw_sensor_placement', null)));
+
+  /** Czy wybrany czujnik wisi na zewnątrz („Czujnik Zew”, „Taras”, „Ogród”…) albo tak go oznaczono. */
+  readonly sensorOutdoor = computed(() => {
+    const s = this.selectedSensor();
+    if (!s) return false;
+    const set = this.sensorPlacement()[s.ieee_address];
+    if (set) return set === 'outdoor';
+    return /(^|[^a-ząćęłńóśźż])(zew|zewn|outdoor|outside|dw[oó]r|ogr[oó]d|taras|balkon|elewacj)/i.test(`${s.friendly_name ?? ''} ${s.room ?? ''}`);
+  });
+
+  setSensorOutdoor(outdoor: boolean): void {
+    const s = this.selectedSensor();
+    if (!s) return;
+    this.sensorPlacement.update((m) => ({ ...m, [s.ieee_address]: outdoor ? 'outdoor' : 'indoor' }));
+    this.saveStored('imgw_sensor_placement', JSON.stringify(this.sensorPlacement()));
+  }
+
+  private parsePlacement(raw: string | null): Record<string, 'outdoor' | 'indoor'> {
+    try {
+      const o = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      return Object.fromEntries(Object.entries(o).filter(([, v]) => v === 'outdoor' || v === 'indoor')) as Record<string, 'outdoor' | 'indoor'>;
+    } catch {
+      return {};
+    }
+  }
+
   readonly selectedSensor = computed<Device | null>(() => {
     const ieee = this.comparisonSensorIeee();
     if (!ieee) return null;
@@ -515,7 +543,21 @@ export class Weather {
 
     const sensorName = sensor?.friendly_name || 'Czujnik domowy';
 
-    if (Math.abs(delta) < 0.5) {
+    if (this.sensorOutdoor()) {
+      // czujnik za oknem: różnica to mikroklimat posesji albo błąd pomiaru, nie ogrzewanie
+      status = Math.abs(delta) < 0.5 ? 'equal' : delta > 0 ? 'warmer' : 'cooler';
+      interpretation =
+        status === 'equal'
+          ? `Czujnik zewnętrzny „${sensorName}” pokazuje praktycznie to samo co ${locName} (różnica ${deltaFormatted}).`
+          : `Przy domu („${sensorName}”) jest ${delta > 0 ? 'cieplej' : 'chłodniej'} o ${Math.abs(delta).toFixed(1)}°C niż w ${locName}` +
+            (delta > 0
+              ? Math.abs(delta) >= 3
+                ? ' — duża różnica: sprawdź, czy czujnik nie łapie słońca albo ciepła od ściany.'
+                : ' (mikroklimat posesji, osłona od wiatru, ciepło od budynku).'
+              : Math.abs(delta) >= 3
+                ? ' — duża różnica: sprawdź, czy czujnik nie jest w przeciągu albo cieniu przy gruncie.'
+                : ' (cień, wiatr, niżej położony teren).');
+    } else if (Math.abs(delta) < 0.5) {
       interpretation = `Temperatura w strefie „${sensorName}” jest niemal identyczna jak na zewnątrz w miejscowości ${locName}. Różnica wynosi zaledwie ${deltaFormatted}.`;
       status = 'equal';
     } else if (delta > 0) {

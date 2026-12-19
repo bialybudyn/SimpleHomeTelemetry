@@ -1,5 +1,5 @@
 import { Injectable, signal, computed, inject, PLATFORM_ID, DestroyRef } from '@angular/core';
-import type { ArmState } from '../models/arm.models';
+import type { AlarmConfig, AlarmStatus, ArmState } from '../models/arm.models';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
@@ -140,8 +140,30 @@ export class Telemetry {
   /** Uzbrojenie domu (przycisk na Pulpicie); null = jeszcze nie pobrane. */
   readonly armState = signal<ArmState | null>(null);
 
+  /** Alarm: faza (wyjście / czuwa / wejście / ALARM) i ustawienia. */
+  readonly alarmStatus = signal<AlarmStatus | null>(null);
+  readonly alarmConfig = signal<AlarmConfig | null>(null);
+
   fetchArmState(): void {
-    this.http.get<ArmState>('/api/alarm/arm').subscribe({ next: (s) => this.armState.set(s), error: () => undefined });
+    this.http.get<{ arm: ArmState; status: AlarmStatus; config: AlarmConfig }>('/api/alarm/status').subscribe({
+      next: (r) => {
+        this.armState.set(r.arm);
+        this.alarmStatus.set(r.status);
+        this.alarmConfig.set(r.config);
+      },
+      error: () => undefined,
+    });
+  }
+
+  saveAlarmConfig(cfg: AlarmConfig): Promise<AlarmConfig> {
+    return firstValueFrom(this.http.put<{ config: AlarmConfig }>('/api/alarm/config', cfg)).then((r) => {
+      this.alarmConfig.set(r.config);
+      return r.config;
+    });
+  }
+
+  silenceAlarm(): Promise<void> {
+    return firstValueFrom(this.http.post<{ status: AlarmStatus }>('/api/alarm/silence', {})).then((r) => this.alarmStatus.set(r.status));
   }
 
   /** Uzbraja / rozbraja dom; zwraca nowy stan. */
@@ -751,6 +773,10 @@ export class Telemetry {
         break;
       case 'arm_state':
         if (event['state']) this.armState.set(event['state'] as ArmState);
+        break;
+      case 'alarm_status':
+        if (event['status']) this.alarmStatus.set(event['status'] as AlarmStatus);
+        if (typeof event['panelSiren'] === 'boolean') this.alarmConfig.update((c) => (c ? { ...c, panelSiren: event['panelSiren'] as boolean } : c));
         break;
       case 'motion_snapshot':
         if (event['snapshot']) this.lastMotionSnapshot.set(event['snapshot'] as MotionSnapshotInfo);

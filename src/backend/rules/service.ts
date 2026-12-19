@@ -293,6 +293,14 @@ export class RulesService {
     }
   }
 
+  /** Alarm wywołany: automatyzacje z wyzwalaczem „alarm”. */
+  onAlarm(sensor: string): void {
+    for (const a of this.automations) {
+      if (!a.enabled || a.trigger.kind !== 'alarm') continue;
+      void this.fire(a, `alarm: ${sensor}`);
+    }
+  }
+
   /** Podstawia {wstawki} w tekście (nieznane zostają bez zmian). */
   expand(text: string, vars: Record<string, string> = {}): string {
     const now = new Date();

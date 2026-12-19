@@ -31,6 +31,8 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
     trigger!['match'] = String(trigger?.['match'] ?? '').trim().slice(0, 40);
   } else if (kind === 'arm') {
     trigger!['armed'] = trigger?.['armed'] === true;
+  } else if (kind === 'alarm') {
+    // bez parametrów: czujniki w ustawieniach alarmu
   } else if (kind === 'sun') {
     if (trigger?.['event'] !== 'sunrise' && trigger?.['event'] !== 'sunset') return { ok: false, error: 'Nieprawidłowe zdarzenie słoneczne.' };
   } else {

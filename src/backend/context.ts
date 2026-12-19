@@ -32,6 +32,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { SnapshotStore } from './cctv/snapshot-store';
 import { ArmService } from './arm';
+import { AlarmSystem } from './alarm';
 import { AccountStore } from './accounts';
 import { SpeechRecognizer } from './voice/stt';
 import { CAMERA_LISTEN_KEY, CameraListener, loadCameraListen } from './voice/camera-listener';
@@ -59,6 +60,7 @@ export interface Backend {
   motionSnapshots: MotionSnapshots;
   snapshotStore: SnapshotStore;
   arm: ArmService;
+  alarm: AlarmSystem;
   personAlarms: PersonAlarms;
   motionTracker: MotionTracker;
   recorder: Recorder;
@@ -175,6 +177,14 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     rules.onArm(s.armed);
   });
   rules.cctvAlarm = (act) => cctv.cameraAlarm(act.cameraId, act.on);
+  // Alarm: czujniki przy uzbrojonym domu → powiadomienie, syrena w panelach i kamerach, komunikat na TV
+  const alarm = new AlarmSystem(db, events, arm, {
+    devices: () => registry.all(),
+    notify: (level, subject, message) => notifier.system('alarm', level, subject, message),
+    cameraAlarm: (id, on) => cctv.cameraAlarm(id, on),
+    announce: (text) => announcer.sayAlert(text, 'ALARM', true),
+    onAlarm: (sensor) => rules.onAlarm(sensor),
+  });
   // Zdjęcie po obrocie: czekamy na szacowany dojazd kamery (+ zapas na opóźnienie obrazu)
   rules.ptzSnapshot = async (cameraId, label) => {
     const detected = Date.now();
@@ -221,7 +231,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     devices: () => registry.all(),
     roomList: () => rooms.list(),
     floors: () => rooms.floors(),
-    arm,
+    arm: { get: () => arm.get(), set: (a: boolean, by: string) => arm.set(a, by), exitDelaySec: () => (alarm.config().sensors.length ? alarm.config().exitDelaySec : 0) },
     send: async (dev, command) => {
       const driver = registry.driverFor(dev);
       if (!driver) return { success: false, message: 'brak sterownika' };
@@ -358,6 +368,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     motionSnapshots,
     snapshotStore,
     arm,
+    alarm,
     personAlarms,
     motionTracker,
     recorder,
@@ -391,6 +402,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       sensorFeeds.start();
       motionSnapshots.start();
       snapshotStore.start();
+      alarm.start();
       personAlarms.start();
       motionTracker.start();
       recorder.start();
@@ -422,6 +434,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       sensorFeeds.stop();
       motionSnapshots.stop();
       snapshotStore.stop();
+      alarm.stop();
       personAlarms.stop();
       motionTracker.stop();
       recorder.stop();

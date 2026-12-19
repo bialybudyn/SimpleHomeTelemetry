@@ -28,6 +28,7 @@ import { WeatherWidget } from './components/weather-widget/weather-widget';
 import { VoiceControl } from './components/voice-control/voice-control';
 import { HeatingTiles } from './components/heating-modal/heating-tiles';
 import { ArmToggle } from './components/arm-toggle/arm-toggle';
+import { AlarmOverlay } from './components/arm-toggle/alarm-overlay';
 import { DeviceSearch, normalizeSearch } from './services/device-search';
 import { DeviceConfigModal } from './components/device-config-modal/device-config-modal';
 import { AutomationsView } from './components/automations-view/automations-view';
@@ -80,6 +81,7 @@ interface DashGroup {
     WeatherWidget,
     HeatingTiles,
     ArmToggle,
+    AlarmOverlay,
     DeviceConfigModal,
     AutomationsView,
     MotionCameraPopups,

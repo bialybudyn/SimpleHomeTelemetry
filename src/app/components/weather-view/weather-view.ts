@@ -545,6 +545,12 @@ import { HomeAlerts } from './home-alerts';
               </select>
               <mat-icon class="absolute right-2.5 top-2.5 text-slate-400 pointer-events-none text-sm !w-4 !h-4">sensors</mat-icon>
             </div>
+            @if (weather.selectedSensor()) {
+              <label class="flex items-center gap-1.5 text-xs text-slate-300 shrink-0 cursor-pointer" title="Czujnik za oknem: opis różnicy bez „ogrzewania budynku”">
+                <input type="checkbox" class="accent-cyan-500" [checked]="weather.sensorOutdoor()" (change)="weather.setSensorOutdoor($any($event.target).checked)" />
+                na zewnątrz
+              </label>
+            }
           </div>
         </div>
 
@@ -588,7 +594,7 @@ import { HomeAlerts } from './home-alerts';
                 {{ delta.interpretation }}
               </p>
               <div class="flex items-center gap-4 text-[11px] text-slate-400 font-mono">
-                <span>Czujnik domowy: <strong class="text-white">{{ delta.sensorTemp }}°C</strong></span>
+                <span>{{ weather.sensorOutdoor() ? 'Czujnik przy domu' : 'Czujnik domowy' }}: <strong class="text-white">{{ delta.sensorTemp }}°C</strong></span>
                 <span>Zewnątrz ({{ delta.locationName }}): <strong class="text-cyan-400">{{ delta.synopTemp }}°C</strong></span>
                 @if (delta.deltaHum !== null) {
                   <span>Delta wilgotności: <strong class="text-blue-300">{{ delta.deltaHum > 0 ? '+' : '' }}{{ delta.deltaHum }}%</strong></span>
