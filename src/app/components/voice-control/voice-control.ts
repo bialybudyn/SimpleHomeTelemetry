@@ -30,6 +30,7 @@ interface CameraListenSettings {
   reply_tv: boolean;
   gain_db: Record<string, number>;
   sensitivity: 'low' | 'normal' | 'high';
+  noise_filter: boolean;
 }
 
 interface CameraListenInfo {
@@ -37,7 +38,7 @@ interface CameraListenInfo {
   status: {
     state: ListenState;
     message: string | null;
-    cameras: { id: string; name: string; state: ListenState; message: string | null; last_wake: number | null; gain_db?: number; level?: { peak_db: number; rms_db: number } | null }[];
+    cameras: { id: string; name: string; state: ListenState; message: string | null; last_wake: number | null; gain_db?: number; level?: { peak_db: number; rms_db: number } | null; noise_filter?: boolean | null }[];
     last_wake: number | null;
     history: { at: number; camera?: string; heard: string; reply: string; ok: boolean }[];
   };
@@ -217,6 +218,12 @@ const ROOM_WORDS = [
                   <option value="high" [selected]="camForm().sensitivity === 'high'">większa (z daleka)</option>
                 </select>
               </div>
+              <label class="flex items-center gap-2 cursor-pointer select-none text-xs text-slate-400">
+                <input type="checkbox" class="accent-cyan-500" [checked]="camForm().noise_filter !== false" (change)="patchCam({ noise_filter: $any($event.target).checked })" /> Filtr szumu WebRTC (wycisza stały szum i wyrównuje głośność; nie odfiltruje telewizora ani rozmowy)
+                @if (camForm().noise_filter !== false && filterMissing(c.status.cameras)) {
+                  <span class="text-amber-300/90">· niedostępny na serwerze</span>
+                }
+              </label>
               <label class="flex items-center gap-2 cursor-pointer select-none text-xs text-slate-400">
                 <input type="checkbox" class="accent-cyan-500" [checked]="camForm().reply_tv" (change)="patchCam({ reply_tv: $any($event.target).checked })" /> Odpowiadaj głosem na telewizorze (z ustawień komunikatów; trwa kilka sekund i przerywa oglądanie)
               </label>
@@ -540,7 +547,11 @@ export class VoiceControl {
 
   // ── Nasłuch „hej dom” w kamerze ──
   readonly cam = signal<CameraListenInfo | null>(null);
-  readonly camForm = signal<CameraListenSettings>({ enabled: false, camera_ids: [], reply_tv: false, sensitivity: 'normal', gain_db: {} });
+  filterMissing(cams: { noise_filter?: boolean | null }[]): boolean {
+    return cams.some((k) => k.noise_filter === false);
+  }
+
+  readonly camForm = signal<CameraListenSettings>({ enabled: false, camera_ids: [], reply_tv: false, sensitivity: 'normal', gain_db: {}, noise_filter: true });
   readonly probing = signal(false);
   readonly savingCam = signal(false);
   private camPoll: ReturnType<typeof setInterval> | null = null;

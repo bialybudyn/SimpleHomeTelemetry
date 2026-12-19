@@ -86,11 +86,40 @@ describe('nasłuch „hej dom” w kamerze', () => {
 
   it('ustawienia: tylko znane wartości', () => {
     const s = sanitizeCameraListen({ enabled: 'tak', camera_ids: ['  c1 ', 'c1', 5, 'c2'], sensitivity: 'max', reply_tv: false, gain_db: { c1: '18', c2: 99, c3: -5, c4: 'x' } }, DEFAULT_CAMERA_LISTEN);
-    expect(s).toEqual({ enabled: false, camera_ids: ['c1', 'c2'], reply_tv: false, sensitivity: 'normal', gain_db: { c1: 18, c2: 30 } });
+    expect(s).toEqual({ enabled: false, camera_ids: ['c1', 'c2'], reply_tv: false, sensitivity: 'normal', gain_db: { c1: 18, c2: 30 }, noise_filter: true });
     // stary zapis z jedną kamerą
-    expect(loadCameraListen({ enabled: true, camera_id: 'c1', reply_tv: false, sensitivity: 'high' })).toEqual({ enabled: true, camera_ids: ['c1'], reply_tv: false, sensitivity: 'high', gain_db: {} });
+    expect(loadCameraListen({ enabled: true, camera_id: 'c1', reply_tv: false, sensitivity: 'high' })).toEqual({ enabled: true, camera_ids: ['c1'], reply_tv: false, sensitivity: 'high', gain_db: {}, noise_filter: true });
     expect(loadCameraListen({ enabled: true, camera_id: null })).toEqual({ ...DEFAULT_CAMERA_LISTEN, enabled: true });
     expect(DEFAULT_CAMERA_LISTEN.reply_tv).toBe(false);
+    expect(sanitizeCameraListen({ noise_filter: false }, DEFAULT_CAMERA_LISTEN).noise_filter).toBe(false);
+    expect(sanitizeCameraListen({ noise_filter: 'x' }, { ...DEFAULT_CAMERA_LISTEN, noise_filter: false }).noise_filter).toBe(true);
+  });
+
+  it('filtr szumu WebRTC: kamera z filtrem (wyłącznik w ustawieniach), przeglądarka bez — ma własny', async () => {
+    const { l, procs } = setup();
+    l.start();
+    const args = procs[0].args;
+    expect(args[args.length - 1]).toBe('1');
+    const script = args[args.indexOf('-c') + 1];
+    expect(script).toContain('from webrtc_noise_gain import AudioProcessor');
+    expect(script).toContain('AudioProcessor(12, 3)');
+    // filtr przed czuwaniem i poleceniem; po ramce R od nowa
+    expect(script.indexOf('payload = clean(payload)')).toBeLessThan(script.indexOf('if mode == "wake":\n        utt += payload'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    procs[0].p.stdout.write('{"ready": true, "filter": false}\n');
+    await flush();
+    expect(warn.mock.calls.flat().join(' ')).toContain('filtr szumu WebRTC niedostępny');
+    expect(l.info().cameras[0].noise_filter).toBe(false);
+    warn.mockRestore();
+    const b = l.openBrowser('Telefon', { ready: () => undefined, wake: () => undefined, result: () => undefined, error: () => undefined });
+    const bargs = procs[procs.length - 1].args;
+    expect(bargs[bargs.length - 1]).toBe('0');
+    b.close();
+    l.stop();
+    const off = setup({ noise_filter: false });
+    off.l.start();
+    expect(off.procs[0].args[off.procs[0].args.length - 1]).toBe('0');
+    off.l.stop();
   });
 
   it('uruchamia Vosk, po gotowości słownik i ffmpeg tylko z dźwiękiem; polecenie → wykonanie i odpowiedź na TV', async () => {

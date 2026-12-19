@@ -26,9 +26,11 @@ export interface CameraListenSettings {
   sensitivity: Sensitivity;
   /** Wzmocnienie dźwięku kamery w dB (id kamery → 0–30); cicha kamera słabo słyszy „hej dom”. */
   gain_db: Record<string, number>;
+  /** Filtr WebRTC (wyciszanie stałego szumu + wyrównanie głośności) przed rozpoznawaniem. */
+  noise_filter: boolean;
 }
 
-export const DEFAULT_CAMERA_LISTEN: CameraListenSettings = { enabled: false, camera_ids: [], reply_tv: false, sensitivity: 'normal', gain_db: {} };
+export const DEFAULT_CAMERA_LISTEN: CameraListenSettings = { enabled: false, camera_ids: [], reply_tv: false, sensitivity: 'normal', gain_db: {}, noise_filter: true };
 
 export const MAX_GAIN_DB = 30;
 
@@ -37,6 +39,10 @@ export const MAX_LISTEN_CAMERAS = 4;
 
 /** Najmniejsza pewność modelu dla słów „hej” i „dom”. */
 export const WAKE_CONF: Record<Sensitivity, number> = { low: 0.9, normal: 0.75, high: 0.55 };
+
+/** Filtr WebRTC: docelowy poziom wzmocnienia (dBFS poniżej pełnej skali) i siła wyciszania szumu (0–4). */
+const AGC_DBFS = 12;
+const NS_LEVEL = 3;
 
 function cameraIds(v: unknown): string[] {
   const list = Array.isArray(v) ? v : typeof v === 'string' ? [v] : [];
@@ -51,6 +57,7 @@ export function sanitizeCameraListen(input: unknown, cur: CameraListenSettings):
   if ('camera_ids' in o) out.camera_ids = cameraIds(o['camera_ids']);
   else if ('camera_id' in o) out.camera_ids = cameraIds(o['camera_id']); // stary zapis: jedna kamera
   if ('reply_tv' in o) out.reply_tv = o['reply_tv'] === true;
+  if ('noise_filter' in o) out.noise_filter = o['noise_filter'] !== false;
   if ('gain_db' in o) {
     const g = o['gain_db'];
     out.gain_db = {};
@@ -109,6 +116,8 @@ export interface CameraListenStatus {
   /** Wzmocnienie (dB) i poziom dźwięku z ostatnich 10 s, już po wzmocnieniu (dBFS). */
   gain_db: number;
   level: { peak_db: number; rms_db: number } | null;
+  /** Czy filtr WebRTC działa w tym nasłuchu (null — jeszcze nie wiadomo). */
+  noise_filter?: boolean | null;
 }
 
 export interface ListenStatus {
@@ -165,6 +174,28 @@ RATE = ${SAMPLE_RATE}
 model = Model(sys.argv[1])
 conf = float(sys.argv[3])
 grammar = None
+# filtr WebRTC (webrtc-noise-gain): wycisza stały szum (szum, przydźwięk) i wyrównuje głośność;
+# głosów nie rozdziela — telewizor czy rozmowa to też mowa. Ramki po 10 ms (320 bajtów).
+try:
+    from webrtc_noise_gain import AudioProcessor
+except Exception:
+    AudioProcessor = None
+FILTER = len(sys.argv) > 4 and sys.argv[4] == "1" and AudioProcessor is not None
+def new_apm():
+    return AudioProcessor(${AGC_DBFS}, ${NS_LEVEL}) if FILTER else None
+apm = new_apm()
+apm_rest = b""
+def clean(data):
+    global apm_rest
+    if apm is None:
+        return data
+    buf = apm_rest + data
+    n = len(buf) // 320 * 320
+    apm_rest = buf[n:]
+    out = bytearray()
+    for i in range(0, n, 320):
+        out += apm.Process10ms(buf[i:i + 320]).audio
+    return bytes(out)
 def wake_rec():
     r = KaldiRecognizer(model, RATE, json.dumps(["hej dom", "[unk]"] + ${JSON.stringify(WAKE_DECOYS)}, ensure_ascii=False))
     r.SetWords(True)
@@ -252,7 +283,7 @@ def start_cmd(seed, prefix):
     quiet = None
     for i in range(0, len(seed), 8000):
         cmd_feed(seed[i:i + 8000])
-emit({"ready": True})
+emit({"ready": True, "filter": FILTER})
 while True:
     t, n = struct.unpack("<cI", read(5))
     payload = read(n)
@@ -266,7 +297,10 @@ while True:
         fed = 0
         utt_start = 0
         levels.clear()
+        apm = new_apm()
+        apm_rest = b""
         continue
+    payload = clean(payload)
     if mode == "wake":
         utt += payload
         fed += len(payload)
@@ -348,6 +382,7 @@ interface ChannelHost {
   spawnFn: (cmd: string, args: string[]) => ChildProcess;
   now: () => number;
   sensitivity: () => Sensitivity;
+  noiseFilter: () => boolean;
   gain: (id: string) => number;
   onWake: (ch: Channel) => void;
   onCommand: (ch: Channel, text: string, free: string) => void;
@@ -477,7 +512,7 @@ class Channel {
     this.lastGrammar = '';
     this.setState('starting', 'Ładuję model mowy i łączę z kamerą…');
 
-    const worker = this.host.spawnFn(deps.python, ['-I', '-c', WORKER, deps.modelDir, deps.libDir, String(WAKE_CONF[this.host.sensitivity()])]);
+    const worker = this.host.spawnFn(deps.python, ['-I', '-c', WORKER, deps.modelDir, deps.libDir, String(WAKE_CONF[this.host.sensitivity()]), this.host.noiseFilter() ? '1' : '0']);
     this.worker = worker;
     let werr = '';
     worker.stderr?.on('data', (d: Buffer) => (werr = (werr + d.toString()).slice(-500)));
@@ -488,7 +523,7 @@ class Channel {
       this.fail(`Rozpoznawanie mowy zakończyło się (kod ${code}). ${werr.trim().split('\n').pop() ?? ''}`.trim());
     });
     createInterface({ input: worker.stdout! }).on('line', (line) => {
-      let msg: { ready?: boolean; wake?: boolean; command?: string; free?: string };
+      let msg: { ready?: boolean; filter?: boolean; wake?: boolean; command?: string; free?: string };
       try {
         msg = JSON.parse(line);
       } catch {
@@ -496,6 +531,9 @@ class Channel {
       }
       if (this.worker !== worker) return;
       if (msg.ready) {
+        const filter = msg.filter === true;
+        if (this.host.noiseFilter() && !filter && this.status.noise_filter !== false) console.warn(`[GŁOS/KAMERA] ${this.status.name}: filtr szumu WebRTC niedostępny na serwerze (brak webrtc_noise_gain) — słucham bez filtra.`);
+        this.status.noise_filter = filter;
         void this.pushGrammar().then(() => this.startAudio(url, worker, this.status.gain_db));
       } else if (msg.wake) {
         this.status.last_wake = this.host.now();
@@ -650,6 +688,7 @@ export class CameraListener {
       spawnFn: deps.spawn ?? ((cmd, args) => spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env['PATH'] ?? '/usr/bin:/bin', PYTHONIOENCODING: 'utf-8' } })),
       now: this.now,
       sensitivity: () => this.settings().sensitivity,
+      noiseFilter: () => this.settings().noise_filter,
       gain: (id) => this.settings().gain_db[id] ?? 0,
       onWake: () => (this.lastWake = this.now()),
       onCommand: (ch, text, free) => this.queueCommand(ch, text, free),
@@ -762,7 +801,8 @@ export class CameraListener {
     if (!deps.sttAvailable() || !existsSync(deps.modelDir)) throw new Error('Brak rozpoznawania mowy na serwerze (Vosk).');
     if (this.browsers.size >= MAX_BROWSER_LISTENERS) throw new Error(`Naraz może słuchać najwyżej ${MAX_BROWSER_LISTENERS} przeglądarek lub telefonów.`);
     const id = `browser:${++this.browserSeq}`;
-    const worker = this.host.spawnFn(deps.python, ['-I', '-c', WORKER, deps.modelDir, deps.libDir, String(WAKE_CONF[this.settings().sensitivity])]);
+    // przeglądarka sama wycisza szum i wyrównuje głośność (getUserMedia) — drugi filtr niepotrzebny
+    const worker = this.host.spawnFn(deps.python, ['-I', '-c', WORKER, deps.modelDir, deps.libDir, String(WAKE_CONF[this.settings().sensitivity]), '0']);
     let open = true;
     let ready = false;
     let lastGrammar = '';
