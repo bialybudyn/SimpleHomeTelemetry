@@ -66,6 +66,18 @@ export class CctvCameras {
     return this.loading;
   }
 
+  /** Zapisane pozycje kamer obrotowych (do przypisania czujnikom); pobierane raz na kamerę. */
+  readonly presets = signal<Record<string, { id: string; name: string }[]>>({});
+  private readonly presetsAsked = new Set<string>();
+
+  loadPresets(cameraId: string, force = false): void {
+    if (!this.browser || !cameraId || (!force && this.presetsAsked.has(cameraId))) return;
+    this.presetsAsked.add(cameraId);
+    firstValueFrom(this.http.get<{ state: { presets?: { id: string; name: string }[] } }>(`/api/cctv/cameras/${encodeURIComponent(cameraId)}/ptz/state`))
+      .then((res) => this.presets.update((m) => ({ ...m, [cameraId]: (res.state?.presets ?? []).map((p) => ({ id: p.id, name: p.name })) })))
+      .catch(() => this.presetsAsked.delete(cameraId));
+  }
+
   /** Zakładka CCTV zmieniła listę — reszta panelu dostaje ją od razu. */
   set(list: CctvCamera[]): void {
     this.cameras.set(list);

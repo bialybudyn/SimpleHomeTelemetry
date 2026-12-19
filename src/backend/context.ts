@@ -19,6 +19,7 @@ import { DETECT_LABELS, PersonAlarms } from './cctv/person-alarm';
 import { DEFAULT_TOUR_RESUME_SEC, MotionTracker } from './cctv/motion-tracker';
 import { MotionSnapshots } from './cctv/motion-snapshots';
 import { AlarmPhotos } from './alarm-photos';
+import { SensorAim } from './cctv/sensor-aim';
 import { Recorder } from './cctv/recorder';
 import { RulesService } from './rules/service';
 import { PushService } from './push';
@@ -188,10 +189,27 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     alarm.noteCameraAlarm(act.cameraId, act.on);
     return r;
   };
+  // Pozycja kamery przypisana do czujnika: ruch / otwarcie obraca kamerę i robi zdjęcie po dojechaniu
+  const sensorAim = new SensorAim(events, registry, {
+    goto: (id, preset) => cctv.ptz.runAction(id, 'preset', preset),
+    home: (id) => cctv.ptz.runAction(id, 'home'),
+    armed: () => arm.armed(),
+    sinceManual: (id) => cctv.ptz.sinceManual(id),
+    snapshot: async (id, label) => {
+      const detected = Date.now();
+      await new Promise((r) => setTimeout(r, cctv.ptz.arrivalIn(id) + 800));
+      return motionSnapshots.takeNow(id, label, detected);
+    },
+  });
   // Zdjęcia z kamer przy zdarzeniach w uzbrojonym domu: rejestr 48 h, panele, powiadomienie ze zdjęciem
   const cameraName = (id: string) => cctv.cameras().find((c) => c.id === id)?.name ?? 'kamera';
   const alarmPhotos = new AlarmPhotos({
     capture: (id) => cctv.snapshot(id),
+    // kamera obrotowa jedzie na pozycję czujnika — pierwsze zdjęcie po dojechaniu
+    settleMs: (id) => {
+      const ms = cctv.ptz.arrivalIn(id);
+      return ms > 0 ? ms + 800 : 0;
+    },
     store: snapshotStore,
     cameraName,
     broadcast: (photo) => events.broadcast({ type: 'alarm_photo', photo }),
@@ -430,6 +448,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       switchLinks.start();
       sensorFeeds.start();
       motionSnapshots.start();
+      sensorAim.start();
       snapshotStore.start();
       alarm.start();
       personAlarms.start();
@@ -462,6 +481,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       switchLinks.stop();
       sensorFeeds.stop();
       motionSnapshots.stop();
+      sensorAim.stop();
       snapshotStore.stop();
       alarm.stop();
       personAlarms.stop();

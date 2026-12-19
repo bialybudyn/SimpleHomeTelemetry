@@ -122,6 +122,20 @@ export function devicesRouter(b: Backend): Router {
         return void res.status(400).json({ status: 'error', detail: 'Nieprawidłowa kamera.' });
       }
       if (cam === '') panelPatch['motion_camera_id'] = null;
+      // inna kamera — stara pozycja do niej nie pasuje
+      if (panelPatch['motion_camera_id'] !== dev.motion_camera_id && !('motion_camera_preset' in panelPatch)) panelPatch['motion_camera_preset'] = null;
+    }
+    if ('motion_camera_preset' in panelPatch) {
+      const p = panelPatch['motion_camera_preset'];
+      if (p !== null && (typeof p !== 'string' || p.length > 100)) return void res.status(400).json({ status: 'error', detail: 'Nieprawidłowa pozycja kamery.' });
+      if (p === '') panelPatch['motion_camera_preset'] = null;
+    }
+    if ('motion_camera_aim' in panelPatch && ![null, 'always', 'armed'].includes(panelPatch['motion_camera_aim'] as string | null)) {
+      return void res.status(400).json({ status: 'error', detail: 'Nieprawidłowy tryb obrotu kamery.' });
+    }
+    if ('motion_camera_return_sec' in panelPatch) {
+      const s = panelPatch['motion_camera_return_sec'];
+      if (s !== null && (typeof s !== 'number' || !Number.isInteger(s) || s < 0 || s > 3600)) return void res.status(400).json({ status: 'error', detail: 'Powrót kamery: 0–3600 s.' });
     }
     if ('room' in panelPatch) {
       const room = panelPatch['room'];

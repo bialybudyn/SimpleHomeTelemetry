@@ -1600,6 +1600,43 @@ import {
                 <span class="text-[10px] text-slate-500 italic text-right">dodaj kamerę w zakładce CCTV</span>
               }
             </div>
+            <!-- Kamera obrotowa: pozycja, na którą czujnik ją obraca (miejsce, które obejmuje czujnik) -->
+            @if (assignedPtz()) {
+              <div class="pt-1 pl-5 space-y-1" (click)="$event.stopPropagation()">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[11px] text-slate-400">Obróć na pozycję</span>
+                  <select (change)="setAim({ motion_camera_preset: $any($event.target).value || null })" aria-label="Pozycja kamery po wyzwoleniu czujnika"
+                    class="min-w-0 max-w-[60%] px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-white focus:outline-none focus:border-rose-500 cursor-pointer">
+                    <option value="" [selected]="!device().motion_camera_preset">— nie obracaj —</option>
+                    @for (p of assignedPresets(); track p.id) {
+                      <option [value]="p.id" [selected]="device().motion_camera_preset === p.id">{{ p.name }}</option>
+                    }
+                    @if (device().motion_camera_preset && !presetKnown()) { <option [value]="device().motion_camera_preset" selected>(pozycja usunięta)</option> }
+                  </select>
+                </div>
+                @if (device().motion_camera_preset) {
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[11px] text-slate-400">Kiedy</span>
+                    <select (change)="setAim({ motion_camera_aim: $any($event.target).value })" aria-label="Kiedy obracać kamerę"
+                      class="min-w-0 max-w-[60%] px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-white focus:outline-none focus:border-rose-500 cursor-pointer">
+                      <option value="always" [selected]="device().motion_camera_aim !== 'armed'">zawsze</option>
+                      <option value="armed" [selected]="device().motion_camera_aim === 'armed'">tylko gdy dom uzbrojony</option>
+                    </select>
+                  </div>
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[11px] text-slate-400">Potem wróć do pozycji domowej</span>
+                    <select (change)="setAim({ motion_camera_return_sec: +$any($event.target).value })" aria-label="Powrót kamery"
+                      class="min-w-0 max-w-[60%] px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-white focus:outline-none focus:border-rose-500 cursor-pointer">
+                      @for (s of returnOptions; track s) {
+                        <option [value]="s" [selected]="(device().motion_camera_return_sec ?? 0) === s">{{ s === 0 ? 'nie wracaj' : s < 60 ? 'po ' + s + ' s' : 'po ' + s / 60 + ' min' }}</option>
+                      }
+                    </select>
+                  </div>
+                  <div class="text-[10px] text-slate-500">Po dojechaniu kamera robi zdjęcie (okienko na Pulpicie, CCTV → Zdjęcia). Powrót liczy się od ostatniego wyzwolenia. Przez minutę po ręcznym sterowaniu kamerą czujnik jej nie obraca.</div>
+                }
+                @if (!assignedPresets().length) { <div class="text-[10px] text-slate-500">Kamera nie ma zapisanych pozycji — zapisz je w CCTV (krzyżak → „Zapisz pozycję”).</div> }
+              </div>
+            }
           }
 
         </div>
@@ -1764,6 +1801,23 @@ export class DeviceCard {
   private readonly loadCameras = effect(() => {
     if (this.category() === 'occupancy' || this.category() === 'contact') untracked(() => void this.cctvCameras.load());
   });
+
+  readonly returnOptions = [0, 30, 60, 120, 300, 600];
+  /** Przypisana kamera jest obrotowa — można wybrać pozycję. */
+  readonly assignedPtz = computed(() => {
+    const id = this.device().motion_camera_id;
+    return !!id && this.cameras().some((c) => c.id === id && c.ptz);
+  });
+  readonly assignedPresets = computed(() => this.cctvCameras.presets()[this.device().motion_camera_id ?? ''] ?? []);
+  readonly presetKnown = computed(() => this.assignedPresets().some((p) => p.id === this.device().motion_camera_preset));
+  private readonly loadPresets = effect(() => {
+    const id = this.device().motion_camera_id;
+    if (this.assignedPtz() && id) untracked(() => this.cctvCameras.loadPresets(id));
+  });
+
+  setAim(patch: Record<string, unknown>): void {
+    this.commandRequested.emit({ device: this.device(), command: patch });
+  }
 
   setMotionCamera(cameraId: string): void {
     this.commandRequested.emit({

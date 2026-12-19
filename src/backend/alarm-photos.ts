@@ -13,9 +13,13 @@ export const MAX_PER_WINDOW = 30;
 export const WINDOW_MS = 10 * 60_000;
 /** Powiadomienie ze zdjęciem z jednej kamery najwyżej co tyle (pozostałe zdjęcia tylko w rejestrze i panelu). */
 export const PUSH_EVERY_MS = 60_000;
+/** Po tylu ms od zdarzenia sprawdzamy, czy kamera ruszyła na pozycję czujnika (obrót startuje z tego samego zdarzenia). */
+export const SETTLE_CHECK_MS = 400;
 
 export interface AlarmPhotosDeps {
   capture: Capture;
+  /** Ile ms czekać przed pierwszym zdjęciem (kamera obrotowa jeszcze jedzie); sprawdzane po {@link SETTLE_CHECK_MS}. */
+  settleMs?: (cameraId: string) => number;
   store: Pick<SnapshotStore, 'add'>;
   cameraName: (cameraId: string) => string;
   /** Powiadomienie ze zdjęciem (pierwsze z serii, potem najwyżej co minutę na kamerę). */
@@ -75,6 +79,11 @@ export class AlarmPhotos {
   private async run(id: string, st: CamState): Promise<void> {
     st.running = true;
     try {
+      if (this.deps.settleMs) {
+        await this.sleep(SETTLE_CHECK_MS);
+        const wait = Math.min(15_000, this.deps.settleMs(id));
+        if (wait > 0) await this.sleep(wait);
+      }
       while (st.remaining > 0) {
         const now = this.now();
         st.shots = st.shots.filter((t) => now - t < WINDOW_MS);

@@ -254,6 +254,12 @@ export interface Device {
   water_alarm_enabled?: boolean | null;
   /** Kamera CCTV (id) otwierana w okienku na Pulpicie, gdy czujnik ruchu wykryje ruch albo czujnik otwarcia — otwarcie. */
   motion_camera_id?: string | null;
+  /** Pozycja (id) kamery obrotowej z motion_camera_id, na którą kamera obraca się po wyzwoleniu czujnika. */
+  motion_camera_preset?: string | null;
+  /** Kiedy obracać: zawsze (domyślnie) albo tylko przy uzbrojonym domu. */
+  motion_camera_aim?: 'always' | 'armed' | null;
+  /** Powrót do pozycji domowej po tylu s od ostatniego wyzwolenia (0/brak = zostaje). */
+  motion_camera_return_sec?: number | null;
 }
 
 /** Czujnik przypisany do kamery „działa”: wykrył ruch albo drzwi/okno są otwarte. */
