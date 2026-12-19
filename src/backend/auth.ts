@@ -29,6 +29,7 @@ const ADMIN_ONLY: { method?: string; prefix: string }[] = [
   { prefix: '/api/backup/' },
   { prefix: '/api/reset-data' },
   { method: 'POST', prefix: '/api/system/update/' },
+  { method: 'DELETE', prefix: '/api/alarm/pin' },
 ];
 
 export function isPublicPath(path: string): boolean {

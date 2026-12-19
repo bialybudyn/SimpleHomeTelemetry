@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Db } from '../db';
 import { EventBus } from '../events';
 import { ArmService } from '../arm';
-import { AlarmSystem, normalizeAlarmConfig } from '../alarm';
+import { AlarmPinError, AlarmSystem, normalizeAlarmConfig, PIN_MAX_FAILS } from '../alarm';
 import type { Device } from '../../app/models/telemetry.models';
 
 const sensor = (id: string, name: string, extra: Record<string, unknown>): Device =>
@@ -24,6 +24,7 @@ function setup() {
   const onAlarm = vi.fn();
   const alarm = new AlarmSystem(db, events, arm, { devices: () => devices, notify, cameraAlarm, announce, onAlarm });
   alarm.saveConfig({
+    allContacts: false,
     sensors: [{ id: 'door', delayed: true }, { id: 'win', delayed: false }, { id: 'pir', delayed: true }],
     exitDelaySec: 30,
     entryDelaySec: 20,
@@ -81,14 +82,14 @@ describe('alarm domu', () => {
     expect(notify).not.toHaveBeenCalledWith('critical', expect.anything(), expect.anything());
   });
 
-  it('wejście bez rozbrojenia → alarm; okno w czasie wejścia → alarm od razu; wyciszenie zostawia uzbrojenie', () => {
+  it('wejście bez rozbrojenia → alarm; okno w czasie wejścia → alarm od razu; wyciszenie zostawia uzbrojenie', async () => {
     const { alarm, arm, cameraAlarm, update } = setup();
     arm.set(true, 'test');
     vi.advanceTimersByTime(30_000);
     update('door', { contact: false });
     vi.advanceTimersByTime(20_000);
     expect(alarm.status().phase).toBe('alarm');
-    alarm.silence();
+    await alarm.silence();
     expect(alarm.status().phase).toBe('armed');
     expect(cameraAlarm).toHaveBeenLastCalledWith('cam1', false);
     expect(arm.armed()).toBe(true);
@@ -108,6 +109,45 @@ describe('alarm domu', () => {
     arm.set(true, 'test');
     expect(notify).toHaveBeenCalledWith('warning', expect.any(String), expect.stringContaining('Okno kuchnia'));
     const c = normalizeAlarmConfig({ sensors: [{ id: 'a', delayed: 1 }, { id: 'a' }, { id: 5 }], exitDelaySec: 9999, sirenSec: 1, cameraIds: ['../x', 'ok'] });
-    expect(c).toMatchObject({ sensors: [{ id: 'a', delayed: false }], exitDelaySec: 300, sirenSec: 10, cameraIds: ['ok'], panelSiren: true });
+    expect(c).toMatchObject({ allContacts: true, sensors: [{ id: 'a', delayed: false }], exitDelaySec: 300, sirenSec: 10, cameraIds: ['ok'], panelSiren: true });
   });
+
+  it('wszystkie czujniki otwarcia: także nowe, bez wykluczonych; drzwi po nazwie z czasem na wejście', () => {
+    const { alarm, arm, update } = setup();
+    alarm.saveConfig({ allContacts: true, excluded: ['other'], sensors: [{ id: 'pir', delayed: false }], exitDelaySec: 0, entryDelaySec: 10, sirenSec: 30 });
+    expect(alarm.activeSensors()).toEqual([
+      { id: 'pir', delayed: false },
+      { id: 'door', delayed: true },
+      { id: 'win', delayed: false },
+    ]);
+    arm.set(true, 'test');
+    expect(alarm.status().phase).toBe('armed');
+    update('other', { contact: false });
+    expect(alarm.status().phase).toBe('armed');
+    update('door', { contact: false });
+    expect(alarm.status().phase).toBe('entry');
+    // przy uzbrojonym domu ustawień nie da się zmienić
+    expect(() => alarm.saveConfig({ allContacts: false })).toThrow(AlarmPinError);
+  });
+
+  it('PIN: wymagany do rozbrojenia i wyciszenia, zmiana z obecnym, blokada po błędach', async () => {
+    vi.useRealTimers();
+    const { alarm, notify } = setup();
+    await expect(alarm.authorize(undefined)).resolves.toBeUndefined(); // bez PIN-u przepuszcza
+    await expect(alarm.setPin('12a4', undefined)).rejects.toMatchObject({ status: 400 });
+    await alarm.setPin('1234', undefined);
+    expect(alarm.status().pin).toBe(true);
+    await expect(alarm.authorize(undefined)).rejects.toMatchObject({ status: 403 });
+    await expect(alarm.authorize('1234')).resolves.toBeUndefined();
+    await expect(alarm.setPin('5678', '0000')).rejects.toMatchObject({ status: 403 });
+    await alarm.setPin('5678', '1234');
+    await expect(alarm.silence('1234')).rejects.toMatchObject({ status: 403 });
+    for (let i = 2; i < PIN_MAX_FAILS; i++) await expect(alarm.authorize('9999')).rejects.toMatchObject({ status: 403 });
+    await expect(alarm.authorize('9999')).rejects.toMatchObject({ status: 429 });
+    expect(notify).toHaveBeenCalledWith('warning', 'Alarm: błędny PIN', expect.any(String));
+    await expect(alarm.authorize('5678')).rejects.toMatchObject({ status: 429 }); // dobry, ale blokada
+    expect(alarm.status().lockedUntil).not.toBeNull();
+    alarm.resetPin();
+    expect(alarm.status()).toMatchObject({ pin: false, lockedUntil: null });
+  }, 20_000);
 });

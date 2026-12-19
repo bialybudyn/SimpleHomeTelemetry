@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, PLATFORM_ID, computed, 
 import { isPlatformBrowser } from '@angular/common';
 import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
+import { PinPad } from './pin-pad';
 
 /**
  * Alarm na każdym otwartym panelu: odliczanie na wyjście, odliczanie na rozbrojenie po wejściu
@@ -11,7 +12,7 @@ import { Telemetry } from '../../services/telemetry';
 @Component({
   selector: 'app-alarm-overlay',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon],
+  imports: [Icon, PinPad],
   template: `
     @if (status(); as s) {
       @if (s.phase === 'alarm') {
@@ -24,6 +25,13 @@ import { Telemetry } from '../../services/telemetry';
             @if (audioBlocked()) {
               <button (click)="unlock()" class="px-4 py-2 rounded-xl bg-white/10 text-white text-sm cursor-pointer">Włącz dźwięk syreny na tym urządzeniu</button>
             }
+            @if (pinFor()) {
+              <div class="pt-2 flex flex-col items-center gap-2">
+                <app-pin-pad [dark]="true" [label]="pinFor() === 'silence' ? 'PIN — wycisz syrenę' : 'PIN — rozbrój alarm'" [busy]="busy()" [error]="error()" (submitted)="act(pinFor()!, $event)" />
+                <button (click)="pinFor.set(null)" class="text-sm text-rose-100 underline cursor-pointer">Wróć</button>
+              </div>
+            } @else {
+            @if (error(); as e) { <div class="text-sm text-white font-semibold">{{ e }}</div> }
             <div class="flex flex-wrap justify-center gap-3 pt-2">
               <button (click)="disarm()" [disabled]="busy()" class="px-6 py-3 rounded-2xl bg-white text-rose-900 text-lg font-black cursor-pointer disabled:opacity-50 flex items-center gap-2">
                 <mat-icon>lock_open</mat-icon>Rozbrój
@@ -32,6 +40,7 @@ import { Telemetry } from '../../services/telemetry';
                 <mat-icon>volume_off</mat-icon>Wycisz (dalej uzbrojony)
               </button>
             </div>
+            }
           </div>
         </div>
       } @else if (s.phase === 'entry') {
@@ -42,15 +51,28 @@ import { Telemetry } from '../../services/telemetry';
               <div class="font-black text-lg">Rozbrój alarm: {{ left() }}</div>
               <div class="text-sm font-semibold">{{ s.sensor }} — po czasie włączy się syrena.</div>
             </div>
-            <button (click)="disarm()" [disabled]="busy()" class="px-5 py-3 rounded-xl bg-slate-950 text-white font-black cursor-pointer disabled:opacity-50">Rozbrój</button>
+            @if (pinFor() !== 'disarm') {
+              <button (click)="disarm()" [disabled]="busy()" class="px-5 py-3 rounded-xl bg-slate-950 text-white font-black cursor-pointer disabled:opacity-50">Rozbrój</button>
+            }
+            @if (pinFor() === 'disarm') {
+              <div class="basis-full flex justify-center py-2"><app-pin-pad label="PIN — rozbrój alarm" [busy]="busy()" [error]="error()" (submitted)="act('disarm', $event)" /></div>
+            } @else if (error(); as e) { <div class="basis-full text-sm font-bold">{{ e }}</div> }
           </div>
         </div>
       } @else if (s.phase === 'exit') {
         <div class="fixed inset-x-0 bottom-0 z-[150] p-3">
-          <div class="max-w-xl mx-auto p-3 rounded-2xl bg-slate-900 border border-rose-700 text-white shadow-2xl flex items-center gap-3">
+          <div class="max-w-xl mx-auto p-3 rounded-2xl bg-slate-900 border border-rose-700 text-white shadow-2xl flex flex-wrap items-center gap-3">
             <mat-icon class="text-rose-400">directions_walk</mat-icon>
             <div class="flex-1 text-sm"><b>Uzbrajanie za {{ left() }}</b> — wyjdź i zamknij drzwi.@if (s.open.length) { <span class="text-amber-300"> Otwarte: {{ s.open.join(', ') }}</span> }</div>
-            <button (click)="disarm()" [disabled]="busy()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm cursor-pointer disabled:opacity-50">Anuluj</button>
+            @if (pinFor() !== 'disarm') {
+              <button (click)="disarm()" [disabled]="busy()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm cursor-pointer disabled:opacity-50">Anuluj</button>
+            }
+            @if (pinFor() === 'disarm') {
+              <div class="basis-full flex flex-col items-center py-2 gap-1">
+                <app-pin-pad label="PIN — anuluj uzbrajanie" [busy]="busy()" [error]="error()" (submitted)="act('disarm', $event)" />
+                <button (click)="pinFor.set(null)" class="text-xs text-slate-400 underline cursor-pointer">Wróć</button>
+              </div>
+            }
           </div>
         </div>
       }
@@ -68,6 +90,9 @@ export class AlarmOverlay {
   readonly status = computed(() => this.telemetry.alarmStatus());
   readonly busy = signal(false);
   readonly audioBlocked = signal(false);
+  /** Czeka na PIN: do rozbrojenia albo wyciszenia. */
+  readonly pinFor = signal<'disarm' | 'silence' | null>(null);
+  readonly error = signal<string | null>(null);
   private readonly tick = signal(Date.now());
   private ctx: AudioContext | null = null;
   private sound: { stop(): void } | null = null;
@@ -98,6 +123,12 @@ export class AlarmOverlay {
       const siren = this.telemetry.alarmConfig()?.panelSiren !== false;
       const want = phase === 'alarm' && siren ? 'siren' : phase === 'entry' && siren ? 'beep' : null;
       if (want !== this.soundKind) this.play(want);
+    });
+    // nowa faza: klawiatura i błąd od zera
+    effect(() => {
+      this.status()?.phase;
+      this.pinFor.set(null);
+      this.error.set(null);
     });
   }
 
@@ -172,19 +203,30 @@ export class AlarmOverlay {
     this.sound = null;
   }
 
-  async disarm(): Promise<void> {
-    this.busy.set(true);
-    try {
-      await this.telemetry.setArmed(false);
-    } finally {
-      this.busy.set(false);
-    }
+  disarm(): void {
+    if (this.status()?.pin) this.ask('disarm');
+    else void this.act('disarm');
   }
 
-  async silence(): Promise<void> {
+  silence(): void {
+    if (this.status()?.pin) this.ask('silence');
+    else void this.act('silence');
+  }
+
+  private ask(what: 'disarm' | 'silence'): void {
+    this.error.set(null);
+    this.pinFor.set(what);
+  }
+
+  async act(what: 'disarm' | 'silence', pin?: string): Promise<void> {
     this.busy.set(true);
+    this.error.set(null);
     try {
-      await this.telemetry.silenceAlarm();
+      if (what === 'disarm') await this.telemetry.setArmed(false, pin);
+      else await this.telemetry.silenceAlarm(pin);
+      this.pinFor.set(null);
+    } catch (err) {
+      this.error.set(this.telemetry.alarmError(err, 'Nie udało się.'));
     } finally {
       this.busy.set(false);
     }

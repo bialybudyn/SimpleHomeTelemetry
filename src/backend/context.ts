@@ -231,7 +231,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     devices: () => registry.all(),
     roomList: () => rooms.list(),
     floors: () => rooms.floors(),
-    arm: { get: () => arm.get(), set: (a: boolean, by: string) => arm.set(a, by), exitDelaySec: () => (alarm.config().sensors.length ? alarm.config().exitDelaySec : 0) },
+    arm: { get: () => arm.get(), set: (a: boolean, by: string) => arm.set(a, by), exitDelaySec: () => (alarm.activeSensors().length ? alarm.config().exitDelaySec : 0), pinRequired: () => alarm.hasPin() },
     send: async (dev, command) => {
       const driver = registry.driverFor(dev);
       if (!driver) return { success: false, message: 'brak sterownika' };

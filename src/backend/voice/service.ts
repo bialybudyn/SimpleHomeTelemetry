@@ -48,7 +48,7 @@ export interface VoiceDeps {
   /** Piętra z pomieszczeniami („wyłącz oświetlenie na górze”). */
   floors?: () => Floor[];
   /** Uzbrojenie domu („uzbrój alarm”). */
-  arm?: { get: () => { armed: boolean }; set: (armed: boolean, by: string) => unknown; exitDelaySec?: () => number };
+  arm?: { get: () => { armed: boolean }; set: (armed: boolean, by: string) => unknown; exitDelaySec?: () => number; pinRequired?: () => boolean };
   /** Do testów: zegar i odstęp między włączeniem telewizora a uruchomieniem aplikacji. */
   now?: () => number;
   tvWakeMs?: number;
@@ -413,6 +413,8 @@ export class VoiceService {
         if (intent.armed === cur.armed) return done(true, cur.armed ? 'Dom już jest uzbrojony.' : 'Alarm już jest rozbrojony.');
         // Mikrofon kamery słyszy każdego (także przez okno) — rozbroić można tylko z panelu albo telefonu
         if (!intent.armed && opts.source === 'camera') return done(false, 'Ze względów bezpieczeństwa nie rozbrajam alarmu przez mikrofon kamery. Rozbrój go na Pulpicie albo w aplikacji na telefonie.');
+        // PIN-u nie wypowiada się na głos (słychać go w całym pokoju)
+        if (!intent.armed && arm.pinRequired?.()) return done(false, 'Alarm ma PIN. Rozbrój go na Pulpicie albo w telefonie, wpisując PIN.');
         arm.set(intent.armed, opts.source === 'camera' ? 'głos (kamera)' : 'głos');
         const exit = intent.armed ? (arm.exitDelaySec?.() ?? 0) : 0;
         return done(true, intent.armed ? (exit ? `Uzbrajam dom. Masz ${exit} sekund na wyjście.` : 'Uzbroiłem dom.') : 'Rozbroiłem alarm.');

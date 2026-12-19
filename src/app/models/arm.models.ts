@@ -1,3 +1,5 @@
+import type { Device } from './telemetry.models';
+
 /** Uzbrojenie domu: armed + od kiedy i kto (panel, głos, automatyzacja). */
 export interface ArmState {
   armed: boolean;
@@ -13,6 +15,11 @@ export interface AlarmSensor {
 }
 
 export interface AlarmConfig {
+  /** Wszystkie czujniki otwarcia (także dodane później) — poza wykluczonymi. */
+  allContacts: boolean;
+  /** Czujniki otwarcia wyłączone z „wszystkich”. */
+  excluded: string[];
+  /** Czujniki wybrane ręcznie (ruch) i ustawienie „wejście” (także dla czujników z „wszystkich”). */
   sensors: AlarmSensor[];
   /** Czas na wyjście po uzbrojeniu (czujniki nie działają). */
   exitDelaySec: number;
@@ -28,7 +35,7 @@ export interface AlarmConfig {
   announce: boolean;
 }
 
-export const ALARM_DEFAULTS: AlarmConfig = { sensors: [], exitDelaySec: 30, entryDelaySec: 30, sirenSec: 180, cameraIds: [], panelSiren: true, announce: true };
+export const ALARM_DEFAULTS: AlarmConfig = { allContacts: true, excluded: [], sensors: [], exitDelaySec: 30, entryDelaySec: 30, sirenSec: 180, cameraIds: [], panelSiren: true, announce: true };
 
 /**
  * Faza alarmu: off — rozbrojony, exit — odliczanie na wyjście, armed — czuwa,
@@ -46,4 +53,26 @@ export interface AlarmStatus {
   lastAlarm: { at: string; sensor: string } | null;
   /** Czujniki alarmu otwarte teraz (np. okno zostawione przy uzbrajaniu). */
   open: string[];
+  /** Rozbrojenie i wyciszenie wymagają PIN-u. */
+  pin: boolean;
+  /** Za dużo błędnych PIN-ów: blokada do tej chwili. */
+  lockedUntil: string | null;
+}
+
+const isContact = (d: Device) => typeof d.contact === 'boolean' && typeof d.occupancy !== 'boolean';
+/** Drzwi wejściowe po nazwie — domyślnie z czasem na rozbrojenie. */
+export const looksLikeEntry = (name: string) => /drzwi|wej[sś]|furtk|brama|gara/i.test(name);
+
+/** Czujniki, które naprawdę uzbrajają: wybrane ręcznie + wszystkie czujniki otwarcia (gdy włączone). */
+export function effectiveAlarmSensors(cfg: AlarmConfig, devices: Device[]): AlarmSensor[] {
+  const out = new Map<string, AlarmSensor>();
+  for (const s of cfg.sensors) out.set(s.id, s);
+  if (cfg.allContacts) {
+    for (const d of devices) {
+      if (!isContact(d) || cfg.excluded.includes(d.ieee_address) || out.has(d.ieee_address)) continue;
+      out.set(d.ieee_address, { id: d.ieee_address, delayed: looksLikeEntry(d.friendly_name) });
+    }
+  }
+  for (const id of cfg.excluded) out.delete(id);
+  return [...out.values()];
 }

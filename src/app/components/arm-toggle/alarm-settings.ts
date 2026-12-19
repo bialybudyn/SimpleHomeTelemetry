@@ -2,14 +2,15 @@ import { ChangeDetectionStrategy, Component, computed, inject, output, signal } 
 import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
 import { CctvCameras } from '../../services/cctv-cameras';
-import { ALARM_DEFAULTS, type AlarmConfig } from '../../models/arm.models';
+import { ALARM_DEFAULTS, effectiveAlarmSensors, looksLikeEntry, type AlarmConfig } from '../../models/arm.models';
+import { PinPad } from './pin-pad';
 import { isOpenSensor, type Device } from '../../models/telemetry.models';
 
 /** Ustawienia alarmu: które czujniki go wywołują, czasy na wyjście / wejście, syrena, kamery. */
 @Component({
   selector: 'app-alarm-settings',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon],
+  imports: [Icon, PinPad],
   styles: `
     .field { width: 100%; background: #020617; border: 1px solid #334155; border-radius: 0.6rem; padding: 0.45rem 0.6rem; color: #e2e8f0; font-size: 0.85rem; }
     .field:focus { outline: none; border-color: #f43f5e; }
@@ -27,8 +28,17 @@ import { isOpenSensor, type Device } from '../../models/telemetry.models';
         i automatyzacje z wyzwalaczem „Alarm (włamanie)”.
       </p>
 
+      @if (armed()) {
+        <div class="p-3 rounded-xl bg-amber-950/60 border border-amber-800 text-amber-200 text-xs">Dom jest uzbrojony — ustawienia (czujniki, PIN) zmienisz po rozbrojeniu.</div>
+      }
+
       <div>
         <div class="text-xs font-bold text-slate-300 mb-2">Czujniki alarmu</div>
+        <label class="flex items-start gap-2 mb-2 p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 cursor-pointer">
+          <input type="checkbox" class="accent-rose-500 mt-0.5" [checked]="cfg().allContacts" (change)="patch({ allContacts: $any($event.target).checked })" />
+          <span><b>Wszystkie czujniki otwarcia</b> (okna i drzwi, także dodane później) — nie trzeba niczego tworzyć dla każdego czujnika.
+            Odznacz poniżej te, które mają nie uzbrajać (np. okno dachowe zostawiane na mikrouchyle). Czujniki ruchu zaznacz ręcznie.</span>
+        </label>
         @if (!sensors().length) {
           <div class="text-xs text-slate-500">Brak czujników otwarcia ani ruchu.</div>
         }
@@ -50,7 +60,7 @@ import { isOpenSensor, type Device } from '../../models/telemetry.models';
             </div>
           }
         </div>
-        <div class="text-[11px] text-slate-500 mt-1.5">„wejście” zaznacz przy drzwiach, którymi wchodzisz (i czujniku ruchu w przedpokoju) — dają czas na rozbrojenie. Okna włączają alarm od razu.</div>
+        <div class="text-[11px] text-slate-500 mt-1.5">Uzbraja: {{ activeCount() }} czujników. „wejście” zaznacz przy drzwiach, którymi wchodzisz (i czujniku ruchu w przedpokoju) — dają czas na rozbrojenie. Okna włączają alarm od razu.</div>
       </div>
 
       <div class="grid gap-3 sm:grid-cols-3">
@@ -88,9 +98,40 @@ import { isOpenSensor, type Device } from '../../models/telemetry.models';
         }
       </div>
 
+      <div class="pt-3 border-t border-slate-800 space-y-2">
+        <div class="text-xs font-bold text-slate-300 flex items-center gap-2"><mat-icon class="!text-base !w-4 !h-4 text-rose-400">pin</mat-icon>PIN do rozbrajania</div>
+        <div class="text-[11px] text-slate-500">
+          {{ hasPin() ? 'PIN jest ustawiony: rozbrojenie i wyciszenie syreny wymagają PIN-u (5 błędów = blokada na 5 min i powiadomienie). Głosem nie da się wtedy rozbroić.' : 'Bez PIN-u rozbroi każdy, kto ma otwarty panel. Ustaw 4–8 cyfr.' }}
+          Zapomniany PIN usunie administrator przyciskiem poniżej.
+        </div>
+        @switch (pinStep()) {
+          @case ('current') {
+            <app-pin-pad label="Obecny PIN" [busy]="busy()" [error]="pinMsg()" (submitted)="currentPin($event)" />
+          }
+          @case ('new') {
+            <app-pin-pad label="Nowy PIN (4–8 cyfr)" [busy]="busy()" [error]="pinMsg()" (submitted)="pinNew.set($event); pinStep.set('repeat'); pinMsg.set(null)" />
+          }
+          @case ('repeat') {
+            <app-pin-pad label="Powtórz nowy PIN" [busy]="busy()" [error]="pinMsg()" (submitted)="repeatPin($event)" />
+          }
+        }
+        <div class="flex flex-wrap gap-2">
+          @if (pinStep() === 'idle') {
+            <button (click)="startPin(false)" [disabled]="armed()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer disabled:opacity-40">{{ hasPin() ? 'Zmień PIN' : 'Ustaw PIN' }}</button>
+            @if (hasPin()) {
+              <button (click)="startPin(true)" [disabled]="armed()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs cursor-pointer disabled:opacity-40">Usuń PIN</button>
+              <button (click)="adminReset()" [disabled]="armed()" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 text-xs cursor-pointer disabled:opacity-40" title="Tylko konto administratora">Nie pamiętam PIN-u (administrator)</button>
+            }
+          } @else {
+            <button (click)="cancelPin()" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs cursor-pointer">Anuluj</button>
+          }
+          @if (pinStep() === 'idle' && pinMsg(); as m) { <span class="text-xs text-slate-300 self-center">{{ m }}</span> }
+        </div>
+      </div>
+
       <div class="flex items-center justify-end gap-2">
         @if (msg(); as m) { <span class="text-xs mr-auto" [class.text-emerald-400]="m.ok" [class.text-rose-400]="!m.ok">{{ m.text }}</span> }
-        <button (click)="save()" [disabled]="busy()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer disabled:opacity-50">Zapisz</button>
+        <button (click)="save()" [disabled]="busy() || armed()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer disabled:opacity-50">Zapisz</button>
       </div>
     </div>
   `,
@@ -109,6 +150,14 @@ export class AlarmSettings {
       .filter((d) => typeof d.contact === 'boolean' || typeof d.occupancy === 'boolean')
       .sort((a, b) => Number(isOpenSensor(b)) - Number(isOpenSensor(a)) || a.friendly_name.localeCompare(b.friendly_name, 'pl')),
   );
+  readonly armed = computed(() => (this.telemetry.alarmStatus()?.phase ?? 'off') !== 'off');
+  readonly hasPin = computed(() => this.telemetry.alarmStatus()?.pin === true);
+  readonly activeCount = computed(() => effectiveAlarmSensors(this.cfg(), this.telemetry.devices()).length);
+  readonly pinStep = signal<'idle' | 'current' | 'new' | 'repeat' | 'save'>('idle');
+  readonly pinRemove = signal(false);
+  readonly pinCurrent = signal('');
+  readonly pinNew = signal('');
+  readonly pinMsg = signal<string | null>(null);
   readonly alarmCameras = computed(() => this.cctv.cameras().filter((c) => c.sonoff_api || c.vendor_api === 'hanwha'));
 
   constructor() {
@@ -118,11 +167,14 @@ export class AlarmSettings {
   isOpen(d: Device): boolean {
     return isOpenSensor(d);
   }
+  private effective(d: Device) {
+    return effectiveAlarmSensors(this.cfg(), [d]).find((s) => s.id === d.ieee_address);
+  }
   on(d: Device): boolean {
-    return this.cfg().sensors.some((s) => s.id === d.ieee_address);
+    return !!this.effective(d);
   }
   delayed(d: Device): boolean {
-    return this.cfg().sensors.find((s) => s.id === d.ieee_address)?.delayed === true;
+    return this.effective(d)?.delayed === true;
   }
   val(e: Event): string {
     return (e.target as HTMLSelectElement).value;
@@ -132,12 +184,67 @@ export class AlarmSettings {
     this.msg.set(null);
   }
   toggleSensor(d: Device, on: boolean): void {
-    const rest = this.cfg().sensors.filter((s) => s.id !== d.ieee_address);
-    // drzwi z kamerą (wejście) domyślnie z czasem na rozbrojenie, okna od razu
-    this.patch({ sensors: on ? [...rest, { id: d.ieee_address, delayed: /drzwi|wej[sś]/i.test(d.friendly_name) }] : rest });
+    const c = this.cfg();
+    const rest = c.sensors.filter((s) => s.id !== d.ieee_address);
+    const excluded = c.excluded.filter((x) => x !== d.ieee_address);
+    const auto = c.allContacts && isOpenSensor(d);
+    if (on) {
+      // czujnik otwarcia przy „wszystkich”: wystarczy zdjąć wykluczenie
+      this.patch({ excluded, sensors: auto ? rest : [...rest, { id: d.ieee_address, delayed: looksLikeEntry(d.friendly_name) }] });
+    } else {
+      this.patch({ sensors: rest, excluded: auto ? [...excluded, d.ieee_address] : excluded });
+    }
   }
   setDelayed(d: Device, delayed: boolean): void {
-    this.patch({ sensors: this.cfg().sensors.map((s) => (s.id === d.ieee_address ? { ...s, delayed } : s)) });
+    const rest = this.cfg().sensors.filter((s) => s.id !== d.ieee_address);
+    this.patch({ sensors: [...rest, { id: d.ieee_address, delayed }] });
+  }
+
+  startPin(remove: boolean): void {
+    this.pinRemove.set(remove);
+    this.pinCurrent.set('');
+    this.pinMsg.set(null);
+    this.pinStep.set(this.hasPin() ? 'current' : 'new');
+  }
+  cancelPin(): void {
+    this.pinStep.set('idle');
+    this.pinMsg.set(null);
+  }
+  currentPin(pin: string): void {
+    this.pinCurrent.set(pin);
+    this.pinMsg.set(null);
+    if (this.pinRemove()) void this.savePin('');
+    else this.pinStep.set('new');
+  }
+  repeatPin(pin: string): void {
+    if (pin !== this.pinNew()) {
+      this.pinMsg.set('PIN-y się różnią — wpisz nowy jeszcze raz.');
+      this.pinStep.set('new');
+      return;
+    }
+    void this.savePin(pin);
+  }
+  async savePin(pin: string): Promise<void> {
+    this.busy.set(true);
+    try {
+      const on = await this.telemetry.setAlarmPin(pin, this.pinCurrent() || undefined);
+      this.pinStep.set('idle');
+      this.pinMsg.set(on ? 'PIN zapisany.' : 'PIN usunięty.');
+    } catch (err) {
+      this.pinMsg.set(this.telemetry.alarmError(err, 'Nie udało się zapisać PIN-u.'));
+      this.pinStep.set(this.hasPin() ? 'current' : 'new');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+  async adminReset(): Promise<void> {
+    if (!confirm('Usunąć PIN alarmu? Wymaga konta administratora panelu.')) return;
+    try {
+      await this.telemetry.resetAlarmPin();
+      this.pinMsg.set('PIN usunięty przez administratora.');
+    } catch (err) {
+      this.pinMsg.set((err as { error?: { detail?: string; message?: string } })?.error?.detail ?? this.telemetry.alarmError(err, 'Nie udało się.'));
+    }
   }
   toggleCamera(id: string, on: boolean): void {
     const rest = this.cfg().cameraIds.filter((c) => c !== id);

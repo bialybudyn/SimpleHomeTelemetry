@@ -3,10 +3,25 @@ import type { EventBus } from './events';
 import type { ArmService } from './arm';
 import type { Device } from '../app/models/telemetry.models';
 import { cameraSensorActive, isOpenSensor } from '../app/models/telemetry.models';
-import { ALARM_DEFAULTS, type AlarmConfig, type AlarmPhase, type AlarmStatus } from '../app/models/arm.models';
+import { ALARM_DEFAULTS, effectiveAlarmSensors, type AlarmConfig, type AlarmPhase, type AlarmSensor, type AlarmStatus } from '../app/models/arm.models';
+import { hashPassword, verifyPassword } from './accounts';
 
 export const ALARM_CONFIG_KEY = 'alarm.config';
 const LAST_ALARM_KEY = 'alarm.last';
+const PIN_KEY = 'alarm.pin';
+/** Po tylu błędnych PIN-ach blokada. */
+export const PIN_MAX_FAILS = 5;
+export const PIN_LOCK_MS = 5 * 60_000;
+
+/** Zły / brakujący PIN albo blokada (status HTTP w `status`). */
+export class AlarmPinError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 403 | 409 | 429,
+  ) {
+    super(message);
+  }
+}
 
 export interface AlarmDeps {
   devices: () => Device[];
@@ -34,11 +49,17 @@ export function normalizeAlarmConfig(input: unknown): AlarmConfig {
     .filter((s) => typeof s['id'] === 'string' && s['id'] && s['id'].length <= 100 && !seen.has(s['id']) && seen.add(s['id']))
     .slice(0, 100)
     .map((s) => ({ id: s['id'] as string, delayed: s['delayed'] === true }));
+  const ex = new Set<string>();
+  const excluded = (Array.isArray(o['excluded']) ? o['excluded'] : []).filter(
+    (c): c is string => typeof c === 'string' && !!c && c.length <= 100 && !ex.has(c) && !!ex.add(c),
+  ).slice(0, 200);
   const cams = new Set<string>();
   const cameraIds = (Array.isArray(o['cameraIds']) ? o['cameraIds'] : []).filter(
     (c): c is string => typeof c === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(c) && !cams.has(c) && !!cams.add(c),
   );
   return {
+    allContacts: o['allContacts'] !== false,
+    excluded,
     sensors,
     exitDelaySec: clampInt(o['exitDelaySec'], 0, 300, ALARM_DEFAULTS.exitDelaySec),
     entryDelaySec: clampInt(o['entryDelaySec'], 0, 300, ALARM_DEFAULTS.entryDelaySec),
@@ -64,6 +85,8 @@ export class AlarmSystem {
   private unsub: (() => void) | null = null;
   /** Kamery włączone przez ten alarm (do wyłączenia po syrenie / rozbrojeniu). */
   private camerasOn: string[] = [];
+  private pinFails = 0;
+  private lockedUntil = 0;
 
   constructor(
     private readonly db: Db,
@@ -96,6 +119,8 @@ export class AlarmSystem {
   }
 
   saveConfig(input: unknown): AlarmConfig {
+    // Przy uzbrojonym domu nie da się po cichu wyłączyć czujników
+    if (this.phase !== 'off') throw new AlarmPinError('Rozbrój dom, żeby zmienić ustawienia alarmu.', 409);
     const cfg = normalizeAlarmConfig(input);
     this.db.setSetting(ALARM_CONFIG_KEY, cfg);
     this.broadcast();
@@ -110,17 +135,76 @@ export class AlarmSystem {
       sensor: this.sensor,
       lastAlarm: last && typeof last.at === 'string' ? last : null,
       open: this.openSensors().map((d) => d.friendly_name),
+      pin: this.hasPin(),
+      lockedUntil: this.lockedUntil > this.now() ? new Date(this.lockedUntil).toISOString() : null,
     };
   }
 
-  /** Wyciszenie syreny bez rozbrajania (dom dalej czuwa). */
-  silence(): AlarmStatus {
+  /** Wyciszenie syreny bez rozbrajania (dom dalej czuwa); z PIN-em, gdy ustawiony. */
+  async silence(pin?: unknown): Promise<AlarmStatus> {
+    await this.authorize(pin);
     if (this.phase === 'alarm') this.endSiren('wyciszono');
     return this.status();
   }
 
+  hasPin(): boolean {
+    return !!this.db.getSetting<string | null>(PIN_KEY, null);
+  }
+
+  /**
+   * Sprawdza PIN przed rozbrojeniem / wyciszeniem. Bez ustawionego PIN-u przepuszcza.
+   * Po {@link PIN_MAX_FAILS} błędach blokada na {@link PIN_LOCK_MS} i powiadomienie.
+   */
+  async authorize(pin: unknown): Promise<void> {
+    const stored = this.db.getSetting<string | null>(PIN_KEY, null);
+    if (!stored) return;
+    if (this.lockedUntil > this.now()) {
+      const min = Math.ceil((this.lockedUntil - this.now()) / 60_000);
+      throw new AlarmPinError(`Za dużo błędnych PIN-ów. Spróbuj za ${min} min.`, 429);
+    }
+    if (typeof pin !== 'string' || !pin) throw new AlarmPinError('Podaj PIN alarmu.', 403);
+    if (await verifyPassword(pin, stored)) {
+      this.pinFails = 0;
+      return;
+    }
+    this.pinFails++;
+    if (this.pinFails >= PIN_MAX_FAILS) {
+      this.pinFails = 0;
+      this.lockedUntil = this.now() + PIN_LOCK_MS;
+      this.deps.notify(this.phase === 'off' ? 'warning' : 'critical', 'Alarm: błędny PIN', `${PIN_MAX_FAILS} razy błędny PIN alarmu — rozbrajanie zablokowane na ${PIN_LOCK_MS / 60_000} min.`);
+      this.broadcast();
+      throw new AlarmPinError(`Błędny PIN. Rozbrajanie zablokowane na ${PIN_LOCK_MS / 60_000} min.`, 429);
+    }
+    throw new AlarmPinError(`Błędny PIN (zostało prób: ${PIN_MAX_FAILS - this.pinFails}).`, 403);
+  }
+
+  /** Ustawia, zmienia albo (pusty) usuwa PIN; gdy PIN już jest — wymaga obecnego. */
+  async setPin(next: unknown, current: unknown): Promise<boolean> {
+    if (typeof next !== 'string' || (next !== '' && !/^\d{4,8}$/.test(next))) throw new AlarmPinError('PIN to od 4 do 8 cyfr.', 400);
+    if (this.hasPin()) await this.authorize(current);
+    if (next) this.db.setSetting(PIN_KEY, await hashPassword(next));
+    else this.db.setSetting(PIN_KEY, null);
+    console.log(`[ALARM] PIN ${next ? 'ustawiony' : 'usunięty'}.`);
+    this.broadcast();
+    return !!next;
+  }
+
+  /** Administrator: zapomniany PIN (konto administratora panelu zamiast PIN-u). */
+  resetPin(): void {
+    this.db.setSetting(PIN_KEY, null);
+    this.pinFails = 0;
+    this.lockedUntil = 0;
+    this.deps.notify('warning', 'Alarm: PIN usunięty', 'Administrator usunął PIN alarmu.');
+    this.broadcast();
+  }
+
+  /** Czujniki uzbrajające dom (ręcznie wybrane + wszystkie czujniki otwarcia). */
+  activeSensors(): AlarmSensor[] {
+    return effectiveAlarmSensors(this.config(), this.deps.devices());
+  }
+
   private openSensors(): Device[] {
-    const ids = new Set(this.config().sensors.map((s) => s.id));
+    const ids = new Set(this.activeSensors().map((s) => s.id));
     return this.deps.devices().filter((d) => ids.has(d.ieee_address) && isOpenSensor(d) && d.contact === false);
   }
 
@@ -132,7 +216,7 @@ export class AlarmSystem {
     const cfg = this.config();
     const open = this.openSensors();
     if (open.length) this.deps.notify('warning', 'Uzbrojono z otwartymi oknami/drzwiami', `Otwarte: ${open.map((d) => d.friendly_name).join(', ')}. Te czujniki zadziałają dopiero po zamknięciu i ponownym otwarciu.`);
-    if (!cfg.sensors.length) {
+    if (!this.activeSensors().length) {
       this.setPhase('armed', null, null);
       return;
     }
@@ -160,7 +244,7 @@ export class AlarmSystem {
     }
     if (this.phase !== 'armed' && this.phase !== 'entry') return;
     const cfg = this.config();
-    const s = cfg.sensors.find((x) => x.id === d.ieee_address);
+    const s = this.activeSensors().find((x) => x.id === d.ieee_address);
     if (!s) return;
     const label = this.label(d);
     if (this.phase === 'armed' && s.delayed && cfg.entryDelaySec > 0) {

@@ -3,6 +3,8 @@ import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
 import { formatEuropeanDateTime } from '../../utils/date-format';
 import { AlarmSettings } from './alarm-settings';
+import { PinPad } from './pin-pad';
+import { effectiveAlarmSensors } from '../../models/arm.models';
 
 /**
  * Pulpit: uzbrojenie domu. Uzbrojony dom uruchamia automatyzacje oznaczone „tylko gdy dom uzbrojony”
@@ -11,7 +13,7 @@ import { AlarmSettings } from './alarm-settings';
 @Component({
   selector: 'app-arm-toggle',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, AlarmSettings],
+  imports: [Icon, AlarmSettings, PinPad],
   template: `
     @if (state(); as s) {
       <div class="p-4 rounded-2xl border flex flex-wrap items-center gap-3 shadow-xl"
@@ -27,6 +29,7 @@ import { AlarmSettings } from './alarm-settings';
           </div>
           <div class="text-[11px]" [class.text-rose-300]="s.armed" [class.text-slate-500]="!s.armed">
             @if (sensorCount(); as n) { Czujniki alarmu: {{ n }} } @else { <span class="text-amber-300">Alarm nie ma czujników — wybierz je w ustawieniach (⚙).</span> }
+            · {{ alarm()?.pin ? 'rozbrajanie PIN-em' : 'bez PIN-u' }}
             @if (alarm()?.lastAlarm; as la) { · ostatni alarm {{ when(la.at) }} ({{ la.sensor }}) }
           </div>
           @if (error(); as e) { <div class="text-[11px] text-amber-300">{{ e }}</div> }
@@ -35,7 +38,12 @@ import { AlarmSettings } from './alarm-settings';
           [attr.aria-expanded]="settingsOpen()" aria-label="Ustawienia alarmu" title="Ustawienia alarmu">
           <mat-icon class="text-lg !w-5 !h-5">settings</mat-icon>
         </button>
-        @if (confirming()) {
+        @if (confirming() && alarm()?.pin) {
+          <div class="basis-full flex flex-col items-center gap-2 pt-2">
+            <app-pin-pad label="PIN — rozbrój alarm" [busy]="busy()" [error]="error()" (submitted)="toggle(false, $event)" />
+            <button (click)="confirming.set(false); error.set(null)" class="text-xs text-rose-200 underline cursor-pointer">Anuluj</button>
+          </div>
+        } @else if (confirming()) {
           <span class="text-xs text-rose-200">Na pewno rozbroić?</span>
           <button (click)="toggle(false)" [disabled]="busy()" class="px-3 py-2 rounded-xl bg-slate-200 hover:bg-white text-slate-900 text-sm font-bold cursor-pointer disabled:opacity-50">Rozbrój</button>
           <button (click)="confirming.set(false)" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm cursor-pointer">Anuluj</button>
@@ -62,17 +70,20 @@ export class ArmToggle {
   readonly confirming = signal(false);
   readonly settingsOpen = signal(false);
   readonly alarm = computed(() => this.telemetry.alarmStatus());
-  readonly sensorCount = computed(() => this.telemetry.alarmConfig()?.sensors.length ?? 0);
+  readonly sensorCount = computed(() => {
+    const cfg = this.telemetry.alarmConfig();
+    return cfg ? effectiveAlarmSensors(cfg, this.telemetry.devices()).length : 0;
+  });
   readonly error = signal<string | null>(null);
 
-  async toggle(armed: boolean): Promise<void> {
+  async toggle(armed: boolean, pin?: string): Promise<void> {
     this.busy.set(true);
     this.error.set(null);
     try {
-      await this.telemetry.setArmed(armed);
+      await this.telemetry.setArmed(armed, pin);
       this.confirming.set(false);
-    } catch {
-      this.error.set('Nie udało się zmienić stanu alarmu.');
+    } catch (err) {
+      this.error.set(this.telemetry.alarmError(err, 'Nie udało się zmienić stanu alarmu.'));
     } finally {
       this.busy.set(false);
     }

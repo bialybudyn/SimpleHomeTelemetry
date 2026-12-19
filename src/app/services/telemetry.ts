@@ -162,14 +162,32 @@ export class Telemetry {
     });
   }
 
-  silenceAlarm(): Promise<void> {
-    return firstValueFrom(this.http.post<{ status: AlarmStatus }>('/api/alarm/silence', {})).then((r) => this.alarmStatus.set(r.status));
+  silenceAlarm(pin?: string): Promise<void> {
+    return firstValueFrom(this.http.post<{ status: AlarmStatus }>('/api/alarm/silence', { pin })).then((r) => this.alarmStatus.set(r.status));
+  }
+
+  /** Ustawia / zmienia / usuwa (pusty) PIN alarmu. */
+  setAlarmPin(pin: string, current?: string): Promise<boolean> {
+    return firstValueFrom(this.http.put<{ pin: boolean }>('/api/alarm/pin', { pin, current })).then((r) => {
+      this.alarmStatus.update((s) => (s ? { ...s, pin: r.pin } : s));
+      return r.pin;
+    });
+  }
+
+  /** Administrator: zapomniany PIN. */
+  resetAlarmPin(): Promise<void> {
+    return firstValueFrom(this.http.delete<{ pin: boolean }>('/api/alarm/pin')).then(() => this.alarmStatus.update((s) => (s ? { ...s, pin: false } : s)));
+  }
+
+  /** Komunikat błędu z odpowiedzi API alarmu (zły PIN, blokada). */
+  alarmError(err: unknown, fallback: string): string {
+    return (err as { error?: { message?: string } })?.error?.message || fallback;
   }
 
   /** Uzbraja / rozbraja dom; zwraca nowy stan. */
-  setArmed(armed: boolean): Promise<ArmState> {
+  setArmed(armed: boolean, pin?: string): Promise<ArmState> {
     return new Promise((resolve, reject) =>
-      this.http.post<{ state: ArmState }>('/api/alarm/arm', { armed }).subscribe({
+      this.http.post<{ state: ArmState }>('/api/alarm/arm', { armed, pin }).subscribe({
         next: (r) => {
           this.armState.set(r.state);
           resolve(r.state);
