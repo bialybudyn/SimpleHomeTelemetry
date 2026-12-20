@@ -281,8 +281,17 @@ fi
 # ------------------------------------------------------------------------------
 # Ping w zakładce Dostępność: usługa działa jako zwykły użytkownik, więc potrzebuje
 # nieuprzywilejowanych gniazd ICMP (domyślne ustawienie m.in. w Ubuntu i Fedorze).
-echo 'net.ipv4.ping_group_range = 0 2147483647' > /etc/sysctl.d/60-simplehome-ping.conf
-sysctl -q -p /etc/sysctl.d/60-simplehome-ping.conf >/dev/null 2>&1 || c_warn "Nie ustawiono net.ipv4.ping_group_range — ping w zakładce Dostępność może nie działać."
+# Nieuprzywilejowany kontener LXC przyjmuje tylko grupy ze swojego zakresu (zwykle 0–65535).
+ping_range=""
+for r in "0 2147483647" "0 65535"; do
+  if sysctl -q -w net.ipv4.ping_group_range="$r" >/dev/null 2>&1; then ping_range="$r"; break; fi
+done
+if [ -n "$ping_range" ]; then
+  echo "net.ipv4.ping_group_range = $ping_range" > /etc/sysctl.d/60-simplehome-ping.conf
+else
+  rm -f /etc/sysctl.d/60-simplehome-ping.conf
+  c_warn "Nie ustawiono net.ipv4.ping_group_range — ping w zakładce Dostępność może nie działać."
+fi
 
 # Wyłączenie starej wersji panelu (iot-telemetry.service z /opt/zigbee-telemetry-panel)
 # (bez "| grep -q": przy set -o pipefail grep kończy się wcześniej, systemctl dostaje SIGPIPE i warunek wychodzi fałszywy)
