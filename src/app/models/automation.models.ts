@@ -108,6 +108,8 @@ export type AutomationAction = (
   | { kind: 'cctv_alarm'; cameraId: string; on: boolean }
   /** Całe piętro (Ustawienia → Pomieszczenia → Piętra): światła albo wszystkie urządzenia (bez pieca i styczników). */
   | { kind: 'floor_power'; floor: string; on: boolean; what: 'lights' | 'all' }
+  /** Zdjęcia z kamer na Telegram (czat z ustawień powiadomień); caption obsługuje wstawki jak powiadomienie. */
+  | { kind: 'telegram_photo'; cameraIds: string[]; caption: string }
 ) & { delaySec?: number };
 
 /** Najdłuższe opóźnienie akcji (s) — doba. */

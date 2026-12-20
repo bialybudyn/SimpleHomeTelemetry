@@ -463,7 +463,17 @@ function newDraft(): Automation {
                     <option value="arm" [selected]="act.kind === 'arm'">Uzbrój / rozbrój dom</option>
                     @if (roomsSvc.floors().length) { <option value="floor_power" [selected]="act.kind === 'floor_power'">Całe piętro</option> }
                     @if (alarmCameras().length) { <option value="cctv_alarm" [selected]="act.kind === 'cctv_alarm'">Alarm dźwiękowy kamery</option> }
+                    @if (photoCameras().length) { <option value="telegram_photo" [selected]="act.kind === 'telegram_photo'">Zdjęcie z kamery na Telegram</option> }
                   </select>
+                  @if (act.kind === 'telegram_photo') {
+                    @for (c of photoCameras(); track c.id) {
+                      <label class="flex items-center gap-1 text-xs text-slate-200">
+                        <input type="checkbox" class="accent-sky-500" [checked]="(anyA(act).cameraIds ?? []).includes(c.id)" (change)="togglePhotoCam($index, c.id, checked($event))" />{{ c.name }}
+                      </label>
+                    }
+                    <input class="field flex-1 min-w-[12rem]" maxlength="200" [value]="anyA(act).caption ?? ''" (input)="patchAct($index, { caption: val($event) })"
+                      placeholder="Podpis (opcjonalnie), np. Ktoś przy bramie" aria-label="Podpis zdjęcia" />
+                  }
                   @if (act.kind === 'floor_power') {
                     <select class="field !w-auto" [value]="anyA(act).on ? '1' : '0'" (change)="patchAct($index, { on: val($event) === '1' })" aria-label="Włącz albo wyłącz">
                       <option value="0" [selected]="!anyA(act).on">Wyłącz</option>
@@ -676,6 +686,17 @@ export class AutomationsView {
   readonly ptzCameras = computed(() => this.cctv.cameras().filter((c) => c.ptz));
   /** Kamery z alarmem dźwiękowym (odstraszanie albo wyjście alarmowe). */
   readonly alarmCameras = computed(() => this.cctv.cameras().filter((c) => cameraAlarmKind(c)));
+  readonly photoCameras = computed(() => this.cctv.cameras().filter((c) => c.enabled !== false));
+
+  togglePhotoCam(i: number, id: string, on: boolean): void {
+    this.set((d) => {
+      const act = d.actions[i] as { cameraIds?: string[] };
+      const ids = new Set(act.cameraIds ?? []);
+      if (on) ids.add(id);
+      else ids.delete(id);
+      act.cameraIds = [...ids];
+    });
+  }
   alarmHint(id: string): string {
     const c = this.cctv.cameras().find((x) => x.id === id);
     if (!c) return '';
@@ -1022,6 +1043,8 @@ export class AutomationsView {
             ? { kind, armed: true }
           : kind === 'floor_power'
             ? { kind, floor: this.roomsSvc.floors()[0]?.name ?? '', on: false, what: 'lights' as const }
+          : kind === 'telegram_photo'
+            ? { kind, cameraIds: this.photoCameras().map((c) => c.id).slice(0, 1), caption: '' }
           : kind === 'cctv_alarm'
             ? { kind, cameraId: this.alarmCameras()[0]?.id ?? '', on: true }
           : { kind: 'device_command', deviceId: '', command: { state: 'ON' } };

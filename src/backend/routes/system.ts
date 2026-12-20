@@ -146,7 +146,9 @@ export function systemRouter(b: Backend): Router {
 
   r.post('/api/notifications/telegram-chats', async (req, res) => {
     try {
-      const chats = await b.notifier.findTelegramChats(testConfig(req.body ?? {}).telegram_token);
+      const token = testConfig(req.body ?? {}).telegram_token;
+      // Bot już odbiera wiadomości tym tokenem — drugie getUpdates skończyłoby się konfliktem
+      const chats = b.telegramBot.pollingWith(token) ? b.telegramBot.chats() : await b.notifier.findTelegramChats(token);
       res.json({ success: true, chats });
     } catch (err) {
       res.json({ success: false, chats: [], message: err instanceof Error ? err.message : String(err) });

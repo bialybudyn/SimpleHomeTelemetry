@@ -59,6 +59,8 @@ export class RulesService {
   cctvAlarm: ((act: Extract<AutomationAction, { kind: 'cctv_alarm' }>) => Promise<string>) | null = null;
   /** Zdjęcie z kamery po dojechaniu na pozycję (akcja cctv_ptz ze snapshot); ustawia kontekst. */
   ptzSnapshot: ((cameraId: string, label: string) => Promise<string>) | null = null;
+  /** Zdjęcia z kamer na Telegram (akcja telegram_photo). */
+  telegramPhoto: ((cameraIds: string[], caption: string) => Promise<string>) | null = null;
   private ptzReturn = new Map<string, { timer: ReturnType<typeof setTimeout>; act: Extract<AutomationAction, { kind: 'cctv_ptz' }> }>(); // powrót kamery do pozycji domowej
 
   constructor(
@@ -441,6 +443,10 @@ export class RulesService {
     if (act.kind === 'floor_power') {
       if (!this.floorPower) return 'piętra niedostępne';
       return this.floorPower(act);
+    }
+    if (act.kind === 'telegram_photo') {
+      if (!this.telegramPhoto) return 'Telegram niedostępny';
+      return this.telegramPhoto(act.cameraIds, this.expand(act.caption ?? '', vars));
     }
     if (act.kind === 'cctv_alarm') {
       if (!this.cctvAlarm) return 'alarm kamer niedostępny';

@@ -47,6 +47,7 @@ import { RoomsService } from './rooms';
 import { applyTracking, trackingState } from './cctv/tracking-toggle';
 import { DEFAULT_PTZ_TIMINGS } from './cctv/ptz-control';
 import { UptimeService } from './uptime/service';
+import { TelegramBot } from './telegram-bot';
 
 export interface Backend {
   db: Db;
@@ -85,6 +86,7 @@ export interface Backend {
   rooms: RoomsService;
   cameraListener: CameraListener;
   uptime: UptimeService;
+  telegramBot: TelegramBot;
   start(): void;
   stop(): void;
 }
@@ -382,6 +384,17 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   });
   rules.floorPower = (act) => voice.floorPower(act.floor, act.on, act.what);
 
+  // Bot Telegram: /foto, /kamery z czatu właściciela; akcja automatyzacji „zdjęcie na Telegram”
+  const telegramBot = new TelegramBot({
+    config: () => notifier.getConfig(),
+    cameras: () => cctv.cameras().filter((c) => c.enabled !== false).map((c) => ({ id: c.id, name: c.name })),
+    snapshot: async (id) => {
+      const r = await cctv.snapshot(id);
+      return 'frame' in r ? r.frame : { error: r.error };
+    },
+  });
+  rules.telegramPhoto = (ids, caption) => telegramBot.sendCameras(ids, caption);
+
   // Dostępność usług w sieci, łącze internetowe i pomiar prędkości → powiadomienia (panel, e-mail, Telegram, push)
   const uptime = new UptimeService(db, { notify: (level, subject, message) => notifier.system('uptime', level, subject, message) });
 
@@ -446,6 +459,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     rooms,
     cameraListener,
     uptime,
+    telegramBot,
     start() {
       voice.start();
       cameraListener.start();
@@ -469,6 +483,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       weatherAlerts.start();
       storm.start();
       uptime.start();
+      telegramBot.start();
       // Harmonogram działania kamer: podgląd poza nim jest zatrzymywany
       scheduleTimer = setInterval(() => cctv.enforceSchedules(), 30_000);
       scheduleTimer.unref?.();
@@ -490,6 +505,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       weatherAlerts.stop();
       storm.stop();
       uptime.stop();
+      telegramBot.stop();
       rules.stop();
       heating.stop();
       switchLinks.stop();

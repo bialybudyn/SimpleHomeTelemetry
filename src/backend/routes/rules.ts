@@ -68,6 +68,12 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
       act['on'] = act['on'] === true;
       act['what'] = act['what'] === 'all' ? 'all' : 'lights';
     }
+    if (act?.['kind'] === 'telegram_photo') {
+      const ids = Array.isArray(act['cameraIds']) ? [...new Set((act['cameraIds'] as unknown[]).filter((x): x is string => typeof x === 'string' && !!x))].slice(0, 20) : [];
+      if (!ids.length) return { ok: false, error: 'Wybierz co najmniej jedną kamerę do zdjęcia na Telegram.' };
+      act['cameraIds'] = ids;
+      act['caption'] = typeof act['caption'] === 'string' ? act['caption'].trim().slice(0, 200) : '';
+    }
     if (act?.['kind'] === 'cctv_alarm') {
       if (typeof act['cameraId'] !== 'string' || !act['cameraId']) return { ok: false, error: 'Wybierz kamerę w akcji alarmu.' };
       act['on'] = act['on'] === true;
