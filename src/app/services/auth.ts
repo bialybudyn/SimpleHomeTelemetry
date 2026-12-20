@@ -2,6 +2,7 @@ import { Injectable, PLATFORM_ID, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient, HttpErrorResponse, type HttpInterceptorFn } from '@angular/common/http';
 import { firstValueFrom, tap, type Observable } from 'rxjs';
+import type { AccountAccess } from '../models/access.models';
 
 export type AccountRole = 'admin' | 'user';
 
@@ -11,6 +12,8 @@ export interface PanelAccount {
   role: AccountRole;
   created_at: number;
   last_login: number | null;
+  /** Ograniczenie do pomieszczeń (null = pełny dostęp). */
+  access?: AccountAccess | null;
 }
 
 export interface PanelSession {
@@ -113,13 +116,13 @@ export class Auth {
     return res.users ?? [];
   }
 
-  async createUser(username: string, password: string, role: AccountRole): Promise<ActionResult> {
-    const res = await this.call(this.http.post<ActionResult>('/api/auth/users', { username, password, role }));
+  async createUser(username: string, password: string, role: AccountRole, access: AccountAccess | null = null): Promise<ActionResult & { user?: PanelAccount }> {
+    const res = await this.call(this.http.post<ActionResult & { user?: PanelAccount }>('/api/auth/users', { username, password, role, access }));
     if (res.success) await this.refresh();
     return res;
   }
 
-  updateUser(id: number, patch: { role?: AccountRole; password?: string }): Promise<ActionResult> {
+  updateUser(id: number, patch: { role?: AccountRole; password?: string; access?: AccountAccess | null }): Promise<ActionResult> {
     return this.call(this.http.patch<ActionResult>(`/api/auth/users/${id}`, patch));
   }
 
@@ -127,7 +130,7 @@ export class Auth {
     return this.call(this.http.delete<ActionResult>(`/api/auth/users/${id}`));
   }
 
-  private async call(req: Observable<ActionResult>): Promise<ActionResult> {
+  private async call<T extends ActionResult>(req: Observable<T>): Promise<T | ActionResult> {
     try {
       return await firstValueFrom(req);
     } catch (err) {

@@ -1,5 +1,6 @@
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import type { Db } from './db';
+import { normalizeAccess, type AccountAccess } from '../app/models/access.models';
 
 export type Role = 'admin' | 'user';
 
@@ -9,6 +10,8 @@ export interface Account {
   role: Role;
   created_at: number;
   last_login: number | null;
+  /** Ograniczenie do pomieszczeń (null = pełny dostęp; administrator zawsze null). */
+  access: AccountAccess | null;
 }
 
 export interface SessionInfo {
@@ -67,6 +70,7 @@ interface UserRow {
   role: Role;
   created_at: number;
   last_login: number | null;
+  access: string | null;
 }
 
 interface SessionRow {
@@ -80,7 +84,23 @@ interface SessionRow {
   ip: string | null;
 }
 
-const toAccount = (r: UserRow): Account => ({ id: r.id, username: r.username, role: r.role, created_at: r.created_at, last_login: r.last_login });
+function parseAccess(raw: string | null): AccountAccess | null {
+  if (!raw) return null;
+  try {
+    return normalizeAccess(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+const toAccount = (r: UserRow): Account => ({
+  id: r.id,
+  username: r.username,
+  role: r.role,
+  created_at: r.created_at,
+  last_login: r.last_login,
+  access: r.role === 'admin' ? null : parseAccess(r.access),
+});
 
 /** Konta panelu i sesje logowania (SQLite). Tokeny sesji trzymane wyłącznie jako skrót SHA-256. */
 export class AccountStore {
@@ -109,6 +129,8 @@ export class AccountStore {
       );
       CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
     `);
+    const cols = db.sql.prepare('PRAGMA table_info(users)').all() as { name: string }[];
+    if (!cols.some((c) => c.name === 'access')) db.sql.exec('ALTER TABLE users ADD COLUMN access TEXT');
   }
 
   /** Logowanie jest włączone, gdy istnieje choć jedno konto. */
@@ -133,7 +155,7 @@ export class AccountStore {
     return (this.db.sql.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").get() as { n: number }).n;
   }
 
-  async create(username: string, password: string, role: Role): Promise<Account> {
+  async create(username: string, password: string, role: Role, access: AccountAccess | null = null): Promise<Account> {
     const name = (username ?? '').trim();
     if (!USERNAME_RE.test(name)) throw new AccountError('Login: 2–32 znaki, litery, cyfry, kropka, myślnik lub podkreślnik.');
     checkPassword(password);
@@ -142,9 +164,10 @@ export class AccountStore {
     // Pierwsze konto zawsze jest administratorem — inaczej nikt nie mógłby zarządzać kontami
     const effectiveRole: Role = this.count() === 0 ? 'admin' : role;
     const hash = await hashPassword(password);
+    const stored = effectiveRole === 'admin' || !access ? null : JSON.stringify(normalizeAccess(access));
     const info = this.db.sql
-      .prepare('INSERT INTO users (username, hash, role, created_at) VALUES (?, ?, ?, ?)')
-      .run(name, hash, effectiveRole, this.clock());
+      .prepare('INSERT INTO users (username, hash, role, created_at, access) VALUES (?, ?, ?, ?, ?)')
+      .run(name, hash, effectiveRole, this.clock(), stored);
     return this.get(Number(info.lastInsertRowid))!;
   }
 
@@ -163,7 +186,18 @@ export class AccountStore {
     if (acc.role === 'admin' && role !== 'admin' && this.adminCount() <= 1) {
       throw new AccountError('To jedyny administrator — najpierw nadaj uprawnienia innemu kontu.');
     }
-    this.db.sql.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, id);
+    // Administrator ma zawsze pełny dostęp — ograniczenie znika przy nadaniu roli
+    if (role === 'admin') this.db.sql.prepare('UPDATE users SET role = ?, access = NULL WHERE id = ?').run(role, id);
+    else this.db.sql.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, id);
+    return this.get(id)!;
+  }
+
+  /** Ograniczenie konta do pomieszczeń i działów (null = pełny dostęp). */
+  setAccess(id: number, access: AccountAccess | null): Account {
+    const acc = this.get(id);
+    if (!acc) throw new AccountError('Nie ma takiego konta.');
+    if (access && acc.role === 'admin') throw new AccountError('Administrator ma zawsze pełny dostęp — najpierw zmień rolę na użytkownika.');
+    this.db.sql.prepare('UPDATE users SET access = ? WHERE id = ?').run(access ? JSON.stringify(normalizeAccess(access)) : null, id);
     return this.get(id)!;
   }
 

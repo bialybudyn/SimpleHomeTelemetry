@@ -1,4 +1,5 @@
 import { RoomError } from '../rooms';
+import { deviceAllowed, roomAllowed } from '../../app/models/access.models';
 import { Router, type Request, type Response } from 'express';
 import type { Backend } from '../context';
 import { PANEL_SETTING_KEYS } from '../registry';
@@ -13,7 +14,9 @@ export function devicesRouter(b: Backend): Router {
   const pub = (d: Device) => b.registry.toPublic(d);
 
   r.get('/api/devices', (req, res) => {
-    const all = b.registry.all();
+    // Konto ograniczone widzi tylko urządzenia z przypisanych pomieszczeń (bez usuniętych)
+    const access = req.account?.access;
+    const all = access ? b.registry.all().filter((d) => !d.is_deleted && deviceAllowed(access, d)) : b.registry.all();
     const includeDeleted = req.query['include_deleted'] === 'true';
     const visible = all.filter((d) => includeDeleted || !d.is_deleted);
     res.json({
@@ -66,8 +69,12 @@ export function devicesRouter(b: Backend): Router {
 
   /** Polecenie do urządzenia. Stan zmienia się dopiero po potwierdzeniu z urządzenia. */
   /** Pomieszczenia domu (Ustawienia → Pomieszczenia). */
-  r.get('/api/rooms', (_req, res) => {
-    res.json({ rooms: b.rooms.list(), floors: b.rooms.floors() });
+  r.get('/api/rooms', (req, res) => {
+    const access = req.account?.access;
+    if (!access) return void res.json({ rooms: b.rooms.list(), floors: b.rooms.floors() });
+    const rooms = b.rooms.list().filter((r) => roomAllowed(access, r));
+    const floors = b.rooms.floors().map((f) => ({ ...f, rooms: f.rooms.filter((r) => roomAllowed(access, r)) })).filter((f) => f.rooms.length);
+    res.json({ rooms, floors });
   });
   r.put('/api/rooms', (req, res) => {
     try {
@@ -116,6 +123,10 @@ export function devicesRouter(b: Backend): Router {
     // Ustawienia alarmów należą do panelu — zapisujemy je lokalnie
     const panelPatch: Record<string, unknown> = {};
     for (const k of PANEL_SETTING_KEYS) if (command[k] !== undefined) panelPatch[k] = command[k];
+    // Konto ograniczone tylko steruje urządzeniem — ustawień panelu (pomieszczenie, alarmy, kamera) nie zmienia
+    if (req.account?.access && Object.keys(panelPatch).length) {
+      return void res.status(403).json({ status: 'error', detail: 'To konto może tylko sterować urządzeniem, bez zmiany jego ustawień.' });
+    }
     if ('motion_camera_id' in panelPatch) {
       const cam = panelPatch['motion_camera_id'];
       if (cam !== null && (typeof cam !== 'string' || cam.length > 100)) {

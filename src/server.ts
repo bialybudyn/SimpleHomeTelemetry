@@ -54,6 +54,7 @@ if (auth) {
     if (acc) console.log(`[AUTH] Utworzono konto administratora „${acc.username}” z PANEL_USER/PANEL_PASSWORD.`);
     else if (!auth.enabled) console.warn('[AUTH] Brak kont — panel jest dostępny bez logowania. Utwórz konto w Ustawienia serwera → Konta.');
   }).catch((err) => console.error('[AUTH] Nie udało się utworzyć konta z PANEL_PASSWORD:', err));
+  auth.device = (id) => backend!.registry.get(id);
   app.use(loginRouter(auth));
   app.use(auth.middleware());
 }
@@ -109,7 +110,8 @@ if (isMainModule(import.meta.url) && backend) {
 
   server.on('upgrade', async (req, socket, head) => {
     const known = req.url === '/ws' || req.url === '/ws/cctv' || req.url === '/ws/voice';
-    if (!known || !(await auth!.upgradeAllowed(req).catch(() => false))) {
+    const check = known ? await auth!.upgradeCheck(req).catch(() => ({ ok: false as const, filter: undefined })) : { ok: false as const, filter: undefined };
+    if (!check.ok) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
       socket.destroy();
       return;
@@ -128,6 +130,7 @@ if (isMainModule(import.meta.url) && backend) {
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
+      if (check.filter) backend.events.setClientFilter(ws, check.filter);
       ws.send(JSON.stringify({ type: 'system_hello' }));
       ws.on('message', (data) => {
         if (data.toString().includes('"ping"')) ws.send(JSON.stringify({ type: 'pong', time: new Date().toISOString() }));

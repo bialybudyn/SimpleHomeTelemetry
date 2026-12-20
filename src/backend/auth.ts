@@ -2,6 +2,10 @@ import { createHash } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import express, { Router, type NextFunction, type Request, type Response } from 'express';
 import { AccountError, LoginThrottle, MIN_PASSWORD, type Account, type AccountStore, type Role } from './accounts';
+import { filterEvent, restrictedAllows } from './access';
+import { canUse, normalizeAccess } from '../app/models/access.models';
+import type { Device } from '../app/models/telemetry.models';
+import type { EventFilter } from './events';
 
 /**
  * Logowanie do panelu: konta w bazie, sesja w ciasteczku HttpOnly.
@@ -74,6 +78,8 @@ export class PanelAuth {
   private readonly basicCache = new Map<string, { id: number; until: number }>();
   /** Start serwera (np. założenie konta z PANEL_PASSWORD) — do tego czasu nikogo nie wpuszczamy bez sprawdzenia. */
   ready: Promise<unknown> = Promise.resolve();
+  /** Urządzenie po identyfikatorze — do sprawdzania pomieszczeń kont ograniczonych. */
+  device: (id: string) => Pick<Device, 'room'> | null | undefined = () => null;
 
   constructor(
     readonly accounts: AccountStore,
@@ -133,6 +139,10 @@ export class PanelAuth {
           if (isAdminOnly(req.method, req.path) && who.account.role !== 'admin') {
             return void res.status(403).json({ detail: 'Ta operacja wymaga konta administratora.' });
           }
+          const access = who.account.access;
+          if (access && (req.path.startsWith('/api/') || req.path === '/api') && !restrictedAllows(access, req.method, req.path, this.device)) {
+            return void res.status(403).json({ detail: 'To konto nie ma dostępu do tej części domu.', restricted: true });
+          }
           return next();
         }
         if (isPublicPath(req.path)) return next();
@@ -152,9 +162,33 @@ export class PanelAuth {
 
   /** Autoryzacja WebSocketu (to samo ciasteczko co strona). */
   async upgradeAllowed(req: IncomingMessage): Promise<boolean> {
+    return (await this.upgradeCheck(req)).ok;
+  }
+
+  /**
+   * Autoryzacja WebSocketu z filtrem dla konta ograniczonego. /ws/cctv wymaga działu „Kamery”,
+   * /ws/voice — pełnego dostępu. Filtr czyta konto przy każdym zdarzeniu, więc zmiana uprawnień
+   * działa od razu, bez ponownego łączenia.
+   */
+  async upgradeCheck(req: IncomingMessage): Promise<{ ok: boolean; filter?: EventFilter }> {
     await this.ready;
-    if (!this.enabled) return true;
-    return (await this.identify(req)) !== null;
+    if (!this.enabled) return { ok: true };
+    const who = await this.identify(req);
+    if (!who) return { ok: false };
+    const access = who.account.access;
+    if (!access) return { ok: true };
+    if (req.url === '/ws/voice') return { ok: false };
+    if (req.url === '/ws/cctv') return { ok: canUse(access, 'cctv') };
+    return { ok: true, filter: this.eventFilter(who.account.id) };
+  }
+
+  /** Filtr zdarzeń na żywo dla konta (null = konto bez ograniczeń). */
+  eventFilter(accountId: number): EventFilter {
+    return (event) => {
+      const acc = this.accounts.get(accountId);
+      if (!acc) return null;
+      return acc.access ? filterEvent(acc.access, event, this.device) : event;
+    };
   }
 
   setSessionCookie(res: Response, token: string, remember: boolean, expiresAt: number): void {
@@ -366,10 +400,10 @@ export function accountsRouter(auth: PanelAuth): Router {
   });
 
   r.post('/api/auth/users', async (req, res) => {
-    const { username, password, role } = (req.body ?? {}) as { username?: string; password?: string; role?: Role };
+    const { username, password, role, access } = (req.body ?? {}) as { username?: string; password?: string; role?: Role; access?: unknown };
     try {
       const wasOpen = !auth.enabled;
-      const user = await a.create(username ?? '', password ?? '', role ?? 'user');
+      const user = await a.create(username ?? '', password ?? '', role ?? 'user', normalizeAccess(access));
       // Pierwsze konto włącza logowanie — od razu logujemy osobę, która je założyła
       if (wasOpen) {
         const s = a.createSession(user.id, { remember: true, userAgent: req.headers['user-agent'] ?? null, ip: clientIp(req) });
@@ -383,11 +417,13 @@ export function accountsRouter(auth: PanelAuth): Router {
 
   r.patch('/api/auth/users/:id', async (req, res) => {
     const id = Number(req.params['id']);
-    const { role, password } = (req.body ?? {}) as { role?: Role; password?: string };
+    const body = (req.body ?? {}) as { role?: Role; password?: string; access?: unknown };
+    const { role, password } = body;
     try {
       let user = a.get(id);
       if (!user) return void res.status(404).json({ success: false, message: 'Nie ma takiego konta.' });
       if (role && role !== user.role) user = a.setRole(id, role);
+      if ('access' in body) user = a.setAccess(id, normalizeAccess(body.access));
       if (password) await a.setPassword(id, password, id === req.account?.id ? req.sessionToken : undefined);
       res.json({ success: true, user });
     } catch (err) {

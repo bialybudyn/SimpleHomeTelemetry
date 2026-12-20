@@ -4,6 +4,11 @@ import { Icon } from '../../utils/icon';
 import { Auth, type AccountRole, type PanelAccount, type PanelSession } from '../../services/auth';
 import { ConfirmDialog } from '../../services/confirm-dialog';
 import { formatEuropeanDateTime } from '../../utils/date-format';
+import { Rooms } from '../../services/rooms';
+import { ACCESS_SECTIONS, ACCESS_SECTION_LABELS, type AccessSection, type AccountAccess } from '../../models/access.models';
+
+/** Rola w formularzu: użytkownik z ograniczeniem to osobna pozycja („wybrane pomieszczenia”). */
+type NewRole = AccountRole | 'restricted';
 
 /** Konta panelu: własne hasło i sesje, a dla administratora — lista kont. */
 @Component({
@@ -77,7 +82,7 @@ import { formatEuropeanDateTime } from '../../utils/date-format';
               </span>
               <div>
                 <div class="text-sm font-bold text-white">{{ auth.user()?.username }}</div>
-                <div class="text-[11px] text-slate-400">{{ auth.user()?.role === 'admin' ? 'Administrator' : 'Użytkownik' }}</div>
+                <div class="text-[11px] text-slate-400">{{ auth.user()?.role === 'admin' ? 'Administrator' : auth.user()?.access ? 'Wybrane pomieszczenia: ' + accessSummary(auth.user()?.access) : 'Użytkownik' }}</div>
               </div>
             </div>
             <button (click)="auth.logout()" class="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 cursor-pointer">
@@ -140,6 +145,11 @@ import { formatEuropeanDateTime } from '../../utils/date-format';
                         }
                       </div>
                       <div class="text-[10px] text-slate-500">ostatnie logowanie: {{ u.last_login ? fmt(u.last_login) : 'nigdy' }}</div>
+                      @if (u.role !== 'admin') {
+                        <div class="text-[10px] mt-0.5" [class]="u.access ? 'text-amber-300' : 'text-slate-500'">
+                          {{ u.access ? 'Dostęp: ' + accessSummary(u.access) : 'Dostęp: cały dom' }}
+                        </div>
+                      }
                     </div>
                     <select
                       class="inp !w-auto !py-1.5"
@@ -150,6 +160,11 @@ import { formatEuropeanDateTime } from '../../utils/date-format';
                       <option value="admin">Administrator</option>
                       <option value="user">Użytkownik</option>
                     </select>
+                    @if (u.role !== 'admin') {
+                      <button (click)="toggleAccess(u)" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200 cursor-pointer flex items-center gap-1">
+                        <mat-icon class="!text-sm !w-3.5 !h-3.5">meeting_room</mat-icon>Dostęp
+                      </button>
+                    }
                     <button (click)="resetFor.set(resetFor() === u.id ? null : u.id)" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200 cursor-pointer">Nowe hasło</button>
                     @if (u.id !== auth.user()?.id) {
                       <button (click)="remove(u)" class="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/60 border border-slate-700 text-rose-300 cursor-pointer" title="Usuń konto">
@@ -157,6 +172,48 @@ import { formatEuropeanDateTime } from '../../utils/date-format';
                       </button>
                     }
                   </div>
+                  @if (accessFor()?.id === u.id) {
+                    @let ed = accessFor()!;
+                    <div class="pt-2 space-y-3 border-t border-slate-800">
+                      <div class="flex gap-2 flex-wrap">
+                        <button (click)="setLimited(false)" class="px-3 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer" [class]="!ed.limited ? 'bg-cyan-600 border-cyan-500 text-white' : 'bg-slate-800 border-slate-700 text-slate-300'">Cały dom</button>
+                        <button (click)="setLimited(true)" class="px-3 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer" [class]="ed.limited ? 'bg-amber-500 border-amber-400 text-slate-950' : 'bg-slate-800 border-slate-700 text-slate-300'">Tylko wybrane pomieszczenia</button>
+                      </div>
+                      @if (ed.limited) {
+                        <div>
+                          <span class="lbl">Pomieszczenia — widzi i steruje tylko urządzeniami z zaznaczonych</span>
+                          <div class="flex flex-wrap gap-1.5">
+                            @for (r of rooms.list(); track r) {
+                              <label class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border cursor-pointer text-[11px]" [class]="ed.rooms.includes(r) ? 'bg-cyan-950/60 border-cyan-700 text-cyan-100' : 'bg-slate-900 border-slate-700 text-slate-300'">
+                                <input type="checkbox" class="accent-cyan-500" [checked]="ed.rooms.includes(r)" (change)="toggleRoom(r)" />{{ r }}
+                              </label>
+                            } @empty {
+                              <span class="text-[11px] text-slate-500">Brak pomieszczeń — dodaj je w Ustawienia serwera → Pomieszczenia.</span>
+                            }
+                          </div>
+                        </div>
+                        <div>
+                          <span class="lbl">Dodatkowo</span>
+                          <div class="grid sm:grid-cols-2 gap-1.5">
+                            @for (sec of sections; track sec) {
+                              <label class="flex items-start gap-2 p-2 rounded-lg bg-slate-900 border border-slate-700 cursor-pointer text-[11px]">
+                                <input type="checkbox" class="accent-cyan-500 mt-0.5" [checked]="ed.sections.includes(sec)" (change)="toggleSection(sec)" />
+                                <span><span class="text-slate-100 font-semibold">{{ sectionLabels[sec].label }}</span> <span class="text-slate-500">— {{ sectionLabels[sec].hint }}</span></span>
+                              </label>
+                            }
+                          </div>
+                        </div>
+                        <p class="text-[10px] text-slate-500 leading-relaxed">
+                          Konto nie zobaczy automatyzacji, ustawień, sterowania głosem ani urządzeń bez przypisanego pomieszczenia. Może włączać i wyłączać
+                          swoje urządzenia, ale nie zmieni ich nazwy, pomieszczenia ani alarmów.
+                        </p>
+                      }
+                      <div class="flex gap-2">
+                        <button (click)="saveAccess(u)" [disabled]="busy()" class="px-3 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">Zapisz dostęp</button>
+                        <button (click)="accessFor.set(null)" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-300 cursor-pointer">Anuluj</button>
+                      </div>
+                    </div>
+                  }
                   @if (resetFor() === u.id) {
                     <div class="flex items-end gap-2 flex-wrap pt-1">
                       <div class="flex-1 min-w-[12rem]"><span class="lbl">Nowe hasło dla {{ u.username }} (min. {{ auth.minPassword() }})</span><input class="inp" type="password" autocomplete="new-password" [value]="resetPass()" (input)="resetPass.set($any($event.target).value)" /></div>
@@ -176,14 +233,21 @@ import { formatEuropeanDateTime } from '../../utils/date-format';
                 <div>
                   <span class="lbl">Rola</span>
                   <select class="inp" [value]="newRole()" (change)="newRole.set($any($event.target).value)">
-                    <option value="user">Użytkownik</option>
+                    <option value="user">Użytkownik — cały dom</option>
+                    <option value="restricted">Użytkownik — wybrane pomieszczenia</option>
                     <option value="admin">Administrator</option>
                   </select>
                 </div>
               </div>
               <div class="flex items-center gap-3 mt-3 flex-wrap">
                 <button (click)="createUser(newRole())" [disabled]="busy()" class="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">Dodaj konto</button>
-                <span class="text-[11px] text-slate-500">Użytkownik steruje domem; konta, kopie zapasowe i aktualizacje zostają dla administratora.</span>
+                <span class="text-[11px] text-slate-500">
+                  @if (newRole() === 'restricted') {
+                    Po dodaniu wybierzesz pomieszczenia i działy, które konto zobaczy (np. dla dzieci).
+                  } @else {
+                    Użytkownik steruje domem; konta, kopie zapasowe i aktualizacje zostają dla administratora.
+                  }
+                </span>
               </div>
             </div>
           </section>
@@ -204,7 +268,12 @@ export class AccountsManager {
   readonly newName = signal('');
   readonly newPass = signal('');
   readonly newPass2 = signal('');
-  readonly newRole = signal<AccountRole>('user');
+  readonly newRole = signal<NewRole>('user');
+  readonly rooms = inject(Rooms);
+  readonly sections = ACCESS_SECTIONS;
+  readonly sectionLabels = ACCESS_SECTION_LABELS;
+  /** Edytowany dostęp jednego konta. */
+  readonly accessFor = signal<{ id: number; limited: boolean; rooms: string[]; sections: AccessSection[] } | null>(null);
   readonly curPass = signal('');
   readonly myPass = signal('');
   readonly myPass2 = signal('');
@@ -254,14 +323,62 @@ export class AccountsManager {
     }
   }
 
-  async createUser(role: AccountRole): Promise<void> {
+  async createUser(role: NewRole): Promise<void> {
     if (this.newPass() !== this.newPass2()) return this.say(false, 'Hasła nie są takie same.');
     const first = !this.auth.enabled();
-    const ok = await this.run(() => this.auth.createUser(this.newName(), this.newPass(), role), first ? 'Logowanie włączone — jesteś zalogowany jako administrator.' : `Dodano konto „${this.newName()}”.`);
+    const limited = role === 'restricted';
+    let created: PanelAccount | undefined;
+    const ok = await this.run(
+      async () => {
+        const res = await this.auth.createUser(this.newName(), this.newPass(), limited ? 'user' : role, limited ? { rooms: [], sections: [] } : null);
+        created = (res as { user?: PanelAccount }).user;
+        return res;
+      },
+      first ? 'Logowanie włączone — jesteś zalogowany jako administrator.' : limited ? `Dodano konto „${this.newName()}” — zaznacz pomieszczenia, które ma widzieć.` : `Dodano konto „${this.newName()}”.`,
+    );
     if (!ok) return;
     this.newName.set('');
     this.newPass.set('');
     this.newPass2.set('');
+    await this.reload();
+    if (limited && created) this.toggleAccess(created);
+  }
+
+  /** Krótki opis dostępu: „Pokój Oli, Łazienka · Pogoda”. */
+  accessSummary(a: AccountAccess | null | undefined): string {
+    if (!a) return 'cały dom';
+    const rooms = a.rooms.length ? a.rooms.join(', ') : 'żadne pomieszczenie';
+    const extra = a.sections.map((s) => ACCESS_SECTION_LABELS[s].label);
+    return extra.length ? `${rooms} · ${extra.join(', ')}` : rooms;
+  }
+
+  toggleAccess(u: PanelAccount): void {
+    if (this.accessFor()?.id === u.id) return this.accessFor.set(null);
+    void this.rooms.load();
+    this.accessFor.set({ id: u.id, limited: !!u.access, rooms: [...(u.access?.rooms ?? [])], sections: [...(u.access?.sections ?? [])] });
+  }
+
+  setLimited(limited: boolean): void {
+    this.accessFor.update((e) => (e ? { ...e, limited } : e));
+  }
+
+  toggleRoom(room: string): void {
+    this.accessFor.update((e) => (e ? { ...e, rooms: e.rooms.includes(room) ? e.rooms.filter((r) => r !== room) : [...e.rooms, room] } : e));
+  }
+
+  toggleSection(sec: AccessSection): void {
+    this.accessFor.update((e) => (e ? { ...e, sections: e.sections.includes(sec) ? e.sections.filter((s) => s !== sec) : [...e.sections, sec] } : e));
+  }
+
+  async saveAccess(u: PanelAccount): Promise<void> {
+    const ed = this.accessFor();
+    if (!ed) return;
+    const access: AccountAccess | null = ed.limited ? { rooms: ed.rooms, sections: ed.sections } : null;
+    const ok = await this.run(
+      () => this.auth.updateUser(u.id, { access }),
+      access ? `„${u.username}” widzi teraz: ${this.accessSummary(access)}.` : `„${u.username}” ma dostęp do całego domu.`,
+    );
+    if (ok) this.accessFor.set(null);
     await this.reload();
   }
 

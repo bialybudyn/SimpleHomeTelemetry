@@ -4,6 +4,8 @@ import type { Backend, MqttSettings } from '../context';
 import { config } from '../config';
 import { SECRET_MASK, type NotificationConfig } from '../notifications';
 import type { Device } from '../../app/models/telemetry.models';
+import { filterEvent } from '../access';
+import { deviceAllowed } from '../../app/models/access.models';
 
 const BACKUP_VERSION = '2';
 
@@ -16,7 +18,17 @@ export function systemRouter(b: Backend): Router {
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders();
     res.write(`data: ${JSON.stringify({ type: 'system_hello' })}\n\n`);
-    b.events.addSseClient(res);
+    const accountId = req.account?.access ? req.account.id : null;
+    b.events.addSseClient(
+      res,
+      accountId === null
+        ? undefined
+        : (event) => {
+            const acc = b.accounts.get(accountId);
+            if (!acc) return null;
+            return acc.access ? filterEvent(acc.access, event, (id) => b.registry.get(id)) : event;
+          },
+    );
   });
 
   r.get('/api/system/status', (_req, res) => {
@@ -85,8 +97,11 @@ export function systemRouter(b: Backend): Router {
 
   // --- powiadomienia ---
 
-  r.get('/api/notifications', (_req, res) => {
-    res.json({ notifications: b.notifier.list() });
+  r.get('/api/notifications', (req, res) => {
+    const access = req.account?.access;
+    const list = b.notifier.list();
+    // Konto ograniczone: tylko powiadomienia o własnych urządzeniach
+    res.json({ notifications: access ? list.filter((n) => n.device_ieee && deviceAllowed(access, b.registry.get(n.device_ieee))) : list });
   });
 
   r.post('/api/notifications/:id/acknowledge', (req, res) => {

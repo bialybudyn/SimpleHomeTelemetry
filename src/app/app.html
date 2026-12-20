@@ -2,7 +2,9 @@
 <!-- GÓRNY PASEK STANU (3-strefowy Top Bar) -->
 <div class="sticky top-0 z-40">
 <app-alarm-banner />
-<app-voice-control />
+@if (!restricted()) {
+  <app-voice-control />
+}
 <header class="bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-4 lg:px-8 py-3.5">
   <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
     
@@ -45,6 +47,7 @@
         <span class="font-bold">Analityka (Chart.js)</span>
       </button>
 
+      @if (tabAllowed('weather')) {
       <button
         (click)="setTab('weather')"
         class="flex items-center gap-2 px-4 py-2 rounded-lg transition-all whitespace-nowrap cursor-pointer"
@@ -57,7 +60,9 @@
         <mat-icon class="text-sm !w-4 !h-4 text-cyan-400">cloud</mat-icon>
         <span class="font-bold">Pogoda IMGW</span>
       </button>
+      }
 
+      @if (tabAllowed('energy')) {
       <button
         (click)="setTab('energy')"
         class="flex items-center gap-2 px-4 py-2 rounded-lg transition-all whitespace-nowrap cursor-pointer"
@@ -70,7 +75,9 @@
         <mat-icon class="text-sm !w-4 !h-4 text-amber-400">bolt</mat-icon>
         <span class="font-bold">Monitor Energii</span>
       </button>
+      }
 
+      @if (tabAllowed('automations')) {
       <button
         (click)="setTab('automations')"
         class="flex items-center gap-2 px-4 py-2 rounded-lg transition-all whitespace-nowrap cursor-pointer"
@@ -83,7 +90,9 @@
         <mat-icon class="text-sm !w-4 !h-4 text-fuchsia-400">smart_toy</mat-icon>
         <span class="font-bold">Automatyzacje</span>
       </button>
+      }
 
+      @if (tabAllowed('cctv')) {
       <button
         (click)="setTab('cctv')"
         class="flex items-center gap-2 px-4 py-2 rounded-lg transition-all whitespace-nowrap cursor-pointer"
@@ -96,6 +105,7 @@
         <mat-icon class="text-sm !w-4 !h-4 text-rose-400">videocam</mat-icon>
         <span class="font-bold">CCTV</span>
       </button>
+      }
 
       <button
         (click)="setTab('settings')"
@@ -176,6 +186,7 @@
 
 
 
+      @if (!restricted()) {
       <!-- Przycisk Panelu Konfiguracja Urządzenia (Sonoff / Tuya) -->
       <button
         (click)="openDeviceConfigModal()"
@@ -229,6 +240,7 @@
         <span class="font-bold tracking-wide">Wi-Fi</span>
       </button>
 
+      }
       <!-- Konto: kto jest zalogowany + wylogowanie -->
       @if (auth.enabled() && auth.user(); as u) {
         <button
@@ -255,16 +267,18 @@
       <div class="w-full md:hidden flex flex-col gap-1.5 pt-2">
         <button (click)="setTab('dashboard')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='dashboard'" [class.text-white]="activeTab()==='dashboard'" [class.text-slate-300]="activeTab()!=='dashboard'"><mat-icon class="text-base !w-5 !h-5 text-cyan-400">dashboard</mat-icon>Pulpit na żywo</button>
         <button (click)="setTab('analytics')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='analytics'" [class.text-white]="activeTab()==='analytics'" [class.text-slate-300]="activeTab()!=='analytics'"><mat-icon class="text-base !w-5 !h-5 text-violet-400">insights</mat-icon>Analityka</button>
-        <button (click)="setTab('weather')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='weather'" [class.text-white]="activeTab()==='weather'" [class.text-slate-300]="activeTab()!=='weather'"><mat-icon class="text-base !w-5 !h-5 text-sky-400">cloud</mat-icon>Pogoda IMGW</button>
-        <button (click)="setTab('energy')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='energy'" [class.text-white]="activeTab()==='energy'" [class.text-slate-300]="activeTab()!=='energy'"><mat-icon class="text-base !w-5 !h-5 text-amber-400">bolt</mat-icon>Monitor Energii</button>
-        <button (click)="setTab('automations')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='automations'" [class.text-white]="activeTab()==='automations'" [class.text-slate-300]="activeTab()!=='automations'"><mat-icon class="text-base !w-5 !h-5 text-fuchsia-400">smart_toy</mat-icon>Automatyzacje</button>
-        <button (click)="setTab('cctv')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='cctv'" [class.text-white]="activeTab()==='cctv'" [class.text-slate-300]="activeTab()!=='cctv'"><mat-icon class="text-base !w-5 !h-5 text-rose-400">videocam</mat-icon>CCTV</button>
+        @if (tabAllowed('weather')) { <button (click)="setTab('weather')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='weather'" [class.text-white]="activeTab()==='weather'" [class.text-slate-300]="activeTab()!=='weather'"><mat-icon class="text-base !w-5 !h-5 text-sky-400">cloud</mat-icon>Pogoda IMGW</button> }
+        @if (tabAllowed('energy')) { <button (click)="setTab('energy')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='energy'" [class.text-white]="activeTab()==='energy'" [class.text-slate-300]="activeTab()!=='energy'"><mat-icon class="text-base !w-5 !h-5 text-amber-400">bolt</mat-icon>Monitor Energii</button> }
+        @if (tabAllowed('automations')) { <button (click)="setTab('automations')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='automations'" [class.text-white]="activeTab()==='automations'" [class.text-slate-300]="activeTab()!=='automations'"><mat-icon class="text-base !w-5 !h-5 text-fuchsia-400">smart_toy</mat-icon>Automatyzacje</button> }
+        @if (tabAllowed('cctv')) { <button (click)="setTab('cctv')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='cctv'" [class.text-white]="activeTab()==='cctv'" [class.text-slate-300]="activeTab()!=='cctv'"><mat-icon class="text-base !w-5 !h-5 text-rose-400">videocam</mat-icon>CCTV</button> }
         <button (click)="setTab('settings')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='settings'" [class.text-white]="activeTab()==='settings'" [class.text-slate-300]="activeTab()!=='settings'"><mat-icon class="text-base !w-5 !h-5 text-slate-400">settings</mat-icon>Ustawienia serwera</button>
         <div class="h-px bg-slate-800 my-1"></div>
+        @if (!restricted()) {
         <button (click)="openDeviceConfigModal(); mobileMenuOpen.set(false)" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-cyan-300 bg-cyan-500/10 border border-cyan-500/30 cursor-pointer"><mat-icon class="text-base !w-5 !h-5 text-cyan-400">tune</mat-icon>Konfiguracja (Sonoff/Tuya)</button>
         <button (click)="telemetry.syncMqttDevices(); mobileMenuOpen.set(false)" [disabled]="telemetry.isSyncing()" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-slate-200 bg-slate-800 border border-slate-700 cursor-pointer"><mat-icon class="text-base !w-5 !h-5 text-emerald-400">sync</mat-icon>Sync Z2M</button>
         <button (click)="triggerPairing(); mobileMenuOpen.set(false)" [disabled]="telemetry.isPairing()" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-white bg-cyan-600 cursor-pointer"><mat-icon class="text-base !w-5 !h-5">sensors</mat-icon>{{ telemetry.isPairing() ? 'Zigbee (' + telemetry.pairingRemainingSeconds() + 's)' : 'Parowanie Zigbee' }}</button>
         <button (click)="openWifiModal(); mobileMenuOpen.set(false)" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-white bg-indigo-600 cursor-pointer"><mat-icon class="text-base !w-5 !h-5">wifi</mat-icon>Urządzenia Wi-Fi</button>
+        }
         @if (auth.enabled() && auth.user(); as u) {
           <div class="h-px bg-slate-800 my-1"></div>
           <button (click)="openAccounts(); mobileMenuOpen.set(false)" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-slate-200 bg-slate-800 border border-slate-700 cursor-pointer"><mat-icon class="text-base !w-5 !h-5 text-cyan-400">manage_accounts</mat-icon>Konto: {{ u.username }}</button>
@@ -465,7 +479,9 @@
   @if (activeTab() === 'dashboard') {
     <!-- Okienka kamer otwierane przez czujniki ruchu z przypisaną kamerą -->
     @defer (on idle) {
-      <app-motion-camera-popups />
+      @if (can('cctv')) {
+        <app-motion-camera-popups />
+      }
     }
 
     <!-- GLOBALNA SZUKAJKA URZĄDZEŃ: filtruje kafelki Zigbee, Wi-Fi i telewizory, lista trafień z przeskokiem -->
@@ -555,15 +571,21 @@
     }
 
     <!-- UZBROJENIE DOMU -->
-    <app-arm-toggle class="block mb-6" />
+    @if (can('alarm')) {
+      <app-arm-toggle class="block mb-6" />
+    }
 
     <!-- WIDŻET POGODY IMGW DLA WYBRANEJ ULUBIONEJ LOKALIZACJI -->
-    <div class="mb-6">
-      <app-weather-widget (navigateToWeatherTab)="setTab('weather')"></app-weather-widget>
-    </div>
+    @if (can('weather')) {
+      <div class="mb-6">
+        <app-weather-widget (navigateToWeatherTab)="setTab('weather')"></app-weather-widget>
+      </div>
+    }
 
     <!-- PIEC: grzeje / nie grzeje, boost, kominek, urlop (tylko gdy piec jest utworzony) -->
-    <app-heating-tiles class="block mb-6 empty:hidden" />
+    @if (can('heating')) {
+      <app-heating-tiles class="block mb-6 empty:hidden" />
+    }
 
     <!-- 0. TOPOLOGIA HYBRYDOWA SIECI (POZA PULPITEM ZIGBEE) -->
     <div class="mb-10">
@@ -1153,6 +1175,9 @@
 
   <!-- ZAKŁADKA 5: USTAWIENIA SERWERA (ZBIORCZE) -->
   @if (activeTab() === 'settings') {
+    @if (restricted()) {
+      <app-accounts-manager />
+    } @else {
     <!-- PASEK STANU USŁUG (Mosquitto + Zigbee2MQTT) -->
     <div class="mb-6 p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs font-mono">
       <!-- 1. Mosquitto MQTT -->
@@ -1221,6 +1246,7 @@
     </div>
 
     <app-server-settings [subTab]="settingsSubTab()" />
+    }
   }
 
 </main>

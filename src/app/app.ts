@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
   HostListener,
   inject,
   PLATFORM_ID,
@@ -36,6 +37,8 @@ import { MotionCameraPopups } from './components/motion-camera-popups/motion-cam
 import { ConfirmDialogHost } from './components/confirm-dialog/confirm-dialog';
 import { TvSection } from './components/tv-section/tv-section';
 import { AlarmBanner } from './components/alarm-banner/alarm-banner';
+import { AccountsManager } from './components/server-settings/accounts-manager';
+import { canUse, type AccessSection } from './models/access.models';
 
 /** Klucze podzakładek (typów) Pulpitu Zigbee. */
 type ZigbeeGroupKey = 'all' | 'climate' | 'sensor' | 'occupancy' | 'contact' | 'water_leak' | 'valve' | 'plug' | 'switch' | 'button' | 'other';
@@ -88,6 +91,7 @@ interface DashGroup {
     ConfirmDialogHost,
     TvSection,
     AlarmBanner,
+    AccountsManager,
   ],
   templateUrl: './app.html',
   styleUrl: './app.css',
@@ -96,6 +100,8 @@ export class App {
   private readonly platformId = inject(PLATFORM_ID);
   readonly telemetry = inject(Telemetry);
   readonly auth = inject(Auth);
+  /** Konto ograniczone do pomieszczeń (np. dziecka): bez ustawień, automatyzacji i parowania. */
+  readonly restricted = computed(() => !!this.auth.user()?.access);
   readonly settingsSubTab = signal<ServerSubTab | undefined>(undefined);
   readonly weather = inject(Weather);
 
@@ -103,6 +109,11 @@ export class App {
     // Ekrany na ścianie same przeładują się po aktualizacji serwera
     inject(AppRefresh).start();
     void this.roomsSvc.load();
+    // Konto ograniczone nie zostaje na zakładce, do której nie ma dostępu (np. zapamiętanej z adresu)
+    effect(() => {
+      this.auth.user();
+      if (!this.tabAllowed(this.activeTab())) this.activeTab.set('dashboard');
+    });
   }
 
   // Stan modala / rozwinięcia szczegółów ostrzeżenia meteorologicznego
@@ -682,7 +693,26 @@ export class App {
     setTimeout(() => this.settingsSubTab.set('accounts'));
   }
 
+  /** Dział panelu dostępny dla zalogowanego konta. */
+  can(section: AccessSection): boolean {
+    return canUse(this.auth.user()?.access, section);
+  }
+
+  tabAllowed(tab: 'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations'): boolean {
+    switch (tab) {
+      case 'weather':
+      case 'energy':
+      case 'cctv':
+        return this.can(tab);
+      case 'automations':
+        return !this.restricted();
+      default:
+        return true;
+    }
+  }
+
   setTab(tab: 'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations'): void {
+    if (!this.tabAllowed(tab)) tab = 'dashboard';
     this.activeTab.set(tab);
     this.mobileMenuOpen.set(false);
   }

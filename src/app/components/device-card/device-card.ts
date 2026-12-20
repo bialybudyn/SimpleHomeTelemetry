@@ -15,6 +15,7 @@ import { Icon } from '../../utils/icon';
 import { Device, DeviceCategory } from '../../models/telemetry.models';
 import { formatEuropeanDateTime, formatEuropeanDate, format24hTime } from '../../utils/date-format';
 import { Telemetry } from '../../services/telemetry';
+import { Auth } from '../../services/auth';
 import { CctvCameras } from '../../services/cctv-cameras';
 import { ConfirmDialog } from '../../services/confirm-dialog';
 import { flattenExposes } from '../../../backend/state-mapper';
@@ -163,6 +164,7 @@ import {
             <h3 class="text-sm font-bold text-white truncate group-hover:text-cyan-300 transition-colors">
               {{ device().friendly_name || device().ieee_address }}
             </h3>
+            @if (canConfigure()) {
             <button
               (click)="onRenameClick($event)"
               class="text-slate-500 hover:text-cyan-400 p-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
@@ -177,6 +179,7 @@ import {
             >
               <mat-icon class="text-xs !w-3.5 !h-3.5">delete_outline</mat-icon>
             </button>
+            }
           </div>
           <div class="flex items-center gap-2 text-[11px] font-mono text-slate-500 truncate mt-0.5">
             <span class="truncate">{{ device().model }}</span>
@@ -1468,6 +1471,8 @@ import {
         </div>
       }
 
+      <!-- Konto ograniczone do pomieszczeń tylko steruje — ustawień urządzenia nie widzi -->
+      @if (canConfigure()) {
       <!-- Ustawienia zapisywane w urządzeniu przez Zigbee2MQTT (MINI-ZBD/ZBMINIR2, SNZB-02DR2) -->
       @if (zigbeeSettingDefs().length > 0) {
         @defer (on idle) {
@@ -1653,6 +1658,8 @@ import {
         </div>
       }
 
+      }
+
       <!-- Wszystkie atrybuty zgłaszane przez urządzenie (także te bez dedykowanego widoku) -->
       @if (rawEntries().length > 0) {
         <div class="mb-3">
@@ -1702,6 +1709,9 @@ import {
 })
 export class DeviceCard {
   private readonly telemetry = inject(Telemetry);
+  private readonly auth = inject(Auth);
+  /** Konto ograniczone do pomieszczeń tylko steruje urządzeniem (bez nazwy, alarmów, kamery). */
+  readonly canConfigure = computed(() => !this.auth.user()?.access);
 
   /** Czy urządzenie przyjmuje odczyt innego czujnika (głowica TRVZB, ekran SNZB-02DR2). */
   readonly feedKind = computed(() => feedKindOf(exposedProps(this.device().exposes as never)));
@@ -1810,7 +1820,7 @@ export class DeviceCard {
   });
 
   private readonly loadCameras = effect(() => {
-    if (this.category() === 'occupancy' || this.category() === 'contact') untracked(() => void this.cctvCameras.load());
+    if ((this.category() === 'occupancy' || this.category() === 'contact') && this.canConfigure()) untracked(() => void this.cctvCameras.load());
   });
 
   readonly returnOptions = [0, 30, 60, 120, 300, 600];
