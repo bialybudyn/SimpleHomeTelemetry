@@ -12,3 +12,18 @@ describe('Telegram — konfiguracja', () => {
     expect(telegramError(401, '{"description":"Unauthorized"}')).toMatch(/token/);
   });
 });
+
+import { Db } from '../db';
+import { EventBus } from '../events';
+import { Notifier } from '../notifications';
+import { PushService } from '../push';
+
+describe('Telegram — zdjęcia z czujników (ustawienia)', () => {
+  it('domyślnie wyłączone, limit przycinany do 0–3600 s', () => {
+    const db = new Db(':memory:');
+    const n = new Notifier(db, new EventBus(), new PushService(db));
+    expect(n.getConfig()).toMatchObject({ telegram_sensor_photos: false, telegram_sensor_cooldown_sec: 60 });
+    n.updateConfig({ telegram_sensor_photos: true, telegram_sensor_cooldown_sec: 99999 } as never);
+    expect(n.getConfig()).toMatchObject({ telegram_sensor_photos: true, telegram_sensor_cooldown_sec: 3600 });
+  });
+});

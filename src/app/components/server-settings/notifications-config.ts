@@ -15,6 +15,8 @@ interface NotificationConfig {
   telegram_enabled: boolean;
   telegram_token: string;
   telegram_chat_id: string;
+  telegram_sensor_photos?: boolean;
+  telegram_sensor_cooldown_sec?: number;
 }
 
 @Component({
@@ -243,6 +245,17 @@ interface NotificationConfig {
                 }
               </div>
 
+              <div class="space-y-1 p-3 rounded-lg bg-slate-900/60 border border-slate-800">
+                <label class="flex items-center gap-2 text-slate-200 font-medium cursor-pointer">
+                  <input type="checkbox" class="accent-sky-500" [checked]="sensorPhotos()" (change)="sensorPhotos.set($any($event.target).checked)" />
+                  Zdjęcia z czujników od razu na Telegram
+                </label>
+                <p appHint class="text-[11px] text-slate-500">Te same zdjęcia, które pokazują się w okienku na Pulpicie, gdy czujnik ruchu albo otwarcia z przypisaną kamerą zadziała. Kamera obrotowa wysyła zdjęcie po dojechaniu na pozycję. Przy uzbrojonym domu zdjęcia z czujników alarmu przychodzą jako zdjęcia alarmowe, więc się nie dublują.</p>
+                <label class="flex items-center gap-2 text-slate-400">Z jednego czujnika najwyżej co
+                  <input type="number" min="0" max="3600" class="w-20 px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 text-white" [value]="sensorCooldown()" (change)="sensorCooldown.set(+$any($event.target).value)" /> s
+                </label>
+              </div>
+
               <div class="pt-8">
                 <button
                   (click)="testTelegram()"
@@ -286,6 +299,8 @@ export class NotificationsConfig implements OnInit {
   readonly emailTo = signal<string>('');
 
   readonly telegramEnabled = signal<boolean>(false);
+  readonly sensorPhotos = signal(false);
+  readonly sensorCooldown = signal(60);
   readonly telegramToken = signal<string>('');
   readonly telegramChatId = signal<string>('');
 
@@ -311,6 +326,8 @@ export class NotificationsConfig implements OnInit {
           this.telegramEnabled.set(c.telegram_enabled);
           this.telegramToken.set(c.telegram_token || '');
           this.telegramChatId.set(c.telegram_chat_id || '');
+          this.sensorPhotos.set(c.telegram_sensor_photos === true);
+          this.sensorCooldown.set(c.telegram_sensor_cooldown_sec ?? 60);
         }
       },
       error: () => {
@@ -334,6 +351,8 @@ export class NotificationsConfig implements OnInit {
       telegram_enabled: this.telegramEnabled(),
       telegram_token: this.telegramToken(),
       telegram_chat_id: this.telegramChatId(),
+      telegram_sensor_photos: this.sensorPhotos(),
+      telegram_sensor_cooldown_sec: this.sensorCooldown(),
     };
 
     this.http.post('/api/notifications/config', payload).subscribe({

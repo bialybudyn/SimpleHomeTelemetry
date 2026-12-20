@@ -384,6 +384,25 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   });
   rules.floorPower = (act) => voice.floorPower(act.floor, act.on, act.what);
 
+  // Zdjęcia z czujników (okienka na Pulpicie) od razu na Telegram. Przy uzbrojonym domu zdjęcia z czujników
+  // alarmu idą już jako zdjęcia alarmowe — bez dubli. Kamera obrotowa z pozycją czujnika: wysyłamy
+  // zdjęcie po dojechaniu (pokazuje miejsce zdarzenia), a nie klatkę sprzed obrotu.
+  const sensorPhotoAt = new Map<string, number>();
+  motionSnapshots.onShot = (shot) => {
+    const cfg = notifier.getConfig();
+    if (!cfg.telegram_enabled || !cfg.telegram_sensor_photos) return;
+    const dev = shot.sensorIeee ? registry.get(shot.sensorIeee) : undefined;
+    const cam = cctv.cameras().find((c) => c.id === shot.cameraId);
+    if (shot.kind === 'motion' && dev?.motion_camera_preset && cam?.ptz) return;
+    if (arm.armed() && dev && alarm.activeSensors().some((a) => a.id === dev.ieee_address)) return;
+    const key = shot.sensorIeee || shot.label.replace(/ \(po obrocie\)$/, '');
+    const last = sensorPhotoAt.get(key) ?? 0;
+    if (shot.at - last < cfg.telegram_sensor_cooldown_sec * 1000) return;
+    sensorPhotoAt.set(key, shot.at);
+    const time = new Date(shot.at).toLocaleTimeString('pl-PL', { timeZone: 'Europe/Warsaw', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    void notifier.telegramPhoto(`${shot.label}\n${cam?.name ?? 'kamera'} · ${time}`, shot.jpeg);
+  };
+
   // Bot Telegram: /foto, /kamery z czatu właściciela; akcja automatyzacji „zdjęcie na Telegram”
   const telegramBot = new TelegramBot({
     config: () => notifier.getConfig(),

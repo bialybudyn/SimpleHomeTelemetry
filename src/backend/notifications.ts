@@ -15,6 +15,10 @@ export interface NotificationConfig {
   telegram_enabled: boolean;
   telegram_token: string;
   telegram_chat_id: string;
+  /** Zdjęcia z kamer przy ruchu / otwarciu czujnika (te z okienek na Pulpicie) od razu na Telegram. */
+  telegram_sensor_photos: boolean;
+  /** Najwyżej jedno zdjęcie z tego samego czujnika na tyle sekund (bez zalewania przy ciągłym ruchu). */
+  telegram_sensor_cooldown_sec: number;
   push_enabled: boolean;
 }
 
@@ -29,6 +33,8 @@ const DEFAULT_CONFIG: NotificationConfig = {
   telegram_enabled: false,
   telegram_token: '',
   telegram_chat_id: '',
+  telegram_sensor_photos: false,
+  telegram_sensor_cooldown_sec: 60,
   push_enabled: false,
 };
 
@@ -110,6 +116,15 @@ export class Notifier {
       if (v === undefined) continue;
       // Zamaskowana wartość z formularza oznacza "bez zmian"
       if (SECRET_FIELDS.includes(key) && v === SECRET_MASK) continue;
+      if (key === 'telegram_sensor_cooldown_sec') {
+        const n = Math.round(Number(v));
+        next.telegram_sensor_cooldown_sec = Number.isFinite(n) ? Math.min(3600, Math.max(0, n)) : 60;
+        continue;
+      }
+      if (key === 'telegram_sensor_photos') {
+        next.telegram_sensor_photos = v === true;
+        continue;
+      }
       (next as unknown as Record<string, unknown>)[key] = key === 'smtp_port' ? Number(v) || 587 : v;
     }
     this.db.setSetting('notifications', next);
@@ -229,6 +244,17 @@ export class Notifier {
         console.warn(`[POWIADOMIENIA] Nie wysłano (${channels[i]}) "${subject}": ${reason}`);
       }
     });
+  }
+
+  /** Zdjęcie na Telegram (gdy włączony); błąd trafia do dziennika usługi. */
+  async telegramPhoto(text: string, jpeg: Buffer): Promise<void> {
+    const cfg = this.getConfig();
+    if (!cfg.telegram_enabled) return;
+    try {
+      await this.sendTelegramPhoto(cfg, text, jpeg);
+    } catch (err) {
+      console.warn(`[POWIADOMIENIA] Nie wysłano zdjęcia (Telegram): ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   async sendEmail(cfg: NotificationConfig, subject: string, text: string, jpeg?: Buffer): Promise<void> {

@@ -26,6 +26,8 @@ export class MotionSnapshots {
   private seq = 0;
   /** Stan uzbrojenia (czujnik z kamerą „tylko gdy dom uzbrojony”). */
   isArmed: () => boolean = () => false;
+  /** Każde udane zdjęcie (z chwili wykrycia albo po obrocie kamery) — np. wysyłka na Telegram. */
+  onShot: ((s: { cameraId: string; sensorIeee: string; label: string; kind: 'motion' | 'automation'; jpeg: Buffer; at: number }) => void) | null = null;
 
   constructor(
     private readonly events: EventBus,
@@ -120,6 +122,11 @@ export class MotionSnapshots {
       this.store?.add(cameraId, kind, logLabel, res.frame, captured);
       const { jpeg: _jpeg, ...info } = shot;
       this.events.broadcast({ type: 'motion_snapshot', snapshot: info });
+      try {
+        this.onShot?.({ cameraId, sensorIeee: ieee, label: logLabel, kind, jpeg: res.frame, at: captured });
+      } catch (err) {
+        console.warn('[CCTV] Obsługa zdjęcia z czujnika:', err);
+      }
       return 'zdjęcie zrobione';
     } catch (err) {
       console.warn('[CCTV] Zrzut przy ruchu nieudany:', err);

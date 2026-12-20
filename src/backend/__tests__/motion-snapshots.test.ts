@@ -25,6 +25,21 @@ describe('Klatka z kamery w chwili wykrycia ruchu', () => {
     return { snaps, capture, events };
   }
 
+  it('zdjęcie z czujnika idzie na Telegram, gdy włączone, z limitem na czujnik', async () => {
+    b = createBackend(':memory:');
+    b.registry.upsert('0xa', { friendly_name: 'Ruch taras', model: 'SNZB-03', motion_camera_id: 'cam1' }, { silent: true });
+    const sent = vi.spyOn(b.notifier, 'telegramPhoto').mockResolvedValue();
+    const shot = (at: number) => b.motionSnapshots.onShot?.({ cameraId: 'cam1', sensorIeee: '0xa', label: 'Ruch taras: ruch', kind: 'motion', jpeg: Buffer.from('J'), at });
+    shot(1_000_000);
+    expect(sent).not.toHaveBeenCalled(); // wyłączone domyślnie
+    b.notifier.updateConfig({ telegram_enabled: true, telegram_sensor_photos: true, telegram_sensor_cooldown_sec: 60 } as never);
+    shot(1_000_000);
+    shot(1_030_000); // w limicie 60 s
+    shot(1_070_000);
+    expect(sent).toHaveBeenCalledTimes(2);
+    expect(sent.mock.calls[0][0]).toMatch(/^Ruch taras: ruch\nkamera · /);
+  });
+
   it('robi zrzut przy zmianie na „ruch” i rozgłasza go bez obrazu', async () => {
     const { snaps, capture, events } = setup();
     b.registry.applyState('0xa', { occupancy: true });
