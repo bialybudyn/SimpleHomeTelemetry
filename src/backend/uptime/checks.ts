@@ -5,12 +5,15 @@ import { Resolver } from 'node:dns/promises';
 import { spawn } from 'node:child_process';
 import type { TLSSocket } from 'node:tls';
 import { jsonPick, statusAccepted, validHost, type CertInfo, type UptimeMonitor } from '../../app/models/uptime.models';
+import { COMMON_COMMUNITIES, snmpQuery, type SnmpValue } from './snmp';
 
 export interface CheckResult {
   ok: boolean;
   ping: number | null;
   msg: string;
   cert?: CertInfo | null;
+  /** Zmiana do zapisania w monitorze (np. dobrany automatycznie community string SNMP). */
+  patch?: Partial<UptimeMonitor>;
 }
 
 const MAX_BODY = 1024 * 1024;
@@ -246,10 +249,43 @@ export async function runCheck(m: UptimeMonitor): Promise<CheckResult> {
       case 'dns':
         if (!validHost(m.hostname)) return { ok: false, ping: null, msg: 'Nieprawidłowa nazwa' };
         return await dnsCheck(m.hostname, m.dnsType, m.dnsServer, m.timeout);
+      case 'snmp':
+        if (!validHost(m.hostname)) return { ok: false, ping: null, msg: 'Nieprawidłowa nazwa hosta' };
+        return await snmpCheck(m);
       case 'push':
         return { ok: false, ping: null, msg: 'Monitor pasywny' };
     }
   } catch (err) {
     return { ok: false, ping: null, msg: errText(err) };
   }
+}
+
+/** Porównanie odczytanej wartości z oczekiwaną wg operatora. */
+function snmpCompare(op: UptimeMonitor['snmpOperator'], value: SnmpValue, expected: string): { ok: boolean; how: string } {
+  const exp = expected.trim();
+  if (op === 'present') return { ok: true, how: '' };
+  if (op === 'contains') return { ok: value.text.toLowerCase().includes(exp.toLowerCase()), how: `zawiera „${exp}”` };
+  if (op === 'eq') return { ok: value.text.trim() === exp, how: `= ${exp}` };
+  if (op === 'ne') return { ok: value.text.trim() !== exp, how: `≠ ${exp}` };
+  const a = value.number;
+  const b = Number(exp);
+  if (a === null || !Number.isFinite(b)) return { ok: false, how: 'wartość nie jest liczbą' };
+  const map = { gt: [a > b, '>'], gte: [a >= b, '≥'], lt: [a < b, '<'], lte: [a <= b, '≤'] } as const;
+  const [ok, sign] = map[op];
+  return { ok: ok as boolean, how: `${sign} ${exp}` };
+}
+
+export async function snmpCheck(m: UptimeMonitor): Promise<CheckResult> {
+  const t0 = Date.now();
+  const auto = !m.community.trim();
+  const communities = auto ? COMMON_COMMUNITIES : [m.community.trim()];
+  const res = await snmpQuery({ host: m.hostname, port: m.port ?? 161, version: m.snmpVersion, oid: m.snmpOid, timeoutMs: m.timeout * 1000 }, communities);
+  const ping = Date.now() - t0;
+  if ('error' in res) return { ok: false, ping, msg: res.error };
+  const patch = auto && res.community !== m.community ? { community: res.community } : undefined;
+  const cmp = snmpCompare(m.snmpOperator, res.value, m.expectedValue);
+  const shown = res.value.text || '(pusto)';
+  const via = auto ? ` [community: ${res.community}]` : '';
+  if (!cmp.ok) return { ok: false, ping, msg: `${shown} — nie spełnia warunku (${cmp.how})${via}`, patch };
+  return { ok: true, ping, msg: `${shown}${cmp.how ? ` (${cmp.how})` : ''}${via}`, patch };
 }

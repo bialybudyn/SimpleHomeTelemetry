@@ -8,6 +8,7 @@ import {
   HTTP_METHODS,
   MONITOR_TYPES,
   newMonitor,
+  SNMP_OPERATORS,
   validHost,
   type BeatStatus,
   type CertInfo,
@@ -128,6 +129,10 @@ export function sanitizeMonitor(body: unknown, prev?: UptimeMonitor): UptimeMoni
     notify: b['notify'] !== false,
     resendMinutes: clampInt(b['resendMinutes'], 0, 10080, 0),
     pushToken: prev?.pushToken || '',
+    snmpVersion: b['snmpVersion'] === '1' ? '1' : '2c',
+    community: typeof b['community'] === 'string' ? b['community'].slice(0, 100) : (prev?.community ?? ''),
+    snmpOid: str(b['snmpOid'], 200) || '1.3.6.1.2.1.1.3.0',
+    snmpOperator: SNMP_OPERATORS.some((o) => o.value === b['snmpOperator']) ? (b['snmpOperator'] as UptimeMonitor['snmpOperator']) : 'present',
   };
   if (!m.name) throw new UptimeError('Podaj nazwę monitora.');
   if (m.timeout >= m.interval) m.timeout = Math.max(1, m.interval - 1);
@@ -149,8 +154,15 @@ export function sanitizeMonitor(body: unknown, prev?: UptimeMonitor): UptimeMoni
       }
     }
   }
-  if (m.type === 'tcp' || m.type === 'ping' || m.type === 'dns') {
+  if (m.type === 'tcp' || m.type === 'ping' || m.type === 'dns' || m.type === 'snmp') {
     if (!validHost(m.hostname)) throw new UptimeError('Podaj poprawną nazwę hosta lub adres IP.');
+  }
+  if (m.type === 'snmp') {
+    if (!m.port) m.port = 161;
+    if (!/^\.?\d+(\.\d+)+$/.test(m.snmpOid)) throw new UptimeError('Podaj poprawny OID, np. 1.3.6.1.2.1.1.3.0.');
+    if (m.snmpOperator !== 'present' && !m.expectedValue.trim()) throw new UptimeError('Podaj wartość do porównania albo wybierz „tylko odczyt”.');
+    if ((m.snmpOperator === 'gt' || m.snmpOperator === 'gte' || m.snmpOperator === 'lt' || m.snmpOperator === 'lte') && !Number.isFinite(Number(m.expectedValue.trim())))
+      throw new UptimeError('Dla porównania liczbowego podaj liczbę.');
   }
   if (m.type === 'tcp' && !m.port) throw new UptimeError('Podaj port.');
   if (m.type === 'dns' && m.dnsServer && !m.dnsServer.split(',').every((s) => validHost(s.trim()))) throw new UptimeError('Nieprawidłowy serwer DNS.');
@@ -260,6 +272,15 @@ export class UptimeService {
 
   monitors(): UptimeMonitor[] {
     return this.db.getSetting<UptimeMonitor[]>(MONITORS_KEY, []).map((m) => ({ ...newMonitor(m.type), ...m }));
+  }
+
+  /** Drobna zmiana pól monitora z poziomu sprawdzenia (np. dobrany community SNMP) — bez restartu harmonogramu. */
+  private patchMonitor(id: string, patch: Partial<UptimeMonitor>): void {
+    const list = this.db.getSetting<UptimeMonitor[]>(MONITORS_KEY, []);
+    const i = list.findIndex((m) => m.id === id);
+    if (i < 0) return;
+    list[i] = { ...list[i], ...patch };
+    this.db.setSetting(MONITORS_KEY, list);
   }
 
   get(id: string): UptimeMonitor | undefined {
@@ -432,6 +453,7 @@ export class UptimeService {
     st.running = true;
     try {
       const r = await (this.deps.check ?? runCheck)(m);
+      if (r.patch) this.patchMonitor(m.id, r.patch);
       return this.apply(m, r);
     } finally {
       st.running = false;

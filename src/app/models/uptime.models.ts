@@ -1,6 +1,7 @@
 /** Dostępność usług w sieci (na wzór Uptime Kuma): monitory, łącze internetowe, pomiar prędkości. */
 
-export type MonitorType = 'http' | 'keyword' | 'json' | 'tcp' | 'ping' | 'dns' | 'push';
+export type MonitorType = 'http' | 'keyword' | 'json' | 'tcp' | 'ping' | 'dns' | 'push' | 'snmp';
+export type SnmpOperator = 'present' | 'eq' | 'ne' | 'contains' | 'gt' | 'gte' | 'lt' | 'lte';
 export type DnsRecordType = 'A' | 'AAAA' | 'CNAME' | 'MX' | 'TXT' | 'NS';
 export type HttpMethod = 'GET' | 'HEAD' | 'POST' | 'PUT';
 
@@ -12,6 +13,18 @@ export const MONITOR_TYPES: { value: MonitorType; label: string; hint: string }[
   { value: 'ping', label: 'Ping', hint: 'Host odpowiada na ping (ICMP).' },
   { value: 'dns', label: 'DNS', hint: 'Nazwa rozwiązuje się na rekordy danego typu (opcjonalnie przez wybrany serwer DNS).' },
   { value: 'push', label: 'Push (pasywny)', hint: 'Usługa sama zgłasza się na adres panelu. Brak zgłoszenia w odstępie = awaria.' },
+  { value: 'snmp', label: 'SNMP', hint: 'Odczyt wartości OID z urządzenia (v1/v2c). Community string można zostawić pusty — panel sam dobierze z listy popularnych.' },
+];
+
+export const SNMP_OPERATORS: { value: SnmpOperator; label: string }[] = [
+  { value: 'present', label: 'tylko odczyt (bez warunku)' },
+  { value: 'eq', label: 'równa się' },
+  { value: 'ne', label: 'różna od' },
+  { value: 'contains', label: 'zawiera tekst' },
+  { value: 'gt', label: 'większa niż' },
+  { value: 'gte', label: 'większa lub równa' },
+  { value: 'lt', label: 'mniejsza niż' },
+  { value: 'lte', label: 'mniejsza lub równa' },
 ];
 
 export const DNS_TYPES: DnsRecordType[] = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS'];
@@ -47,6 +60,14 @@ export interface UptimeMonitor {
   dnsServer: string;
   /** Push: token w adresie /api/uptime/push/<token> */
   pushToken: string;
+  /** SNMP: wersja protokołu. */
+  snmpVersion: '1' | '2c';
+  /** SNMP: community string. Pusty = panel dobiera z listy popularnych i zapamiętuje dobrany. */
+  community: string;
+  /** SNMP: odczytywany OID, np. 1.3.6.1.2.1.1.3.0 (sysUpTime). */
+  snmpOid: string;
+  /** SNMP: warunek poprawności na odczytanej wartości (porównanie z expectedValue). */
+  snmpOperator: SnmpOperator;
   /** Co ile sekund sprawdzać */
   interval: number;
   /** Ile nieudanych prób z rzędu przed uznaniem za niedostępną (0 = od razu) */
@@ -217,6 +238,10 @@ export function newMonitor(type: MonitorType = 'http'): UptimeMonitor {
     dnsType: 'A',
     dnsServer: '',
     pushToken: '',
+    snmpVersion: '2c',
+    community: '',
+    snmpOid: '1.3.6.1.2.1.1.3.0',
+    snmpOperator: 'present',
     interval: 60,
     retries: 1,
     retryInterval: 30,
@@ -260,3 +285,14 @@ export function jsonPick(data: unknown, path: string): unknown {
 export function validHost(h: string): boolean {
   return /^[A-Za-z0-9_.:%\-\[\]]{1,253}$/.test(h) && !h.startsWith('-');
 }
+
+/** Liczba popularnych community stringów, które panel sprawdza przy pustym polu (do podpowiedzi w UI). */
+export const SNMP_COMMUNITY_COUNT = 50;
+
+/** Popularne OID-y do podpowiedzi w edytorze monitora SNMP. */
+export const COMMON_OID_HINTS: { oid: string; label: string }[] = [
+  { oid: '1.3.6.1.2.1.1.3.0', label: 'Czas działania' },
+  { oid: '1.3.6.1.2.1.1.1.0', label: 'Opis systemu' },
+  { oid: '1.3.6.1.2.1.1.5.0', label: 'Nazwa urządzenia' },
+  { oid: '1.3.6.1.4.1.318.1.1.1.2.2.1.0', label: 'Bateria UPS APC (%)' },
+];

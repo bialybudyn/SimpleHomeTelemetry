@@ -5,9 +5,12 @@ import { firstValueFrom } from 'rxjs';
 import { Icon } from '../../utils/icon';
 import { ConfirmDialog } from '../../services/confirm-dialog';
 import {
+  COMMON_OID_HINTS,
   DNS_TYPES,
   HTTP_METHODS,
   MONITOR_TYPES,
+  SNMP_OPERATORS,
+  SNMP_COMMUNITY_COUNT,
   newMonitor,
   type Heartbeat,
   type LinkProbe,
@@ -338,6 +341,35 @@ const H = 120;
               <p class="text-xs text-slate-400">Adres zgłoszeń pojawi się po zapisaniu (rozwiń monitor na liście).</p>
             }
 
+            @if (m.type === 'snmp') {
+              <div class="grid md:grid-cols-3 gap-3">
+                <label class="block md:col-span-2">Host lub adres IP
+                  <input class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono" [value]="m.hostname" (input)="setD('hostname', $any($event.target).value)" placeholder="np. 192.168.1.1 albo router.lan" /></label>
+                <label class="block">Port
+                  <input type="number" min="1" max="65535" class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700" [value]="m.port ?? 161" (input)="setD('port', +$any($event.target).value || 161)" /></label>
+                <label class="block">Wersja SNMP
+                  <select class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700" (change)="setD('snmpVersion', $any($event.target).value)">
+                    <option value="2c" [selected]="m.snmpVersion === '2c'">v2c</option>
+                    <option value="1" [selected]="m.snmpVersion === '1'">v1</option>
+                  </select></label>
+                <label class="block md:col-span-2">Community string
+                  <input class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono" [value]="m.community" (input)="setD('community', $any($event.target).value)" placeholder="puste = dobierz automatycznie (public, dom…)" />
+                  <span appHint class="block text-[11px] text-slate-500 mt-1">Zostaw puste, a panel sam sprawdzi {{ communityCount }} popularnych community stringów i zapamięta ten, na który urządzenie odpowie.</span></label>
+                <label class="block md:col-span-3">OID do odczytu
+                  <input class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono" [value]="m.snmpOid" (input)="setD('snmpOid', $any($event.target).value)" list="snmp-oids" placeholder="1.3.6.1.2.1.1.3.0" />
+                  <datalist id="snmp-oids">@for (o of commonOids; track o.oid) { <option [value]="o.oid">{{ o.label }}</option> }</datalist>
+                  <span class="block text-[11px] text-slate-500 mt-1">Popularne: @for (o of commonOids; track o.oid) {<button type="button" class="underline hover:text-sky-400 mr-2" (click)="setD('snmpOid', o.oid)">{{ o.label }}</button>}</span></label>
+                <label class="block">Warunek
+                  <select class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700" (change)="setD('snmpOperator', $any($event.target).value)">
+                    @for (o of snmpOperators; track o.value) { <option [value]="o.value" [selected]="m.snmpOperator === o.value">{{ o.label }}</option> }
+                  </select></label>
+                @if (m.snmpOperator !== 'present') {
+                  <label class="block md:col-span-2">Wartość
+                    <input class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono" [value]="m.expectedValue" (input)="setD('expectedValue', $any($event.target).value)" placeholder="np. 50 albo ok" /></label>
+                }
+              </div>
+            }
+
             <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
               <label class="block">{{ m.type === 'push' ? 'Oczekuj zgłoszenia co (s)' : 'Sprawdzaj co (s)' }}
                 <input type="number" min="20" class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700" [value]="m.interval" (input)="setD('interval', +$any($event.target).value)" /></label>
@@ -379,6 +411,9 @@ export class UptimeView {
   readonly chartW = W;
   readonly chartH = H;
   readonly types = MONITOR_TYPES;
+  readonly snmpOperators = SNMP_OPERATORS;
+  readonly commonOids = COMMON_OID_HINTS;
+  readonly communityCount = SNMP_COMMUNITY_COUNT;
   readonly methods = HTTP_METHODS;
   readonly dnsTypes = DNS_TYPES;
 
@@ -703,6 +738,7 @@ export class UptimeView {
     if (this.isHttp(m)) return m.url;
     if (m.type === 'push') return `zgłoszenie co ≤ ${m.interval} s`;
     if (m.type === 'dns') return `${m.hostname} (${m.dnsType}${m.dnsServer ? ` @ ${m.dnsServer}` : ''})`;
+    if (m.type === 'snmp') return `SNMP ${m.hostname} · ${m.snmpOid}`;
     return `${m.hostname}${m.type === 'tcp' && m.port ? `:${m.port}` : ''}`;
   }
 
