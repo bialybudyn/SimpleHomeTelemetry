@@ -557,7 +557,10 @@ export class HeatingService {
       if (c.heartbeat && !r.heartbeatUnsupported && r.onPendingSince && nowMs - r.onPendingSince > HEARTBEAT_PROBE_MS) {
         r.heartbeatUnsupported = true;
         r.lastCommandAt = 0;
-        this.alert(c, r, 'heartbeat', 'warning', 'Przekaźnik nie załączył się poleceniem z on_time. Panel przeszedł na zwykłe załączanie — sygnał „żyję” nie działa z tym przekaźnikiem; wyłącz go w ustawieniach pieca.');
+        // Zapamiętane na stałe: sygnał „żyję” wyłączony w ustawieniach pieca (widać to w panelu, można włączyć z powrotem)
+        c.heartbeat = false;
+        this.persist();
+        this.alert(c, r, 'heartbeat', 'warning', 'Przekaźnik nie obsługuje załączania z on_time (sygnał „żyję”). Panel wyłączył tę opcję w ustawieniach pieca i załącza go zwykłym poleceniem — piec działa normalnie, to ostrzeżenie już nie wróci.');
       }
       const wait = Math.ceil((c.minOffSec * 1000 - sinceChange) / 1000);
       if (relayOn === false && r.relayChangedAt > 0 && wait > 0) return wait;

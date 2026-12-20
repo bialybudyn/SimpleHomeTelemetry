@@ -237,6 +237,14 @@ describe('piec: serwis', () => {
     await svc.evaluate(c);
     expect(sent.at(-1)).toEqual({ state: 'ON' });
     expect(b.notifier.list().some((n) => n.message.includes('on_time'))).toBe(true);
+    // Zapamiętane na stałe: opcja wyłączona w zapisanych ustawieniach (przetrwa restart i zmiany trybu)
+    expect(svc.list().find((x) => x.id === c.id)?.heartbeat).toBe(false);
+    await svc.update(c.id, { mode: 'manual', manualTemp: 22 });
+    advance(3 * 60_000);
+    msg('Salon', { temperature: 18 });
+    await svc.evaluate(svc.list().find((x) => x.id === c.id)!);
+    expect(sent.at(-1)).toEqual({ state: 'ON' });
+    expect(b.notifier.list().filter((n) => n.message.includes('on_time'))).toHaveLength(1);
   });
 
   it('wyłączenie regulatora wyłącza załączony piec', async () => {
