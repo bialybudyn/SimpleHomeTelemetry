@@ -71,3 +71,20 @@ describe('Automatyzacje: wyzwalacz „ostrzeżenie IMGW” i wstawki w treści',
     expect(b.rules.expand('{ostrzezenia} {nieznane}')).toBe('Brak ostrzeżeń meteorologicznych IMGW dla twojego powiatu. {nieznane}');
   });
 });
+
+import { isExtremeWarning, maxGustKmh } from '../../app/models/weather-alerts.models';
+
+describe('ostrzeżenia IMGW — tylko groźna pogoda', () => {
+  it('wiatr od 80 km/h, burze od 2. stopnia, trąby i 3. stopień', () => {
+    expect(maxGustKmh('Średnia prędkość od 40 km/h do 55 km/h, w porywach do 90 km/h')).toBe(90);
+    expect(isExtremeWarning({ event: 'Silny wiatr', level: 1, text: 'porywy do 75 km/h' })).toBe(false);
+    expect(isExtremeWarning({ event: 'Silny wiatr', level: 1, text: 'w porywach do 85 km/h' })).toBe(true);
+    expect(isExtremeWarning({ event: 'Burze z gradem', level: 1, text: 'porywy do 70 km/h' })).toBe(false);
+    expect(isExtremeWarning({ event: 'Burze z gradem', level: 2 })).toBe(true);
+    expect(isExtremeWarning({ event: 'Intensywne opady deszczu', level: 1, comment: 'Możliwe trąby powietrzne.' })).toBe(true);
+    expect(isExtremeWarning({ event: 'Przymrozki', level: 1 })).toBe(false);
+    expect(isExtremeWarning({ event: 'Gęsta mgła', level: 2 })).toBe(false);
+    expect(isExtremeWarning({ event: 'Upał', level: 3 })).toBe(true);
+    expect(isExtremeWarning({ event: 'Susza hydrologiczna', level: 3, hydro: true })).toBe(false);
+  });
+});

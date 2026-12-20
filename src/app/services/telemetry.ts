@@ -130,6 +130,32 @@ export class Telemetry {
     return [...groups.values()].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
   });
 
+  /**
+   * Ostrzeżenia systemowe na pomarańczowym banerze Pulpitu: niepotwierdzone wpisy „ostrzeżenie”
+   * z ostatnich 24 h (piec, urządzenia bez kontaktu, dostępność usług, bateria, pogoda…),
+   * zgrupowane po rodzaju i urządzeniu. Krytyczne idą na czerwony baner alarmów.
+   */
+  readonly activeWarnings = computed<ActiveAlarm[]>(() => {
+    const from = Date.now() - 24 * 3600_000;
+    const skip = new Set(['voice_reminder', 'alarm_photo', 'arm', 'alarm']);
+    const groups = new Map<string, ActiveAlarm>();
+    for (const n of this.notifications()) {
+      if (n.level !== 'warning' || n.acknowledged || skip.has(n.type)) continue;
+      const ts = Date.parse(n.timestamp);
+      if (!Number.isFinite(ts) || ts < from) continue;
+      const key = `${n.device_ieee}:${n.type}:${n.device_name}`;
+      const g = groups.get(key);
+      if (g) {
+        g.ids.push(n.id);
+        g.count++;
+        if (ts > Date.parse(g.timestamp)) Object.assign(g, { timestamp: n.timestamp, message: n.message });
+      } else {
+        groups.set(key, { key, ids: [n.id], count: 1, device_ieee: n.device_ieee, device_name: n.device_name, type: n.type, message: n.message, timestamp: n.timestamp });
+      }
+    }
+    return [...groups.values()].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+  });
+
   /** Potwierdza alarmy z banera (wszystkie zgrupowane powiadomienia). */
   acknowledgeAlarms(ids: number[]): void {
     const set = new Set(ids);

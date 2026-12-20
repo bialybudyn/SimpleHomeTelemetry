@@ -104,6 +104,16 @@ export class App {
   readonly auth = inject(Auth);
   /** Konto ograniczone do pomieszczeń (np. dziecka): bez ustawień, automatyzacji i parowania. */
   readonly restricted = computed(() => !!this.auth.user()?.access);
+  readonly showAllWarnings = signal(false);
+
+  ackWarnings(list: { ids: number[] }[]): void {
+    this.telemetry.acknowledgeAlarms(list.flatMap((w) => w.ids));
+    this.showAllWarnings.set(false);
+  }
+
+  warnTime(ts: string): string {
+    return new Date(ts).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
   readonly settingsSubTab = signal<ServerSubTab | undefined>(undefined);
   readonly weather = inject(Weather);
 

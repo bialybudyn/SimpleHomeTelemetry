@@ -30,6 +30,7 @@ import { SwitchLinkService } from './switch-links/service';
 import { SensorFeedService } from './sensor-feeds/service';
 import { fetchPointWeather } from './weather/grid';
 import { WeatherAlerts, alertSentence, alertsSummary } from './weather/alerts';
+import { isExtremeWarning } from '../app/models/weather-alerts.models';
 import { StormWatch } from './weather/storm';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -245,10 +246,12 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   };
   weatherAlerts.onAlert((a, s) => {
     const sentence = alertSentence(a);
-    if (s.notify) {
+    // Powiadomienie i komunikat na TV tylko przy naprawdę groźnej pogodzie (automatyzacje dostają wszystkie)
+    const extreme = isExtremeWarning(a);
+    if (s.notify && extreme) {
       notifier.system('weather_warning', a.level >= 3 ? 'critical' : a.level >= 2 ? 'warning' : 'info', `IMGW: ${a.event} (${a.level}°)`, sentence);
     }
-    if (s.announce && a.level >= s.announceLevel) announcer.sayAlert(`Uwaga. ${sentence}`, `IMGW: ${a.event}`, a.level >= 3);
+    if (s.announce && extreme && a.level >= s.announceLevel) announcer.sayAlert(`Uwaga. ${sentence}`, `IMGW: ${a.event}`, a.level >= 3);
     rules.onWeatherAlert(a, sentence);
   });
   // Alarm burzowy: wyładowanie w promieniu od domu — jeden raz na burzę

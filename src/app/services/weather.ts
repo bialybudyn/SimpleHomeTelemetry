@@ -9,6 +9,7 @@ import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { Telemetry } from './telemetry';
+import { isExtremeWarning } from '../models/weather-alerts.models';
 import { Device } from '../models/telemetry.models';
 
 export interface ImgwSynopStation {
@@ -279,7 +280,10 @@ export class Weather {
     summary: string;
   } | null>(() => {
     const loc = this.selectedLocation();
-    const warnings = this.regionWarnings();
+    // Baner tylko przy naprawdę groźnej pogodzie; pełna lista zostaje w zakładce Pogoda
+    const warnings = this.regionWarnings().filter((w) =>
+      isExtremeWarning({ event: w.zdarzenie, level: parseInt(String(w.stopien || '1'), 10) || 1, text: w.przebieg, comment: w.komentarz, hydro: w.type === 'hydro' }),
+    );
     const key = this.regionWarningsKey();
 
     if (!loc || warnings.length === 0) return null;
