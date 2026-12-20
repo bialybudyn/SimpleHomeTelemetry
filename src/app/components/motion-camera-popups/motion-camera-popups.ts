@@ -19,7 +19,7 @@ import { Telemetry } from '../../services/telemetry';
 import { CctvCameras, type CctvCamera } from '../../services/cctv-cameras';
 import { CctvPlayers, CctvStreamCanvas } from '../cctv-view/cctv-players';
 import { CctvClient, type CctvStreamRequest } from '../cctv-view/cctv-client';
-import { cameraSensorActive, isOpenSensor, type Device, type MotionSnapshotInfo } from '../../models/telemetry.models';
+import { cameraSensorActive, isOpenSensor, sensorCameraWhen, type Device, type MotionSnapshotInfo } from '../../models/telemetry.models';
 
 /** Ile okienek naraz (każde to osobny strumień z kamery). */
 const MAX_POPUPS = 4;
@@ -409,14 +409,17 @@ export class MotionCameraPopups implements OnDestroy {
       const prev = this.lastMotion.get(d.ieee_address);
       this.lastMotion.set(d.ieee_address, motion);
       const cameraId = d.motion_camera_id!;
+      // zawsze / tylko przy uzbrojonym domu / w godzinach — ustawienie „Kiedy” na kafelku czujnika
+      const when = sensorCameraWhen(d, this.telemetry.armState()?.armed === true, new Date(now));
       if (motion && prev === false) {
+        if (!when) continue;
         // Nowy ruch: okienko otwiera się nawet, jeśli wcześniej zamknięto je krzyżykiem
         this.dismissed.delete(cameraId);
         this.open(d, now);
       } else if (motion) {
         // Ruch trwa (np. przy otwarciu Pulpitu albo zaraz po przypisaniu kamery) — okienko ma być widoczne
         const shown = this.popups().some((p) => p.cameraId === cameraId);
-        if (!shown && !this.dismissed.has(cameraId)) this.open(d, now);
+        if (!shown && when && !this.dismissed.has(cameraId)) this.open(d, now);
       } else if (prev === true) {
         this.sensorIdle(d.ieee_address, now);
       }

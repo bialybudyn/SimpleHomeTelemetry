@@ -173,6 +173,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   rules.warningsText = () => alertsSummary(weatherAlerts.active());
   // Uzbrojenie domu: automatyzacje „tylko gdy uzbrojony”, wyzwalacz i akcja „uzbrój / rozbrój”
   const arm = new ArmService(db, events);
+  motionSnapshots.isArmed = () => arm.armed();
   rules.isArmed = () => arm.armed();
   rules.setArmed = (armed, by) => {
     arm.set(armed, by);

@@ -79,3 +79,17 @@ describe('pozycja kamery przypisana do czujnika', () => {
     expect(goto).not.toHaveBeenCalled();
   });
 });
+
+import { sensorCameraWhen } from '../../app/models/telemetry.models';
+describe('kiedy kamera reaguje na czujnik', () => {
+  it('zawsze / uzbrojony / w godzinach przez północ', () => {
+    const night = new Date(2026, 11, 20, 23, 0);
+    const day = new Date(2026, 11, 20, 12, 0);
+    expect(sensorCameraWhen({}, false, day)).toBe(true);
+    expect(sensorCameraWhen({ motion_camera_aim: 'armed' }, false, day)).toBe(false);
+    expect(sensorCameraWhen({ motion_camera_aim: 'armed' }, true, day)).toBe(true);
+    const h = { motion_camera_aim: 'hours' as const, motion_camera_from: '21:00', motion_camera_to: '06:00' };
+    expect(sensorCameraWhen(h, false, night)).toBe(true);
+    expect(sensorCameraWhen(h, true, day)).toBe(false);
+  });
+});

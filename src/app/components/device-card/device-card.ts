@@ -1600,9 +1600,27 @@ import {
                 <span class="text-[10px] text-slate-500 italic text-right">dodaj kamerę w zakładce CCTV</span>
               }
             </div>
-            <!-- Kamera obrotowa: pozycja, na którą czujnik ją obraca (miejsce, które obejmuje czujnik) -->
-            @if (assignedPtz()) {
+            <!-- Kiedy kamera reaguje na czujnik (okienko, zdjęcie, obrót) i pozycja kamery obrotowej -->
+            @if (device().motion_camera_id) {
               <div class="pt-1 pl-5 space-y-1" (click)="$event.stopPropagation()">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[11px] text-slate-400">Kiedy</span>
+                  <select (change)="setAimMode($any($event.target).value)" aria-label="Kiedy kamera reaguje na czujnik"
+                    class="min-w-0 max-w-[60%] px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-white focus:outline-none focus:border-rose-500 cursor-pointer">
+                    <option value="always" [selected]="(device().motion_camera_aim ?? 'always') === 'always'">zawsze</option>
+                    <option value="armed" [selected]="device().motion_camera_aim === 'armed'">tylko gdy dom uzbrojony</option>
+                    <option value="hours" [selected]="device().motion_camera_aim === 'hours'">w godzinach…</option>
+                  </select>
+                </div>
+                @if (device().motion_camera_aim === 'hours') {
+                  <div class="flex items-center justify-end gap-1.5 text-[11px] text-slate-400">
+                    od <input type="time" [value]="device().motion_camera_from ?? '21:00'" (change)="setAim({ motion_camera_from: $any($event.target).value || null })" aria-label="Od godziny"
+                      class="px-1.5 py-0.5 rounded-lg bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500" />
+                    do <input type="time" [value]="device().motion_camera_to ?? '06:00'" (change)="setAim({ motion_camera_to: $any($event.target).value || null })" aria-label="Do godziny"
+                      class="px-1.5 py-0.5 rounded-lg bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500" />
+                  </div>
+                }
+                @if (assignedPtz()) {
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-[11px] text-slate-400">Obróć na pozycję</span>
                   <select (change)="setAim({ motion_camera_preset: $any($event.target).value || null })" aria-label="Pozycja kamery po wyzwoleniu czujnika"
@@ -1614,36 +1632,20 @@ import {
                     @if (device().motion_camera_preset && !presetKnown()) { <option [value]="device().motion_camera_preset" selected>(pozycja usunięta)</option> }
                   </select>
                 </div>
-                @if (device().motion_camera_preset) {
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-[11px] text-slate-400">Kiedy</span>
-                    <select (change)="setAimMode($any($event.target).value)" aria-label="Kiedy obracać kamerę"
-                      class="min-w-0 max-w-[60%] px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-white focus:outline-none focus:border-rose-500 cursor-pointer">
-                      <option value="always" [selected]="device().motion_camera_aim !== 'armed'">zawsze</option>
-                      <option value="armed" [selected]="device().motion_camera_aim === 'armed'">tylko gdy dom uzbrojony</option>
-                      <option value="hours" [selected]="device().motion_camera_aim === 'hours'">w godzinach…</option>
-                    </select>
-                  </div>
-                  @if (device().motion_camera_aim === 'hours') {
-                    <div class="flex items-center justify-end gap-1.5 text-[11px] text-slate-400">
-                      od <input type="time" [value]="device().motion_camera_from ?? '21:00'" (change)="setAim({ motion_camera_from: $any($event.target).value || null })" aria-label="Obracaj od godziny"
-                        class="px-1.5 py-0.5 rounded-lg bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500" />
-                      do <input type="time" [value]="device().motion_camera_to ?? '06:00'" (change)="setAim({ motion_camera_to: $any($event.target).value || null })" aria-label="Obracaj do godziny"
-                        class="px-1.5 py-0.5 rounded-lg bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500" />
+                  @if (device().motion_camera_preset) {
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-[11px] text-slate-400">Potem wróć do pozycji domowej</span>
+                      <select (change)="setAim({ motion_camera_return_sec: +$any($event.target).value })" aria-label="Powrót kamery"
+                        class="min-w-0 max-w-[60%] px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-white focus:outline-none focus:border-rose-500 cursor-pointer">
+                        @for (s of returnOptions; track s) {
+                          <option [value]="s" [selected]="(device().motion_camera_return_sec ?? 0) === s">{{ s === 0 ? 'nie wracaj' : s < 60 ? 'po ' + s + ' s' : 'po ' + s / 60 + ' min' }}</option>
+                        }
+                      </select>
                     </div>
                   }
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-[11px] text-slate-400">Potem wróć do pozycji domowej</span>
-                    <select (change)="setAim({ motion_camera_return_sec: +$any($event.target).value })" aria-label="Powrót kamery"
-                      class="min-w-0 max-w-[60%] px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-white focus:outline-none focus:border-rose-500 cursor-pointer">
-                      @for (s of returnOptions; track s) {
-                        <option [value]="s" [selected]="(device().motion_camera_return_sec ?? 0) === s">{{ s === 0 ? 'nie wracaj' : s < 60 ? 'po ' + s + ' s' : 'po ' + s / 60 + ' min' }}</option>
-                      }
-                    </select>
-                  </div>
-                  <div class="text-[10px] text-slate-500">Po dojechaniu kamera robi zdjęcie (okienko na Pulpicie, CCTV → Zdjęcia). Powrót liczy się od ostatniego wyzwolenia. Przez minutę po ręcznym sterowaniu kamerą czujnik jej nie obraca.</div>
+                  @if (!assignedPresets().length) { <div class="text-[10px] text-slate-500">Kamera nie ma zapisanych pozycji — zapisz je w CCTV (krzyżak → „Zapisz pozycję”).</div> }
                 }
-                @if (!assignedPresets().length) { <div class="text-[10px] text-slate-500">Kamera nie ma zapisanych pozycji — zapisz je w CCTV (krzyżak → „Zapisz pozycję”).</div> }
+                <div class="text-[10px] text-slate-500">{{ aimHint() }}</div>
               </div>
             }
           }
@@ -1825,6 +1827,14 @@ export class DeviceCard {
   });
 
   /** „w godzinach”: od razu zapisuje domyślne 21:00–06:00, żeby tryb działał bez dalszych kliknięć. */
+  readonly aimHint = computed(() => {
+    const d = this.device();
+    const when = d.motion_camera_aim === 'armed' ? 'Tylko przy uzbrojonym domu' : d.motion_camera_aim === 'hours' ? `Tylko ${d.motion_camera_from ?? '21:00'}–${d.motion_camera_to ?? '06:00'}` : 'Zawsze';
+    const what = d.motion_camera_preset && this.assignedPtz() ? 'kamera obraca się na pozycję i po dojechaniu robi zdjęcie' : 'otwiera się okienko z podglądem na Pulpicie i robi zdjęcie';
+    const extra = d.motion_camera_preset && this.assignedPtz() ? ' Powrót liczy się od ostatniego wyzwolenia; przez minutę po ręcznym sterowaniu czujnik nie obraca kamery.' : '';
+    return `${when}: ${what} (CCTV → Zdjęcia).${extra} Zdjęcia alarmowe przy uzbrojonym domu są robione niezależnie od tego.`;
+  });
+
   setAimMode(mode: string): void {
     const d = this.device();
     this.setAim(mode === 'hours' ? { motion_camera_aim: mode, motion_camera_from: d.motion_camera_from ?? '21:00', motion_camera_to: d.motion_camera_to ?? '06:00' } : { motion_camera_aim: mode });

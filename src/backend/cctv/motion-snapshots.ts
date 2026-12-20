@@ -1,7 +1,7 @@
 import type { EventBus } from '../events';
 import type { DeviceRegistry } from '../registry';
 import type { CctvService } from './service';
-import { cameraSensorActive, isOpenSensor, type Device, type MotionSnapshotInfo } from '../../app/models/telemetry.models';
+import { cameraSensorActive, isOpenSensor, sensorCameraWhen, type Device, type MotionSnapshotInfo } from '../../app/models/telemetry.models';
 import type { SnapshotStore } from './snapshot-store';
 
 export type { MotionSnapshotInfo };
@@ -24,6 +24,8 @@ export class MotionSnapshots {
   private readonly lastStart = new Map<string, number>();
   private unsub: (() => void) | null = null;
   private seq = 0;
+  /** Stan uzbrojenia (czujnik z kamerą „tylko gdy dom uzbrojony”). */
+  isArmed: () => boolean = () => false;
 
   constructor(
     private readonly events: EventBus,
@@ -71,6 +73,7 @@ export class MotionSnapshots {
       const seen = d.last_seen ? Date.parse(d.last_seen) : NaN;
       if (!Number.isFinite(seen) || this.now() - seen > 10_000) return;
     }
+    if (!sensorCameraWhen(d, this.isArmed(), new Date(this.now()))) return;
     void this.take(d.motion_camera_id, d);
   }
 

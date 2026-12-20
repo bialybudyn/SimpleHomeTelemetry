@@ -270,6 +270,29 @@ export function cameraSensorActive(d: Pick<Device, 'occupancy' | 'contact'>): bo
   return d.occupancy === true || d.contact === false;
 }
 
+/** Czy chwila mieści się w godzinach od–do (HH:MM; także przez północ); bez obu godzin — całą dobę. */
+export function inHours(from: string | null | undefined, to: string | null | undefined, now: Date): boolean {
+  if (!from || !to) return true;
+  const min = (t: string) => {
+    const [h, m] = t.split(':').map(Number);
+    return h * 60 + m;
+  };
+  const cur = now.getHours() * 60 + now.getMinutes();
+  const f = min(from);
+  const t = min(to);
+  return f <= t ? cur >= f && cur < t : cur >= f || cur < t;
+}
+
+/**
+ * Czy kamera przypisana do czujnika ma teraz reagować (okienko na Pulpicie, zdjęcie, obrót):
+ * zawsze, tylko przy uzbrojonym domu albo w godzinach od–do.
+ */
+export function sensorCameraWhen(d: Pick<Device, 'motion_camera_aim' | 'motion_camera_from' | 'motion_camera_to'>, armed: boolean, now: Date): boolean {
+  if (d.motion_camera_aim === 'armed') return armed;
+  if (d.motion_camera_aim === 'hours') return inHours(d.motion_camera_from, d.motion_camera_to, now);
+  return true;
+}
+
 /** Czujnik otwarcia (a nie ruchu) — do opisów: „Otwarte” zamiast „Ruch”. */
 export function isOpenSensor(d: Pick<Device, 'occupancy' | 'contact'>): boolean {
   return typeof d.contact === 'boolean' && typeof d.occupancy !== 'boolean';
