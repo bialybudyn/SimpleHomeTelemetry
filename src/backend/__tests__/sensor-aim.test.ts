@@ -60,6 +60,18 @@ describe('pozycja kamery przypisana do czujnika', () => {
     expect(home).toHaveBeenCalledWith('ptz');
   });
 
+  it('„w godzinach”: tylko od–do (przez północ)', () => {
+    const { goto, update } = setup();
+    update('plain', { motion_camera_preset: 'schody', motion_camera_aim: 'hours', motion_camera_from: '21:00', motion_camera_to: '06:00' });
+    vi.setSystemTime(new Date(2026, 11, 20, 14, 0));
+    update('plain', { occupancy: true });
+    expect(goto).not.toHaveBeenCalled();
+    update('plain', { occupancy: false });
+    vi.setSystemTime(new Date(2026, 11, 20, 23, 30));
+    update('plain', { occupancy: true });
+    expect(goto).toHaveBeenCalledWith('ptz', 'schody');
+  });
+
   it('ręczne sterowanie kamerą wstrzymuje obrót', () => {
     const { goto, update, manualAgo } = setup();
     manualAgo(MANUAL_PAUSE_MS - 1000);

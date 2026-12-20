@@ -1617,12 +1617,21 @@ import {
                 @if (device().motion_camera_preset) {
                   <div class="flex items-center justify-between gap-2">
                     <span class="text-[11px] text-slate-400">Kiedy</span>
-                    <select (change)="setAim({ motion_camera_aim: $any($event.target).value })" aria-label="Kiedy obracać kamerę"
+                    <select (change)="setAimMode($any($event.target).value)" aria-label="Kiedy obracać kamerę"
                       class="min-w-0 max-w-[60%] px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-white focus:outline-none focus:border-rose-500 cursor-pointer">
                       <option value="always" [selected]="device().motion_camera_aim !== 'armed'">zawsze</option>
                       <option value="armed" [selected]="device().motion_camera_aim === 'armed'">tylko gdy dom uzbrojony</option>
+                      <option value="hours" [selected]="device().motion_camera_aim === 'hours'">w godzinach…</option>
                     </select>
                   </div>
+                  @if (device().motion_camera_aim === 'hours') {
+                    <div class="flex items-center justify-end gap-1.5 text-[11px] text-slate-400">
+                      od <input type="time" [value]="device().motion_camera_from ?? '21:00'" (change)="setAim({ motion_camera_from: $any($event.target).value || null })" aria-label="Obracaj od godziny"
+                        class="px-1.5 py-0.5 rounded-lg bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500" />
+                      do <input type="time" [value]="device().motion_camera_to ?? '06:00'" (change)="setAim({ motion_camera_to: $any($event.target).value || null })" aria-label="Obracaj do godziny"
+                        class="px-1.5 py-0.5 rounded-lg bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500" />
+                    </div>
+                  }
                   <div class="flex items-center justify-between gap-2">
                     <span class="text-[11px] text-slate-400">Potem wróć do pozycji domowej</span>
                     <select (change)="setAim({ motion_camera_return_sec: +$any($event.target).value })" aria-label="Powrót kamery"
@@ -1814,6 +1823,12 @@ export class DeviceCard {
     const id = this.device().motion_camera_id;
     if (this.assignedPtz() && id) untracked(() => this.cctvCameras.loadPresets(id));
   });
+
+  /** „w godzinach”: od razu zapisuje domyślne 21:00–06:00, żeby tryb działał bez dalszych kliknięć. */
+  setAimMode(mode: string): void {
+    const d = this.device();
+    this.setAim(mode === 'hours' ? { motion_camera_aim: mode, motion_camera_from: d.motion_camera_from ?? '21:00', motion_camera_to: d.motion_camera_to ?? '06:00' } : { motion_camera_aim: mode });
+  }
 
   setAim(patch: Record<string, unknown>): void {
     this.commandRequested.emit({ device: this.device(), command: patch });

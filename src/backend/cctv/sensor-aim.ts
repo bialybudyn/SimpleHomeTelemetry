@@ -1,6 +1,7 @@
 import type { EventBus } from '../events';
 import type { DeviceRegistry } from '../registry';
 import { cameraSensorActive, isOpenSensor, type Device } from '../../app/models/telemetry.models';
+import { inAlarmHours } from './person-alarm';
 
 /** Ten sam czujnik częściej niż co tyle nie wysyła kamery ponownie (powrót jest wtedy tylko przesuwany). */
 const REPEAT_MS = 5000;
@@ -65,6 +66,8 @@ export class SensorAim {
     const preset = d.motion_camera_preset;
     if (!cam || !preset) return;
     if (d.motion_camera_aim === 'armed' && !this.deps.armed()) return;
+    // w godzinach (np. 21:00–06:00, przez północ); bez obu godzin — całą dobę
+    if (d.motion_camera_aim === 'hours' && !inAlarmHours(d.motion_camera_from ?? undefined, d.motion_camera_to ?? undefined, new Date(this.now()))) return;
     if (this.deps.sinceManual(cam) < MANUAL_PAUSE_MS) return;
     this.scheduleReturn(cam, d.motion_camera_return_sec ?? 0);
     const key = `${d.ieee_address}|${cam}`;

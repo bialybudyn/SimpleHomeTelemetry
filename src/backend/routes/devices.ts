@@ -130,8 +130,13 @@ export function devicesRouter(b: Backend): Router {
       if (p !== null && (typeof p !== 'string' || p.length > 100)) return void res.status(400).json({ status: 'error', detail: 'Nieprawidłowa pozycja kamery.' });
       if (p === '') panelPatch['motion_camera_preset'] = null;
     }
-    if ('motion_camera_aim' in panelPatch && ![null, 'always', 'armed'].includes(panelPatch['motion_camera_aim'] as string | null)) {
+    if ('motion_camera_aim' in panelPatch && ![null, 'always', 'armed', 'hours'].includes(panelPatch['motion_camera_aim'] as string | null)) {
       return void res.status(400).json({ status: 'error', detail: 'Nieprawidłowy tryb obrotu kamery.' });
+    }
+    for (const k of ['motion_camera_from', 'motion_camera_to'] as const) {
+      if (!(k in panelPatch)) continue;
+      const v = panelPatch[k];
+      if (v !== null && (typeof v !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(v))) return void res.status(400).json({ status: 'error', detail: 'Godzina w formacie GG:MM.' });
     }
     if ('motion_camera_return_sec' in panelPatch) {
       const s = panelPatch['motion_camera_return_sec'];

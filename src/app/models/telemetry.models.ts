@@ -256,8 +256,11 @@ export interface Device {
   motion_camera_id?: string | null;
   /** Pozycja (id) kamery obrotowej z motion_camera_id, na którą kamera obraca się po wyzwoleniu czujnika. */
   motion_camera_preset?: string | null;
-  /** Kiedy obracać: zawsze (domyślnie) albo tylko przy uzbrojonym domu. */
-  motion_camera_aim?: 'always' | 'armed' | null;
+  /** Kiedy obracać: zawsze (domyślnie), tylko przy uzbrojonym domu albo w godzinach from–to. */
+  motion_camera_aim?: 'always' | 'armed' | 'hours' | null;
+  /** Godziny obrotu dla „hours” (HH:MM, przez północ też, np. 21:00–06:00). */
+  motion_camera_from?: string | null;
+  motion_camera_to?: string | null;
   /** Powrót do pozycji domowej po tylu s od ostatniego wyzwolenia (0/brak = zostaje). */
   motion_camera_return_sec?: number | null;
 }
