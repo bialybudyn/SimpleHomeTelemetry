@@ -207,6 +207,11 @@ export class HikvisionCamera extends BaseCamera implements VendorCamera {
     return this.text(path, { method: 'PUT', body: xml, contentType: 'application/xml' });
   }
 
+  /** Wyjście alarmowe 1 (ISAPI IO): high trzyma do low. Kamera bez wyjścia odpowie błędem. */
+  async alarmOutput(on: boolean): Promise<void> {
+    await this.put('/ISAPI/System/IO/outputs/1/trigger', `<?xml version="1.0" encoding="UTF-8"?><IOPortData><outputState>${on ? 'high' : 'low'}</outputState></IOPortData>`);
+  }
+
   async state(): Promise<VendorCamState> {
     const info = await this.text('/ISAPI/System/deviceInfo'); // błąd tutaj = kamera niedostępna / złe hasło
     const time = await this.get('/ISAPI/System/time');

@@ -1,4 +1,5 @@
 import { ConfirmDialog } from '../../services/confirm-dialog';
+import { cameraAlarmKind } from '../../models/cctv-vendor.models';
 import { Rooms } from '../../services/rooms';
 import { ChangeDetectionStrategy, Component, DestroyRef, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
@@ -673,15 +674,15 @@ export class AutomationsView {
   private readonly cctv = inject(CctvCameras);
   /** Kamery obrotowe do akcji „Obróć kamerę”. */
   readonly ptzCameras = computed(() => this.cctv.cameras().filter((c) => c.ptz));
-  /** Kamery z alarmem dźwiękowym: Sonoff (syrena przy wykryciu) i Hanwha (wyjście alarmowe). */
-  readonly alarmCameras = computed(() => this.cctv.cameras().filter((c) => c.sonoff_api || c.vendor_api === 'hanwha'));
+  /** Kamery z alarmem dźwiękowym (odstraszanie albo wyjście alarmowe). */
+  readonly alarmCameras = computed(() => this.cctv.cameras().filter((c) => cameraAlarmKind(c)));
   alarmHint(id: string): string {
     const c = this.cctv.cameras().find((x) => x.id === id);
     if (!c) return '';
     const prefix = 'Przy uzbrojonym domu tego nie potrzebujesz: alarm sam włącza kamery zaznaczone w ⚙ ustawieniach alarmu, a rozbrojenie je wycisza. ';
-    return prefix + (c.sonoff_api
-      ? 'Sonoff: włącza odstraszanie — kamera sama zawyje i błyśnie światłem, gdy wykryje ruch albo człowieka (dźwięk, czas i rodzaj ustawisz w CCTV → ustawienia kamery). Nie da się jej kazać zawyć od razu.'
-      : 'Hanwha: przełącza wyjście alarmowe (przekaźnik). Zadziała tylko z podłączoną do kamery syreną. Wyłącz po czasie: druga akcja „Wyłącz” z opóźnieniem.');
+    return prefix + (cameraAlarmKind(c) === 'deterrent'
+      ? 'Włącza odstraszanie — kamera sama zawyje i błyśnie światłem, gdy wykryje ruch albo człowieka (dźwięk, czas i rodzaj ustawisz w CCTV → ustawienia kamery). Nie da się jej kazać zawyć od razu.'
+      : 'Przełącza wyjście alarmowe kamery (przekaźnik). Zadziała tylko z podłączoną do kamery syreną. Wyłącz po czasie: druga akcja „Wyłącz” z opóźnieniem.');
   }
   readonly ptzOps: PtzActionOp[] = ['preset', 'tour', 'stop_tour', 'home'];
   readonly ptzOpLabels = PTZ_OP_LABELS;

@@ -27,8 +27,10 @@ export interface AlarmConfig {
   entryDelaySec: number;
   /** Jak długo trwa syrena (potem dom zostaje uzbrojony). */
   sirenSec: number;
-  /** Kamery z alarmem dźwiękowym (Sonoff — odstraszanie, Hanwha — wyjście alarmowe). */
+  /** Kamery z alarmem dźwiękowym (odstraszanie albo wyjście alarmowe). */
   cameraIds: string[];
+  /** Alarm we wszystkich kamerach, które go mają (także dodanych później); inaczej tylko `cameraIds`. */
+  allAlarmCameras: boolean;
   /** Syrena i czerwony ekran w panelach (przeglądarki z otwartym panelem). */
   panelSiren: boolean;
   /** Komunikat „Alarm!” na telewizorach (Ustawienia → Komunikaty). */
@@ -40,7 +42,7 @@ export interface AlarmConfig {
   photoCameraIds: string[];
 }
 
-export const ALARM_DEFAULTS: AlarmConfig = { allContacts: true, excluded: [], sensors: [], exitDelaySec: 30, entryDelaySec: 30, sirenSec: 180, cameraIds: [], panelSiren: true, announce: true, photos: true, photoAllCameras: true, photoCameraIds: [] };
+export const ALARM_DEFAULTS: AlarmConfig = { allContacts: true, excluded: [], sensors: [], exitDelaySec: 30, entryDelaySec: 30, sirenSec: 180, cameraIds: [], allAlarmCameras: false, panelSiren: true, announce: true, photos: true, photoAllCameras: true, photoCameraIds: [] };
 
 /**
  * Faza alarmu: off — rozbrojony, exit — odliczanie na wyjście, armed — czuwa,

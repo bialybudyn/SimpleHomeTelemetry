@@ -37,6 +37,8 @@ export interface AlarmDeps {
   photos?: (cameraIds: string[], label: string, critical: boolean) => void;
   /** Włączone kamery (do „zdjęcia ze wszystkich kamer”). */
   cameras?: () => string[];
+  /** Włączone kamery z alarmem dźwiękowym (do „wszystkie kamery z alarmem”). */
+  alarmCameras?: () => string[];
 }
 
 const clampInt = (v: unknown, min: number, max: number, def: number) => {
@@ -73,6 +75,7 @@ export function normalizeAlarmConfig(input: unknown): AlarmConfig {
     entryDelaySec: clampInt(o['entryDelaySec'], 0, 300, ALARM_DEFAULTS.entryDelaySec),
     sirenSec: clampInt(o['sirenSec'], 10, 1800, ALARM_DEFAULTS.sirenSec),
     cameraIds,
+    allAlarmCameras: o['allAlarmCameras'] === true,
     panelSiren: o['panelSiren'] !== false,
     announce: o['announce'] !== false,
     photos: o['photos'] !== false,
@@ -321,8 +324,9 @@ export class AlarmSystem {
     console.warn(`[ALARM] ALARM: ${label}`);
     this.deps.notify('critical', 'ALARM', `ALARM w domu — ${label}. Dom był uzbrojony.`);
     if (cfg.announce) this.deps.announce?.(`Uwaga! Alarm! ${label}.`);
-    this.camerasOn = [...cfg.cameraIds];
-    for (const id of cfg.cameraIds) {
+    const sirens = cfg.allAlarmCameras ? (this.deps.alarmCameras?.() ?? []) : cfg.cameraIds;
+    this.camerasOn = [...sirens];
+    for (const id of sirens) {
       void this.deps.cameraAlarm(id, true).catch((err) => console.warn(`[ALARM] Alarm kamery ${id}: ${err instanceof Error ? err.message : err}`));
     }
     try {

@@ -51,7 +51,7 @@ const NO_SPEECH_MS = 4500;
 
 /** Typowe nazwy pomieszczeń — do podpowiedzi pomieszczenia z nazwy urządzenia. */
 const ROOM_WORDS = [
-  'Salon', 'Sypialnia', 'Kuchnia', 'Łazienka', 'Korytarz', 'Jadalnia', 'Gabinet', 'Biblioteka', 'Kanciapa', 'Taras', 'Ganek', 'Garaż',
+  'Salon', 'Sypialnia', 'Kuchnia', 'Łazienka', 'Korytarz', 'Jadalnia', 'Gabinet', 'Taras', 'Ganek', 'Garaż',
   'Przedpokój', 'Hol', 'Strych', 'Piwnica', 'Pralnia', 'Kotłownia', 'Ogród', 'Balkon', 'Wiatrołap', 'Spiżarnia', 'Toaleta', 'Garderoba',
 ];
 

@@ -1942,7 +1942,7 @@ export class DeviceCard {
     if (m.includes('plug') || m.includes('s26') || m.includes('s40') || m.includes('s31') || m.includes('ts011f') || f.includes('gniazdko') || f.includes('plug') || (d.power !== undefined && !m.includes('basic') && !m.includes('zb1gsp'))) return 'plug';
     if (m.includes('basic') || m.includes('zb1gsp') || m.includes('mini') || m.includes('zbmini') || m.includes('switch') || m.includes('relay') || f.includes('basic') || f.includes('zb1gsp') || f.includes('włącznik') || f.includes('wlacznik') || f.includes('przełącznik') || f.includes('przelacznik') || (d.state !== undefined && (d.power === undefined || m.includes('basic') || m.includes('zb1gsp')))) return 'switch';
     if (m.includes('snzb-04') || m.includes('contact') || m.includes('door') || f.includes('drzwi') || f.includes('okno') || f.includes('otwarcie') || f.includes('kontaktron') || d.contact !== undefined) return 'contact';
-    if (m.includes('snzb-03') || m.includes('motion') || m.includes('pir') || m.includes('presence') || m.includes('occupancy') || f.includes('ruch') || f.includes('ruchu') || f.includes('obecno') || f.includes('korytarz') || f.includes('góra') || f.includes('gora') || d.occupancy !== undefined) return 'occupancy';
+    if (m.includes('snzb-03') || m.includes('motion') || m.includes('pir') || m.includes('presence') || m.includes('occupancy') || f.includes('ruch') || f.includes('ruchu') || f.includes('obecno') || d.occupancy !== undefined) return 'occupancy';
     if (m.includes('snzb-05') || m.includes('water') || m.includes('leak') || f.includes('zalani') || f.includes('woda') || d.water_leak !== undefined) return 'water_leak';
     return 'sensor';
   });

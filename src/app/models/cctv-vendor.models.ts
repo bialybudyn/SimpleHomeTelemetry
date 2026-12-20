@@ -49,3 +49,18 @@ export const VENDOR_ACTIONS: VendorAction[] = ['reboot', 'synctime'];
 
 /** Co wykryła kamera (zdarzenia na żywo z jej API). */
 export type VendorDetection = 'motion' | 'line' | 'zone' | 'face' | 'tamper';
+
+/**
+ * Jaki alarm ma kamera: odstraszanie (Sonoff z panelem WWW — syrena/światło przy wykryciu),
+ * wyjście alarmowe (Hikvision / Hanwha — przekaźnik zewnętrznej syreny) albo żaden.
+ */
+export function cameraAlarmKind(c: { sonoff_api?: boolean; vendor_api?: VendorApi | null }): 'deterrent' | 'output' | null {
+  if (c.sonoff_api) return 'deterrent';
+  if (c.vendor_api === 'hanwha' || c.vendor_api === 'hikvision') return 'output';
+  return null;
+}
+
+export const CAMERA_ALARM_LABELS = {
+  deterrent: 'odstraszanie w kamerze (zawyje i błyśnie sama, gdy wykryje ruch / człowieka)',
+  output: 'wyjście alarmowe kamery (zadziała, gdy jest do niego podłączona syrena)',
+} as const;

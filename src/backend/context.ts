@@ -19,6 +19,7 @@ import { DETECT_LABELS, PersonAlarms } from './cctv/person-alarm';
 import { DEFAULT_TOUR_RESUME_SEC, MotionTracker } from './cctv/motion-tracker';
 import { MotionSnapshots } from './cctv/motion-snapshots';
 import { AlarmPhotos } from './alarm-photos';
+import { cameraAlarmKind } from '../app/models/cctv-vendor.models';
 import { SensorAim } from './cctv/sensor-aim';
 import { Recorder } from './cctv/recorder';
 import { RulesService } from './rules/service';
@@ -232,6 +233,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     onAlarm: (sensor) => rules.onAlarm(sensor),
     photos: (ids, label, critical) => alarmPhotos.event(ids, label, critical),
     cameras: () => cctv.cameras().filter((c) => c.enabled).map((c) => c.id),
+    alarmCameras: () => cctv.cameras().filter((c) => c.enabled && cameraAlarmKind(c)).map((c) => c.id),
   });
   // Zdjęcie po obrocie: czekamy na szacowany dojazd kamery (+ zapas na opóźnienie obrazu)
   rules.ptzSnapshot = async (cameraId, label) => {

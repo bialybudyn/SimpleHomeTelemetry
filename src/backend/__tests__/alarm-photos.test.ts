@@ -143,3 +143,30 @@ describe('alarm → zdjęcia', () => {
     expect(photosFn).not.toHaveBeenCalled();
   });
 });
+
+import { cameraAlarmKind } from '../../app/models/cctv-vendor.models';
+describe('kamera z alarmem', () => {
+  it('według możliwości, nie modelu', () => {
+    expect(cameraAlarmKind({ sonoff_api: true })).toBe('deterrent');
+    expect(cameraAlarmKind({ vendor_api: 'hikvision' })).toBe('output');
+    expect(cameraAlarmKind({ vendor_api: 'hanwha' })).toBe('output');
+    expect(cameraAlarmKind({})).toBeNull();
+  });
+  it('„wszystkie kamery z alarmem” bierze też nowe kamery', () => {
+    vi.useFakeTimers();
+    const db = new Db(':memory:');
+    const events = new EventBus();
+    const arm = new ArmService(db, events);
+    const devices = [sensor('win', 'Okno', { contact: true })];
+    const cameraAlarm = vi.fn(async () => undefined);
+    const alarm = new AlarmSystem(db, events, arm, { devices: () => devices, notify: vi.fn(), cameraAlarm, alarmCameras: () => ['nowa1', 'nowa2'] });
+    alarm.saveConfig({ allContacts: true, exitDelaySec: 0, allAlarmCameras: true, cameraIds: ['stara'] });
+    alarm.start();
+    arm.set(true, 't');
+    devices[0].contact = false;
+    devices[0].last_seen = new Date().toISOString();
+    events.broadcast({ type: 'device_updated', device: { ...devices[0] } });
+    expect(cameraAlarm.mock.calls.map((c) => c[0])).toEqual(['nowa1', 'nowa2']);
+    vi.useRealTimers();
+  });
+});

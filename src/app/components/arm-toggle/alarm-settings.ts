@@ -4,6 +4,7 @@ import { Telemetry } from '../../services/telemetry';
 import { CctvCameras } from '../../services/cctv-cameras';
 import { ALARM_DEFAULTS, ALARM_PHOTO_BURST as BURST_FRAMES, effectiveAlarmSensors, looksLikeEntry, type AlarmConfig } from '../../models/arm.models';
 import { PinPad } from './pin-pad';
+import { CAMERA_ALARM_LABELS, cameraAlarmKind } from '../../models/cctv-vendor.models';
 import { isOpenSensor, type Device } from '../../models/telemetry.models';
 
 /** Ustawienia alarmu: które czujniki go wywołują, czasy na wyjście / wejście, syrena, kamery. */
@@ -90,11 +91,27 @@ import { isOpenSensor, type Device } from '../../models/telemetry.models';
           <input type="checkbox" class="accent-rose-500" [checked]="cfg().announce" (change)="patch({ announce: $any($event.target).checked })" />
           Komunikat „Uwaga! Alarm!” na telewizorach (z Ustawień komunikatów, także w ciszy nocnej)
         </label>
-        @for (c of alarmCameras(); track c.id) {
-          <label class="flex items-start gap-2 text-xs text-slate-300 cursor-pointer">
-            <input type="checkbox" class="accent-rose-500 mt-0.5" [checked]="cfg().cameraIds.includes(c.id)" (change)="toggleCamera(c.id, $any($event.target).checked)" />
-            <span>Kamera {{ c.name }}: {{ c.sonoff_api ? 'odstraszanie (zawyje sama, gdy wykryje ruch / człowieka)' : 'wyjście alarmowe (zewnętrzna syrena podłączona do kamery)' }}</span>
-          </label>
+        <div class="pt-1 text-xs text-slate-300">Alarm dźwiękowy w kamerach</div>
+        <label class="flex items-start gap-2 text-xs text-slate-300 cursor-pointer">
+          <input type="checkbox" class="accent-rose-500 mt-0.5" [checked]="cfg().allAlarmCameras" (change)="patch({ allAlarmCameras: $any($event.target).checked })" />
+          <span>Wszystkie kamery, które mają alarm (także dodane później)</span>
+        </label>
+        @if (!cfg().allAlarmCameras) {
+          <div class="ml-5 space-y-1">
+            @for (c of cameras(); track c.id) {
+              @if (alarmKind(c); as kind) {
+                <label class="flex items-start gap-2 text-xs text-slate-300 cursor-pointer">
+                  <input type="checkbox" class="accent-rose-500 mt-0.5" [checked]="cfg().cameraIds.includes(c.id)" (change)="toggleCamera(c.id, $any($event.target).checked)" />
+                  <span>{{ c.name }} <span class="text-slate-500">— {{ alarmLabels[kind] }}</span></span>
+                </label>
+              } @else {
+                <div class="flex items-start gap-2 text-xs text-slate-500" title="Odstraszanie: kamera Sonoff z hasłem panelu WWW. Wyjście alarmowe: kamera z API Hikvision albo Hanwha (CCTV → ustawienia kamery).">
+                  <input type="checkbox" disabled class="mt-0.5" />
+                  <span>{{ c.name }} — bez alarmu (ustaw API producenta w CCTV)</span>
+                </div>
+              }
+            }
+          </div>
         }
       </div>
 
@@ -185,7 +202,10 @@ export class AlarmSettings {
   readonly pinCurrent = signal('');
   readonly pinNew = signal('');
   readonly pinMsg = signal<string | null>(null);
-  readonly alarmCameras = computed(() => this.cctv.cameras().filter((c) => c.sonoff_api || c.vendor_api === 'hanwha'));
+  readonly alarmLabels = CAMERA_ALARM_LABELS;
+  alarmKind(c: Parameters<typeof cameraAlarmKind>[0]) {
+    return cameraAlarmKind(c);
+  }
   readonly cameras = computed(() => this.cctv.cameras().filter((c) => c.enabled));
   readonly burst = BURST_FRAMES;
 
