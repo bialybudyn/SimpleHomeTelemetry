@@ -201,8 +201,8 @@ interface NotificationConfig {
                 <ol class="list-decimal pl-4 space-y-1">
                   <li>Utwórz bota w aplikacji Telegram pisząc do <span class="text-sky-400 font-mono">&#64;BotFather</span></li>
                   <li>Skopiuj i wklej poniżej otrzymany <span class="text-white font-mono">Bot Token</span></li>
-                  <li>Napisz cokolwiek do swojego bota w Telegramie</li>
-                  <li>Pobierz swój <span class="text-white font-mono">Chat ID</span> za pomocą bota <span class="text-sky-400 font-mono">&#64;userinfobot</span> i wklej go poniżej</li>
+                  <li>Otwórz swojego bota w Telegramie i napisz do niego <span class="text-white font-mono">/start</span></li>
+                  <li>Kliknij <span class="text-white">„Znajdź mój Chat ID”</span> (albo wklej ID z <span class="text-sky-400 font-mono">&#64;userinfobot</span>). To nie jest liczba z początku tokenu — ta należy do bota.</li>
                 </ol>
               </div>
 
@@ -226,6 +226,20 @@ interface NotificationConfig {
                   class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-white focus:outline-none focus:border-sky-500 font-mono"
                   placeholder="np. 987654321"
                 />
+                <button
+                  (click)="findTelegramChats()"
+                  [disabled]="isFindingChats()"
+                  class="mt-1 px-2 py-1 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:bg-white/5 flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <mat-icon class="text-sm !w-4 !h-4">search</mat-icon>{{ isFindingChats() ? 'Szukam…' : 'Znajdź mój Chat ID' }}
+                </button>
+                @if (telegramChats().length > 1) {
+                  <div class="flex flex-wrap gap-1 pt-1">
+                    @for (c of telegramChats(); track c.id) {
+                      <button (click)="telegramChatId.set(c.id)" class="px-2 py-0.5 rounded-lg border cursor-pointer" [class]="telegramChatId() === c.id ? 'border-sky-500 text-white' : 'border-slate-700 text-slate-300'">{{ c.name }} ({{ c.type === 'private' ? 'prywatny' : c.type }})</button>
+                    }
+                  </div>
+                }
               </div>
 
               <div class="pt-8">
@@ -359,6 +373,41 @@ export class NotificationsConfig implements OnInit {
         this.isTestingEmail.set(false);
       },
     });
+  }
+
+  readonly isFindingChats = signal(false);
+  readonly telegramChats = signal<{ id: string; type: string; name: string }[]>([]);
+
+  findTelegramChats(): void {
+    this.isFindingChats.set(true);
+    this.statusMessage.set(null);
+    this.http
+      .post<{ success: boolean; chats: { id: string; type: string; name: string }[]; message?: string }>('/api/notifications/telegram-chats', { telegram_token: this.telegramToken() })
+      .subscribe({
+        next: (res) => {
+          this.isFindingChats.set(false);
+          this.telegramChats.set(res.chats);
+          if (!res.success) {
+            this.statusMessage.set(res.message || 'Nie udało się odczytać czatów bota.');
+            this.statusType.set('error');
+          } else if (res.chats.length === 0) {
+            this.statusMessage.set('Bot nie ma jeszcze wiadomości. Napisz do niego /start w Telegramie i kliknij ponownie (Telegram trzyma je ok. 24 h).');
+            this.statusType.set('error');
+          } else if (res.chats.length === 1) {
+            this.telegramChatId.set(res.chats[0].id);
+            this.statusMessage.set(`Znaleziono czat: ${res.chats[0].name}. Zapisz ustawienia i wyślij wiadomość testową.`);
+            this.statusType.set('success');
+          } else {
+            this.statusMessage.set('Bot ma kilka czatów — wybierz właściwy pod polem Chat ID.');
+            this.statusType.set('success');
+          }
+        },
+        error: (err) => {
+          this.isFindingChats.set(false);
+          this.statusMessage.set(err.error?.message || 'Nie udało się odczytać czatów bota.');
+          this.statusType.set('error');
+        },
+      });
   }
 
   testTelegram(): void {

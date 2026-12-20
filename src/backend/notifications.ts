@@ -39,6 +39,41 @@ export const SECRET_MASK = '********';
 const ALARM_COOLDOWN_MS = 10 * 60_000;
 const BATTERY_COOLDOWN_MS = 12 * 3600_000;
 
+export interface TelegramChat {
+  id: string;
+  type: string;
+  name: string;
+}
+
+/** Typowe błędy konfiguracji wychwycone przed wysłaniem (z polską podpowiedzią). */
+export function telegramPrecheck(cfg: Pick<NotificationConfig, 'telegram_token' | 'telegram_chat_id'>): void {
+  const chat = (cfg.telegram_chat_id ?? '').trim();
+  if (!cfg.telegram_token || !chat) throw new Error('Brak tokenu bota lub Chat ID.');
+  if (chat === cfg.telegram_token.split(':')[0]) {
+    throw new Error('Chat ID to identyfikator samego bota (początek tokenu). Wpisz ID swojego czatu: napisz /start do bota i kliknij „Znajdź mój Chat ID”.');
+  }
+}
+
+/** Odpowiedź błędu Telegrama → zrozumiały komunikat. */
+export function telegramError(status: number, body: string): string {
+  let desc = body;
+  try {
+    desc = (JSON.parse(body) as { description?: string }).description ?? body;
+  } catch {
+    /* zostaje surowa treść */
+  }
+  const hints: [RegExp, string][] = [
+    [/can't send messages to the bot|bots can't send messages to bots/i, 'Chat ID wskazuje na bota, a nie na Twój czat'],
+    [/bot was blocked by the user/i, 'Bot jest zablokowany w Telegramie — odblokuj go i napisz /start'],
+    [/chat not found/i, 'Nie znaleziono czatu — napisz /start do bota i sprawdź Chat ID'],
+    [/user is deactivated/i, 'Konto Telegram odbiorcy jest usunięte'],
+    [/Unauthorized/i, 'Nieprawidłowy token bota'],
+    [/Too Many Requests/i, 'Telegram ogranicza liczbę wiadomości — spróbuj za chwilę'],
+  ];
+  const hint = hints.find(([re]) => re.test(desc))?.[1];
+  return `${hint ? `${hint}. ` : ''}Telegram HTTP ${status}: ${desc}`;
+}
+
 /** Zdjęcie dołączone do powiadomienia: adres w panelu (push) i obraz (Telegram / e-mail). */
 export interface NotificationPhoto {
   url: string;
@@ -214,24 +249,40 @@ export class Notifier {
   }
 
   async sendTelegram(cfg: NotificationConfig, text: string): Promise<void> {
-    if (!cfg.telegram_token || !cfg.telegram_chat_id) throw new Error('Brak tokenu bota lub Chat ID.');
+    telegramPrecheck(cfg);
     const res = await fetch(`https://api.telegram.org/bot${cfg.telegram_token}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: cfg.telegram_chat_id, text: `SimpleHome\n\n${text}` }),
+      body: JSON.stringify({ chat_id: cfg.telegram_chat_id.trim(), text: `SimpleHome\n\n${text}` }),
       signal: AbortSignal.timeout(10_000),
     });
-    if (!res.ok) throw new Error(`Telegram HTTP ${res.status}: ${await res.text()}`);
+    if (!res.ok) throw new Error(telegramError(res.status, await res.text()));
   }
 
-  /** Telegram ze zdjęciem (podpis do 1024 znaków). */
+  /** Czaty, z których ktoś napisał do bota (np. /start) — do wyboru Chat ID w panelu. */
+  async findTelegramChats(token: string): Promise<TelegramChat[]> {
+    if (!token) throw new Error('Najpierw wpisz token bota.');
+    const res = await fetch(`https://api.telegram.org/bot${token}/getUpdates?limit=100`, { signal: AbortSignal.timeout(10_000) });
+    const body = await res.text();
+    if (!res.ok) throw new Error(telegramError(res.status, body));
+    const data = JSON.parse(body) as { result?: Record<string, { chat?: { id: number; type: string; title?: string; first_name?: string; last_name?: string; username?: string } }>[] };
+    const chats = new Map<string, TelegramChat>();
+    for (const u of data.result ?? []) {
+      const chat = (u['message'] ?? u['edited_message'] ?? u['channel_post'] ?? u['my_chat_member'])?.chat;
+      if (!chat) continue;
+      const name = chat.title ?? ([chat.first_name, chat.last_name].filter(Boolean).join(' ') || chat.username || String(chat.id));
+      chats.set(String(chat.id), { id: String(chat.id), type: chat.type, name });
+    }
+    return [...chats.values()];
+  }
+
   async sendTelegramPhoto(cfg: NotificationConfig, text: string, jpeg: Buffer): Promise<void> {
-    if (!cfg.telegram_token || !cfg.telegram_chat_id) throw new Error('Brak tokenu bota lub Chat ID.');
+    telegramPrecheck(cfg);
     const form = new FormData();
-    form.append('chat_id', cfg.telegram_chat_id);
+    form.append('chat_id', cfg.telegram_chat_id.trim());
     form.append('caption', `SimpleHome\n\n${text}`.slice(0, 1024));
     form.append('photo', new Blob([new Uint8Array(jpeg)], { type: 'image/jpeg' }), 'zdjecie.jpg');
     const res = await fetch(`https://api.telegram.org/bot${cfg.telegram_token}/sendPhoto`, { method: 'POST', body: form, signal: AbortSignal.timeout(20_000) });
-    if (!res.ok) throw new Error(`Telegram HTTP ${res.status}: ${await res.text()}`);
+    if (!res.ok) throw new Error(telegramError(res.status, await res.text()));
   }
 }
