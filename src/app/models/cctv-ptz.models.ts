@@ -52,6 +52,8 @@ export interface PtzState {
   presets: PtzSavedPreset[];
   tours: PtzTour[];
   running: PtzRunning | null;
+  /** Pozycja domowa ustawiona w panelu; null = środek zakresu (albo kamera trzyma ją sama). */
+  home?: PtzPosition | null;
   /** Tylko z API panelu (kamera z obrotem na współrzędne). */
   tracking?: PtzTracking;
   /** Białe światło kamery Sonoff (tryb noktowizji); brak = kamera go nie ma. */

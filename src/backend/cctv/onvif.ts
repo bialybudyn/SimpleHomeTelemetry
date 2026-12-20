@@ -349,6 +349,10 @@ export class OnvifPtz {
     await this.ptz(`<GotoHomePosition xmlns="${NS_PTZ}">{P}</GotoHomePosition>`);
   }
 
+  async setHome(): Promise<void> {
+    await this.ptz(`<SetHomePosition xmlns="${NS_PTZ}">{P}</SetHomePosition>`);
+  }
+
   async presets(): Promise<PtzPreset[]> {
     const x = await this.ptz(`<GetPresets xmlns="${NS_PTZ}">{P}</GetPresets>`);
     return xmlAll(x, 'Preset')

@@ -5,6 +5,8 @@ import { Icon } from '../../utils/icon';
 import { TOUR_RESUME_OPTIONS, TRACK_RETURN_OPTIONS, type PtzSavedPreset, type PtzState, type PtzTour, type PtzTracking, type TrackSensitivity } from '../../models/cctv-ptz.models';
 import { PtzPlanner } from './ptz-planner';
 import { Hint } from '../../utils/hint';
+import { Auth } from '../../services/auth';
+import { ConfirmDialog } from '../../services/confirm-dialog';
 
 type Dir = 'up' | 'down' | 'left' | 'right';
 
@@ -71,6 +73,19 @@ const POLL_MS = 3000;
           </button>
         }
       </div>
+
+      @if (!restricted()) {
+        <div class="flex flex-wrap items-center justify-center gap-1 text-[11px]">
+          <button type="button" (click)="setHome()" [disabled]="busy()" class="px-2 py-1 rounded-md border border-white/15 text-slate-200 hover:bg-white/10 flex items-center gap-1 cursor-pointer disabled:opacity-50" title="Obecny widok stanie się pozycją domową (przycisk ⌂, powroty po czujnikach i śledzeniu)">
+            <mat-icon class="text-sm !w-4 !h-4">push_pin</mat-icon>Ustaw tu pozycję domową
+          </button>
+          @if (state()?.home) {
+            <button type="button" (click)="clearHome()" [disabled]="busy()" class="px-2 py-1 rounded-md border border-white/15 text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer disabled:opacity-50" title="Pozycja domowa wraca na środek zakresu obrotu">
+              Przywróć środek
+            </button>
+          }
+        </div>
+      }
 
       @if (state(); as st) {
         @if (st.running; as run) {
@@ -381,6 +396,38 @@ export class PtzPad implements OnDestroy {
   private stopRepeat(): void {
     if (this.repeat) clearInterval(this.repeat);
     this.repeat = null;
+  }
+
+  private readonly auth = inject(Auth);
+  private readonly confirm = inject(ConfirmDialog);
+  readonly restricted = () => !!this.auth.user()?.access;
+
+  async setHome(): Promise<void> {
+    const ok = await this.confirm.ask({
+      title: 'Ustawić tu pozycję domową?',
+      message: 'Na ten widok kamera wróci po kliknięciu ⌂, po czujnikach z powrotem i po śledzeniu (gdy powrót to „pozycja domowa”).',
+      confirmLabel: 'Ustaw',
+      icon: 'push_pin',
+    });
+    if (ok) await this.homeRequest('POST');
+  }
+
+  async clearHome(): Promise<void> {
+    const ok = await this.confirm.ask({ title: 'Przywrócić pozycję domową na środek?', message: 'Kamera będzie wracać na środek zakresu obrotu.', confirmLabel: 'Przywróć' });
+    if (ok) await this.homeRequest('DELETE');
+  }
+
+  private async homeRequest(method: 'POST' | 'DELETE'): Promise<void> {
+    const id = this.cameraId();
+    this.busy.set(true);
+    try {
+      await firstValueFrom(this.http.request(method, this.url('/ptz/home'), method === 'POST' ? { body: {} } : {}));
+      await this.loadState(id, true);
+    } catch (err) {
+      this.showError(err);
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   home(): void {

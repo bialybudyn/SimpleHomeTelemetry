@@ -13,6 +13,7 @@ class FakeCam {
   move = async (p: number, t: number) => void this.log.push(`move ${p},${t}`);
   stop = async () => void this.log.push('stop');
   home = async () => void this.log.push('home');
+  setHome = async () => void this.log.push('sethome');
   presets = async () => this.camPresets;
   gotoPreset = async (tok: string) => void this.log.push(`goto ${tok}`);
   setPreset = async (name: string) => {
@@ -178,6 +179,36 @@ describe('PtzControl', () => {
     expect(cam2.log).toEqual([`abs ${a.pan},${a.tilt}`]);
     expect((await ctrl2.state('c1')).running?.tourId).toBe(tour.id);
     expect((await ctrl2.state('c1')).position).toEqual({ pan: a.pan, tilt: a.tilt });
+  });
+
+  it('pozycja domowa ustawiona w panelu: dom, powrót po śledzeniu, odbicie obrazu, przywrócenie środka', async () => {
+    const { cam, ctrl } = setup(SONOFF);
+    await expect(ctrl.setHome('c1')).rejects.toThrow('nie zna bieżącej pozycji');
+    await ctrl.home('c1');
+    await ctrl.move('c1', 1, 0);
+    await sleep(50);
+    await ctrl.stop('c1');
+    const pos = (await ctrl.state('c1')).position!;
+    expect((await ctrl.setHome('c1')).home).toEqual(pos);
+    await ctrl.aim('c1', { pan: -50, tilt: 10 });
+    await ctrl.home('c1');
+    expect(cam.log.at(-1)).toBe(`abs ${pos.pan},${pos.tilt}`);
+    await ctrl.aim('c1', { pan: -50, tilt: 10 });
+    await ctrl.aimPreset('c1', 'home');
+    expect(cam.log.at(-1)).toBe(`abs ${pos.pan},${pos.tilt}`);
+    ctrl.mirror('c1');
+    expect((await ctrl.state('c1')).home).toEqual({ pan: -pos.pan, tilt: -pos.tilt || 0 });
+    expect((await ctrl.clearHome('c1')).home).toBeNull();
+    await ctrl.home('c1');
+    expect(cam.log.at(-1)).toBe('abs 0,0');
+  });
+
+  it('kamera bez ruchu absolutnego: pozycja domowa zapisana w kamerze', async () => {
+    const { cam, ctrl } = setup(null);
+    await ctrl.setHome('c1');
+    expect(cam.log).toEqual(['sethome']);
+    await ctrl.home('c1');
+    expect(cam.log.at(-1)).toBe('home');
   });
 
   it('kamera bez ruchu absolutnego: ruch ciągły i pozycje zapisane w kamerze', async () => {

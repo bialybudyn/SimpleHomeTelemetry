@@ -240,6 +240,18 @@ export function cctvRouter(b: Backend): Router {
       return withTracking(id);
     }),
   );
+  // Pozycja domowa: zmiana konfiguracji — tylko konta bez ograniczeń
+  const homeRoute = (fn: (id: string) => Promise<unknown>, label: string): import('express').RequestHandler => (req, res, next) => {
+    if (req.account?.access) return void res.status(403).json({ success: false, message: 'To konto nie może zmieniać ustawień kamery.' });
+    return ptzRoute(async (id) => {
+      cctv.ptzClient(id);
+      const st = await fn(id);
+      b.registry.audit('control', AUDIT_DEVICE, `CCTV: „${camName(id)}” — ${label}`);
+      return st;
+    })(req, res, next);
+  };
+  r.post('/api/cctv/cameras/:id/ptz/home', homeRoute((id) => cctv.ptz.setHome(id), 'ustawiono pozycję domową'));
+  r.delete('/api/cctv/cameras/:id/ptz/home', homeRoute((id) => cctv.ptz.clearHome(id), 'pozycja domowa na środku zakresu'));
   r.post('/api/cctv/cameras/:id/ptz/presets', ptzRoute((id, req) => (cctv.ptzClient(id), cctv.ptz.savePreset(id, String(req.body?.name ?? '')))));
   r.put('/api/cctv/cameras/:id/ptz/presets/:pid', ptzRoute((id, req) => (cctv.ptzClient(id), cctv.ptz.renamePreset(id, String(req.params['pid']), String(req.body?.name ?? '')))));
   r.delete('/api/cctv/cameras/:id/ptz/presets/:pid', ptzRoute((id, req) => (cctv.ptzClient(id), cctv.ptz.removePreset(id, String(req.params['pid'])))));

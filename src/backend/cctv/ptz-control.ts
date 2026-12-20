@@ -33,6 +33,8 @@ interface Stored {
   running?: string | null;
   /** Ostatnia znana pozycja; po restarcie serwera nadal ważna, dopóki nikt nie ruszył kamery spoza panelu. */
   position?: PtzPosition | null;
+  /** Pozycja domowa ustawiona w panelu; brak = środek zakresu (0, 0). */
+  home?: PtzPosition | null;
 }
 
 export interface PtzTimings {
@@ -120,7 +122,7 @@ export class PtzControl {
 
   private stored(id: string): Stored {
     const s = this.all()[id];
-    return { presets: Array.isArray(s?.presets) ? s.presets : [], tours: Array.isArray(s?.tours) ? s.tours : [], running: s?.running ?? null, position: s?.position ?? null };
+    return { presets: Array.isArray(s?.presets) ? s.presets : [], tours: Array.isArray(s?.tours) ? s.tours : [], running: s?.running ?? null, position: s?.position ?? null, home: s?.home ?? null };
   }
 
   private write(id: string, patch: Partial<Stored>): void {
@@ -142,8 +144,9 @@ export class PtzControl {
   /** Obraz obrócony o 180°: zapisane pozycje mają przeciwny znak w obu osiach (to samo miejsce dla silnika). */
   mirror(id: string, pan = true, tilt = true): void {
     const s = this.stored(id);
-    if (!s.presets.some((p) => typeof p.pan === 'number' || typeof p.tilt === 'number')) return;
     const neg = (v: number | undefined, on: boolean) => (on && typeof v === 'number' ? -v : v);
+    if (s.home) this.write(id, { home: { pan: neg(s.home.pan, pan)!, tilt: neg(s.home.tilt, tilt)! } });
+    if (!s.presets.some((p) => typeof p.pan === 'number' || typeof p.tilt === 'number')) return;
     this.write(id, { presets: s.presets.map((p) => ({ ...p, pan: neg(p.pan, pan), tilt: neg(p.tilt, tilt) })) });
   }
 
@@ -215,6 +218,7 @@ export class PtzControl {
       presets: await this.presetsOf(id, range),
       tours: s.tours,
       running: this.runningInfo(id),
+      home: range ? (s.home ?? null) : null,
     };
   }
 
@@ -322,8 +326,32 @@ export class PtzControl {
     if (manual) this.manual(id);
     this.endStepping(id);
     const range = await this.range(id);
-    if (range) await this.goAbsolute(id, range, { pan: 0, tilt: 0 });
+    if (range) await this.goAbsolute(id, range, this.homeOf(id));
     else await this.call(id, (c) => c.home());
+  }
+
+  /** Punkt domowy kamery z obrotem na współrzędne: ustawiony w panelu albo środek zakresu. */
+  private homeOf(id: string): PtzPosition {
+    return this.stored(id).home ?? { pan: 0, tilt: 0 };
+  }
+
+  /** „Ustaw tu pozycję domową”: bieżący kierunek (panel) albo SetHomePosition w kamerze. */
+  async setHome(id: string): Promise<PtzState> {
+    const range = await this.range(id);
+    if (range) {
+      const pos = this.position(id);
+      if (!pos) throw new CctvValidationError('Panel nie zna bieżącej pozycji kamery. Kliknij środek krzyżaka (pozycja domowa) i ustaw widok krzyżakiem.');
+      this.write(id, { home: { pan: pos.pan, tilt: pos.tilt } });
+    } else {
+      await this.call(id, (c) => c.setHome());
+    }
+    return this.state(id);
+  }
+
+  /** Pozycja domowa z powrotem na środek zakresu (tylko kamery sterowane przez panel). */
+  async clearHome(id: string): Promise<PtzState> {
+    this.write(id, { home: null });
+    return this.state(id);
   }
 
   async gotoPreset(id: string, presetId: string, manual = true): Promise<void> {
@@ -436,7 +464,7 @@ export class PtzControl {
       const p = this.stored(id).presets.find((x) => x.id === presetId);
       if (p && p.pan !== undefined && p.tilt !== undefined) return this.aim(id, { pan: p.pan, tilt: p.tilt });
     }
-    return this.aim(id, { pan: 0, tilt: 0 });
+    return this.aim(id, this.homeOf(id));
   }
 
   // --- pozycje ---
