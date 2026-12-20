@@ -5,6 +5,7 @@ import type { SensorFeedKind } from '../../models/sensor-feed.models';
 import { SensorFeeds } from '../../services/sensor-feeds';
 import { Telemetry } from '../../services/telemetry';
 import { formatEuropeanDateTime } from '../../utils/date-format';
+import { Hint } from '../../utils/hint';
 
 /**
  * Wybór czujnika, którego odczyt panel przekazuje do urządzenia:
@@ -13,7 +14,7 @@ import { formatEuropeanDateTime } from '../../utils/date-format';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-sensor-feed-picker',
-  imports: [Icon],
+  imports: [Hint, Icon],
   template: `
     <div class="p-2.5 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5 text-xs">
       <div class="flex items-center gap-1.5 text-slate-300 font-semibold">
@@ -43,7 +44,7 @@ import { formatEuropeanDateTime } from '../../utils/date-format';
       @if (error()) {
         <div class="text-rose-300 text-[11px]">{{ error() }}</div>
       }
-      <div class="text-slate-500 text-[11px]">
+      <div appHint class="text-slate-500 text-[11px]">
         @if (kind() === 'trv') {
           Głowica mierzy temperaturę tuż przy gorącym kaloryferze i zamyka się za wcześnie. Panel przekazuje jej odczyt z czujnika w pokoju (od razu po zmianie i co 10 min). Gdy czujnik zamilknie na 1,5 h, głowica wraca do własnego pomiaru.
         } @else {

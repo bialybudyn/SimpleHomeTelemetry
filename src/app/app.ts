@@ -40,6 +40,7 @@ import { TvSection } from './components/tv-section/tv-section';
 import { AlarmBanner } from './components/alarm-banner/alarm-banner';
 import { AccountsManager } from './components/server-settings/accounts-manager';
 import { canUse, type AccessSection } from './models/access.models';
+import { Hint } from './utils/hint';
 
 /** Klucze podzakładek (typów) Pulpitu Zigbee. */
 type ZigbeeGroupKey = 'all' | 'climate' | 'sensor' | 'occupancy' | 'contact' | 'water_leak' | 'valve' | 'plug' | 'switch' | 'button' | 'other';
@@ -68,7 +69,7 @@ interface DashGroup {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-root',
-  imports: [
+  imports: [Hint, 
     Icon,
     VoiceControl,
     CdkDropList,

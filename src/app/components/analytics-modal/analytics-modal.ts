@@ -19,11 +19,12 @@ import { BUTTON_CLICK_CODES, BUTTON_CLICK_NAMES, Device, HistoryResponse, Histor
 import { Telemetry } from '../../services/telemetry';
 import { Chart, registerables } from 'chart.js';
 import { formatEuropeanDateTime, formatChartTimeLabel } from '../../utils/date-format';
+import { Hint } from '../../utils/hint';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-analytics-modal',
-  imports: [Icon],
+  imports: [Hint, Icon],
   template: `
     @if (device()) {
       <div class="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-150">
@@ -237,7 +238,7 @@ import { formatEuropeanDateTime, formatChartTimeLabel } from '../../utils/date-f
                     }
                   </div>
                 } @else {
-                  <div class="text-xs text-slate-500">
+                  <div appHint class="text-xs text-slate-500">
                     @if (longRange()) { Lista kliknięć jest dostępna dla zakresów do 7 dni. }
                     @else { W wybranym zakresie nie zapisano kliknięć. }
                     @if (device()?.last_action_at) { Ostatnie: {{ clickName(codeOf(device()!.last_action!)) }}, {{ formatPointTime(device()!.last_action_at!) }}. }
@@ -437,7 +438,7 @@ import { formatEuropeanDateTime, formatChartTimeLabel } from '../../utils/date-f
                   <div class="flex flex-col items-center justify-center h-[280px] text-center p-6 border border-dashed border-slate-800/80 rounded-xl">
                     <mat-icon class="text-4xl text-slate-600 mb-2">event_busy</mat-icon>
                     <p class="text-sm font-semibold text-slate-300">Brak zarejestrowanych zdarzeń</p>
-                    <p class="text-xs text-slate-500 max-w-sm mt-1">
+                    <p appHint class="text-xs text-slate-500 max-w-sm mt-1">
                       W wybranym przedziale czasu ({{ activeRange() }}) czujnik nie zarejestrował zmian stanu. Aplikacja nie generuje sztucznych zdarzeń.
                     </p>
                   </div>
@@ -619,7 +620,7 @@ import { formatEuropeanDateTime, formatChartTimeLabel } from '../../utils/date-f
                   <div class="flex flex-col items-center justify-center h-[320px] text-center p-6 border border-dashed border-slate-800/80 rounded-xl">
                     <mat-icon class="text-4xl text-slate-600 mb-2">signal_wifi_bad</mat-icon>
                     <p class="text-sm font-semibold text-slate-300">brak danych</p>
-                    <p class="text-xs text-slate-500 max-w-sm mt-1">
+                    <p appHint class="text-xs text-slate-500 max-w-sm mt-1">
                       Brak odnotowanych próbek w bazie SQLite dla wybranego zakresu czasu ({{ activeRange() }}). Dane nie są sztucznie syntetyzowane.
                     </p>
                   </div>

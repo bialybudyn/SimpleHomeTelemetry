@@ -271,6 +271,7 @@ function homeSchedule(p: HeatingController['presets']): HeatingSchedulePoint[][]
   styles: [
     `.lbl { display:block; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:#94a3b8; margin-bottom:.35rem; }
      .hint { display:block; font-size:11px; color:#64748b; margin-top:.25rem; line-height:1.35; font-weight:400; }
+     .hint.hint-clamp:not(.hint-open) { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:1; overflow:hidden; }
      .field { width:100%; background:#020617; border:1px solid #334155; border-radius:.6rem; padding:.45rem .6rem; color:#e2e8f0; font-size:.85rem; }
      .field:focus { outline:none; border-color:#f97316; }
      .opt { width:100%; display:flex; align-items:center; gap:.6rem; padding:.6rem .75rem; border-radius:.8rem; background:#0f172a; border:1px solid #1e293b; color:#cbd5e1; font-size:13px; cursor:pointer; }

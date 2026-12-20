@@ -4,6 +4,7 @@ import { firstValueFrom, type Observable } from 'rxjs';
 import { Icon } from '../../utils/icon';
 import { TOUR_RESUME_OPTIONS, TRACK_RETURN_OPTIONS, type PtzSavedPreset, type PtzState, type PtzTour, type PtzTracking, type TrackSensitivity } from '../../models/cctv-ptz.models';
 import { PtzPlanner } from './ptz-planner';
+import { Hint } from '../../utils/hint';
 
 type Dir = 'up' | 'down' | 'left' | 'right';
 
@@ -29,7 +30,7 @@ const POLL_MS = 3000;
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-ptz-pad',
-  imports: [Icon, PtzPlanner],
+  imports: [Hint, Icon, PtzPlanner],
   template: `
     <div class="flex flex-col items-center gap-2 select-none" (click)="$event.stopPropagation()">
       <div class="relative w-36 h-36 rounded-full bg-black/55 border border-white/15 backdrop-blur-sm touch-none" role="group" aria-label="Obrót kamery">
@@ -170,7 +171,7 @@ const POLL_MS = 3000;
                     </select>
                   </label>
                 }
-                <div class="text-[10px] text-slate-500">Kamera obraca się za każdym ruchem — także za psem. Ręczne sterowanie wstrzymuje śledzenie; śledzenie wstrzymuje trasę.</div>
+                <div appHint class="text-[10px] text-slate-500">Kamera obraca się za każdym ruchem — także za psem. Ręczne sterowanie wstrzymuje śledzenie; śledzenie wstrzymuje trasę.</div>
                 }
               </div>
             }

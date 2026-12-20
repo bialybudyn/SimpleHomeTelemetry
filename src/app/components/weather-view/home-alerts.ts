@@ -5,6 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import { Icon } from '../../utils/icon';
 import { StormSettingsPanel } from './storm-settings';
 import type { PowiatInfo, WeatherAlert, WeatherAlertSettings, WeatherAlertsInfo } from '../../models/weather-alerts.models';
+import { Hint } from '../../utils/hint';
 
 /**
  * Ostrzeżenia IMGW dla powiatu domu: burze, upał, mróz, silny wiatr, intensywne opady…
@@ -13,7 +14,7 @@ import type { PowiatInfo, WeatherAlert, WeatherAlertSettings, WeatherAlertsInfo 
 @Component({
   selector: 'app-home-alerts',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, StormSettingsPanel],
+  imports: [Hint, Icon, StormSettingsPanel],
   template: `
     <section class="rounded-2xl border p-4 space-y-3 text-sm"
       [class]="topLevel() >= 3 ? 'border-rose-600/80 bg-rose-950/40' : topLevel() === 2 ? 'border-orange-600/70 bg-orange-950/30' : topLevel() === 1 ? 'border-amber-600/60 bg-amber-950/25' : 'border-slate-800 bg-slate-900/40'">
@@ -101,7 +102,7 @@ import type { PowiatInfo, WeatherAlert, WeatherAlertSettings, WeatherAlertsInfo 
                 </select>
               }
             </div>
-            <p class="text-[11px] text-slate-500">Panel sprawdza IMGW co 10 minut. Na telewizorze mówi każde nowe ostrzeżenie raz, na telewizorach i z głosem z Automatyzacje → Komunikaty głosowe; w ciszy nocnej tylko ostrzeżenia 3 stopnia. Własne reakcje (np. komunikat tylko o burzach) dodasz w Automatyzacjach: wyzwalacz „Ostrzeżenie IMGW”.</p>
+            <p appHint class="text-[11px] text-slate-500">Panel sprawdza IMGW co 10 minut. Na telewizorze mówi każde nowe ostrzeżenie raz, na telewizorach i z głosem z Automatyzacje → Komunikaty głosowe; w ciszy nocnej tylko ostrzeżenia 3 stopnia. Własne reakcje (np. komunikat tylko o burzach) dodasz w Automatyzacjach: wyzwalacz „Ostrzeżenie IMGW”.</p>
           </div>
         }
         @if (msg()) { <p class="text-[11px]" [class]="msgErr() ? 'text-rose-300' : 'text-emerald-300'">{{ msg() }}</p> }

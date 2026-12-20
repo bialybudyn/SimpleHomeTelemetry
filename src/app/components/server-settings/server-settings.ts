@@ -59,9 +59,6 @@ interface SubTabItem {
           <h2 class="text-2xl font-bold text-white tracking-tight">
             Ustawienia Serwera & Konfiguracja Usług Systemowych
           </h2>
-          <p class="text-xs text-slate-400">
-            Zarządzanie urządzeniami, powiadomieniami, kopią zapasową i aktualizacją panelu.
-          </p>
         </div>
 
       </div>

@@ -25,6 +25,7 @@ import type {
   InverterStatus,
   TouSlot,
 } from '../../models/inverter.models';
+import { Hint } from '../../utils/hint';
 
 interface InverterState {
   status: InverterStatus;
@@ -67,7 +68,7 @@ const COLORS = {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-inverter-view',
-  imports: [Icon],
+  imports: [Hint, Icon],
   template: `
     <div class="space-y-6">
       <!-- Nagłówek -->
@@ -219,7 +220,7 @@ const COLORS = {
               <div class="absolute inset-0 flex items-center justify-center text-xs text-slate-500">Brak zapisanych odczytów w tym zakresie.</div>
             }
           </div>
-          <p class="text-[11px] text-slate-500 mt-2">
+          <p appHint class="text-[11px] text-slate-500 mt-2">
             Średnie z {{ bucketLabel() }}. Sieć: dodatnia = pobór, ujemna = oddawanie. Bateria: dodatnia = rozładowanie, ujemna = ładowanie. Historia jest przechowywana przez rok.
           </p>
         </div>
@@ -256,7 +257,7 @@ const COLORS = {
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div class="text-sm font-semibold text-white flex items-center gap-2"><mat-icon class="text-sm !w-4 !h-4 text-amber-400">tune</mat-icon> Sterowanie falownikiem</div>
-                <p class="text-[11px] text-slate-400 mt-1 max-w-2xl">
+                <p appHint class="text-[11px] text-slate-400 mt-1 max-w-2xl">
                   Zmiany trafiają bezpośrednio do rejestrów falownika (Modbus, bez hasła). Panel zapisuje tylko zmienione pola, w dozwolonych zakresach,
                   a potem odczytuje je z powrotem i zapisuje w dzienniku zdarzeń. Ustawienia baterii (napięcia, typ, progi wyłączenia) są tylko do odczytu.
                 </p>
@@ -368,7 +369,7 @@ const COLORS = {
         <!-- Połączenie -->
         <div class="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
           <div class="text-sm font-semibold text-white flex items-center gap-2"><mat-icon class="text-sm !w-4 !h-4 text-slate-400">settings_ethernet</mat-icon> Połączenie z loggerem</div>
-          <p class="text-[11px] text-slate-400">
+          <p appHint class="text-[11px] text-slate-400">
             Logger dostaje adres z DHCP. Gdy przestanie odpowiadać, panel sam przeszukuje podsieć (port {{ s.config.port }}) i rozpoznaje go po numerze seryjnym —
             adres poniżej zaktualizuje się automatycznie. Rezerwacja DHCP na routerze i tak jest wygodniejsza.
           </p>

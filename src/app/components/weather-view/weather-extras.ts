@@ -263,10 +263,11 @@ function radarPixel(lat: number, lon: number): { x: number; y: number } {
 
 /** Prognoza, radar, normy klimatyczne i mapa stacji dla miejscowości wybranej w zakładce pogody. */
 import type { StormMapData } from '../../models/storm.models';
+import { Hint } from '../../utils/hint';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-weather-extras',
-  imports: [Icon, CollapsibleSection],
+  imports: [Hint, Icon, CollapsibleSection],
   template: `
     <!-- display: contents — sekcje są elementami flex-kolumny zakładki, więc mapa może stanąć na górze (order) -->
     <div class="contents">
@@ -302,7 +303,7 @@ import type { StormMapData } from '../../models/storm.models';
                   </div>
                 }
               </div>
-              <p class="text-[11px] text-slate-500">
+              <p appHint class="text-[11px] text-slate-500">
                 Przebieg modelu {{ runLabel(f.forecast.run) }} UTC · punkt: {{ f.coords?.source }}
                 @if (f.forecast.approxKm !== null) {
                   <span class="text-amber-300">(na razie z punktu oddalonego o {{ f.forecast.approxKm }} km — dokładna prognoza dla tego miejsca pobiera się w tle)</span>
@@ -389,7 +390,7 @@ import type { StormMapData } from '../../models/storm.models';
                       <div class="text-emerald-300 font-bold">brak opadu w promieniu 150 km</div>
                     }
                   </div>
-                  <p class="text-[11px] text-slate-500">
+                  <p appHint class="text-[11px] text-slate-500">
                     Natężenie oszacowane z odbiciowości radarowej (wzór Marshalla–Palmera) — przy śniegu i mżawce bywa niedokładne.
                     Kompozyt aktualizowany co 5 min.
                   </p>
@@ -449,7 +450,7 @@ import type { StormMapData } from '../../models/storm.models';
                   </tbody>
                 </table>
               </div>
-              <p class="text-[11px] text-slate-500">
+              <p appHint class="text-[11px] text-slate-500">
                 Stacja {{ st.name }}{{ c.distanceKm ? ' (' + c.distanceKm + ' km od miejsca)' : '' }} · norma = średnia z lat 1991–2020 (standard WMO) · rekordy z lat {{ st.firstYear }}–{{ st.lastYear }} · archiwum IMGW-PIB.
               </p>
             </div>
@@ -512,7 +513,7 @@ import type { StormMapData } from '../../models/storm.models';
               {{ europeView() ? 'Widok: Europa / świat' : 'Widok: Polska' }}@if (layersUpdated(); as upd) {<span class="text-slate-400 font-normal">· dane {{ upd }}</span>}
             </div>
           </div>
-          <div class="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-400">
+          <div appHint class="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-400">
             <span class="flex items-center gap-1"><mat-icon class="text-xs !w-3.5 !h-3.5 text-teal-400">touch_app</mat-icon>kliknij mapę: dane punktu</span>
             @if (showIsobars()) {
               <span class="flex items-center gap-1"><span class="w-4 border-t-2 border-indigo-200"></span>izobary co 4 hPa,
@@ -532,13 +533,13 @@ import type { StormMapData } from '../../models/storm.models';
             <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-fuchsia-500 border border-white"></span>wybrana miejscowość</span>
           </div>
           @if (stormInfo(); as si) {
-            <div class="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
+            <div appHint class="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
               <mat-icon class="text-xs !w-3.5 !h-3.5 text-yellow-300">bolt</mat-icon>{{ si }}
               <span class="text-slate-500">— nad Polską: wyładowania PERUN i żółte kontury komórek burzowych; nad Europą: bieżące wyładowania z satelity MTG (EUMETSAT) — kolorowe plamy to błyski z ostatnich 30 s, czerwone jądra to najwięcej błysków, obraz co 5 min; czerwone kontury: rozwijające się komórki burzowe; przerywany okrąg: promień alarmu burzowego</span>
             </div>
           }
           @if (showClouds()) {
-            <div class="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
+            <div appHint class="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
               <mat-icon class="text-xs !w-3.5 !h-3.5 text-slate-200">cloud</mat-icon>Chmury z satelity MTG (podczerwień, co 10 min) — długie pasma chmur to fronty atmosferyczne, białe kłęby to chmury burzowe.
             </div>
           }

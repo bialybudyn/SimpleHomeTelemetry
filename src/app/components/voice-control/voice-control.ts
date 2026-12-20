@@ -9,6 +9,7 @@ import { WakeListener } from '../../services/wake-listener';
 import { Telemetry } from '../../services/telemetry';
 import { normalizeSearch } from '../../services/device-search';
 import type { Device } from '../../models/telemetry.models';
+import { Hint } from '../../utils/hint';
 
 interface VoiceResponse {
   success: boolean;
@@ -63,7 +64,7 @@ const ROOM_WORDS = [
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-voice-control',
-  imports: [Icon],
+  imports: [Hint, Icon],
   template: `
     <!-- Przycisk mikrofonu -->
     <button
@@ -150,7 +151,7 @@ const ROOM_WORDS = [
                   {{ wake.state() === 'listening' ? 'Słucham — powiedz „hej dom”, a potem polecenie.' : wake.state() === 'starting' ? 'Uruchamiam…' : '' }}{{ wake.message() ?? '' }}
                 </div>
               }
-              <p class="text-[11px] text-slate-500">Działa, dopóki panel jest otwarty i widoczny — w telefonie aplikacja w tle albo przy zgaszonym ekranie nie ma dostępu do mikrofonu. Dźwięk rozpoznaje serwer w domu, nic nie jest nagrywane.</p>
+              <p appHint class="text-[11px] text-slate-500">Działa, dopóki panel jest otwarty i widoczny — w telefonie aplikacja w tle albo przy zgaszonym ekranie nie ma dostępu do mikrofonu. Dźwięk rozpoznaje serwer w domu, nic nie jest nagrywane.</p>
             </div>
 
             <details class="text-xs text-slate-400">
@@ -165,7 +166,7 @@ const ROOM_WORDS = [
           </div>
         } @else if (tab() === 'camera') {
           <div class="p-4 space-y-3 overflow-y-auto text-sm">
-            <p class="text-xs text-slate-400">Powiedz <b class="text-slate-200">„hej dom”</b> przy kamerze z mikrofonem, a potem polecenie — jednym tchem („hej dom, zgaś światło w salonie”) albo po chwili. Dźwięk rozpoznaje serwer; nic nie jest nagrywane ani wysyłane poza dom.</p>
+            <p appHint class="text-xs text-slate-400">Powiedz <b class="text-slate-200">„hej dom”</b> przy kamerze z mikrofonem, a potem polecenie — jednym tchem („hej dom, zgaś światło w salonie”) albo po chwili. Dźwięk rozpoznaje serwer; nic nie jest nagrywane ani wysyłane poza dom.</p>
             @if (cam(); as c) {
               <div class="flex items-start gap-2 rounded-lg px-3 py-2 border"
                 [class]="c.status.state === 'listening' ? 'border-emerald-700/60 bg-emerald-950/40 text-emerald-200' : c.status.state === 'error' ? 'border-rose-700/60 bg-rose-950/40 text-rose-200' : 'border-slate-700 bg-slate-950/60 text-slate-300'">
@@ -241,7 +242,7 @@ const ROOM_WORDS = [
                   }
                 </div>
               }
-              <p class="text-[11px] text-slate-500">Głosem nie przełączam przekaźników na szynie DIN ani pieca (tylko boost). Gdy obie kamery usłyszą to samo polecenie, wykonuję je raz. Jeśli kamera jest przy drzwiach lub na zewnątrz, pamiętaj, że polecenie może wydać każdy, kogo słyszy.</p>
+              <p appHint class="text-[11px] text-slate-500">Głosem nie przełączam przekaźników na szynie DIN ani pieca (tylko boost). Gdy obie kamery usłyszą to samo polecenie, wykonuję je raz. Jeśli kamera jest przy drzwiach lub na zewnątrz, pamiętaj, że polecenie może wydać każdy, kogo słyszy.</p>
             } @else {
               <p class="text-xs text-slate-500">Wczytuję…</p>
             }

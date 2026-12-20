@@ -6,6 +6,7 @@ import { ConfirmDialog } from '../../services/confirm-dialog';
 import { formatEuropeanDateTime } from '../../utils/date-format';
 import { Rooms } from '../../services/rooms';
 import { ACCESS_SECTIONS, ACCESS_SECTION_LABELS, type AccessSection, type AccountAccess } from '../../models/access.models';
+import { Hint } from '../../utils/hint';
 
 /** Rola w formularzu: użytkownik z ograniczeniem to osobna pozycja („wybrane pomieszczenia”). */
 type NewRole = AccountRole | 'restricted';
@@ -14,7 +15,7 @@ type NewRole = AccountRole | 'restricted';
 @Component({
   selector: 'app-accounts-manager',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon],
+  imports: [Hint, Icon],
   styles: [
     `
       .inp {
@@ -203,7 +204,7 @@ type NewRole = AccountRole | 'restricted';
                             }
                           </div>
                         </div>
-                        <p class="text-[10px] text-slate-500 leading-relaxed">
+                        <p appHint class="text-[10px] text-slate-500 leading-relaxed">
                           Konto nie zobaczy automatyzacji, ustawień, sterowania głosem ani urządzeń bez przypisanego pomieszczenia. Może włączać i wyłączać
                           swoje urządzenia, ale nie zmieni ich nazwy, pomieszczenia ani alarmów.
                         </p>

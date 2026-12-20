@@ -4,6 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
 import { FIREPLACE_HOURS, FIREPLACE_MAX_HOURS, FIREPLACE_OFF, type FireplaceMode } from '../../models/heating.models';
+import { Hint } from '../../utils/hint';
 
 /**
  * „Kominek”: gdy pali się w kominku z wężownicą, wszystkie termostaty dostają jedną temperaturę
@@ -12,7 +13,7 @@ import { FIREPLACE_HOURS, FIREPLACE_MAX_HOURS, FIREPLACE_OFF, type FireplaceMode
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-fireplace-panel',
-  imports: [Icon],
+  imports: [Hint, Icon],
   template: `
     <div class="rounded-2xl border p-3 space-y-3" [class]="state().active ? 'bg-amber-950/40 border-amber-700/70' : 'bg-slate-950/60 border-slate-800'">
       <div class="flex items-start gap-3">
@@ -30,7 +31,7 @@ import { FIREPLACE_HOURS, FIREPLACE_MAX_HOURS, FIREPLACE_OFF, type FireplaceMode
               · {{ state().pauseBoiler ? 'piec gazowy wstrzymany' : 'piec gazowy działa normalnie' }}
             </div>
           } @else {
-            <div class="text-[11px] text-slate-400">
+            <div appHint class="text-[11px] text-slate-400">
               Gdy kominek z wężownicą grzeje wodę: wszystkie termostaty ({{ thermostatCount() }}) ustawią się na jedną temperaturę na wybrany czas, potem wrócą do swoich nastaw.
             </div>
           }

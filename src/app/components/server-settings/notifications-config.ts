@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, inject, OnInit, signal } from '@ang
 import { HttpClient } from '@angular/common/http';
 import { Icon } from '../../utils/icon';
 import { PushClient } from '../../services/push';
+import { Hint } from '../../utils/hint';
 
 interface NotificationConfig {
   email_enabled: boolean;
@@ -19,7 +20,7 @@ interface NotificationConfig {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-notifications-config',
-  imports: [Icon],
+  imports: [Hint, Icon],
   template: `
     <div class="space-y-6">
       <div class="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
@@ -29,7 +30,7 @@ interface NotificationConfig {
           </div>
           <div>
             <h3 class="text-lg font-bold text-white">Centrum Powiadomień i Alertów</h3>
-            <p class="text-xs text-slate-400">Skonfiguruj integrację z serwerem pocztowym SMTP oraz botem komunikatora Telegram, aby otrzymywać alarmy bezpośrednio na telefon.</p>
+            <p appHint class="text-xs text-slate-400">Skonfiguruj integrację z serwerem pocztowym SMTP oraz botem komunikatora Telegram, aby otrzymywać alarmy bezpośrednio na telefon.</p>
           </div>
         </div>
 
@@ -39,7 +40,7 @@ interface NotificationConfig {
             <mat-icon class="text-fuchsia-400">notifications_active</mat-icon>
             <span class="font-bold text-white">Powiadomienia push na tym urządzeniu</span>
           </div>
-          <p class="text-xs text-slate-400">Alarmy (krytyczne i ostrzeżenia) przychodzą na ten telefon jako powiadomienie systemowe z wibracją — także gdy apka jest zamknięta. Wymaga zainstalowania panelu jako aplikacji (PWA) i zgody na powiadomienia. Niestandardowego, zapętlonego dźwięku alarmu nie da się wymusić — głośny dźwięk ustaw w Androidzie dla kanału powiadomień tej apki.</p>
+          <p appHint class="text-xs text-slate-400">Alarmy (krytyczne i ostrzeżenia) przychodzą na ten telefon jako powiadomienie systemowe z wibracją — także gdy apka jest zamknięta. Wymaga zainstalowania panelu jako aplikacji (PWA) i zgody na powiadomienia. Niestandardowego, zapętlonego dźwięku alarmu nie da się wymusić — głośny dźwięk ustaw w Androidzie dla kanału powiadomień tej apki.</p>
           @if (!push.supported()) {
             <div class="text-xs text-amber-400">To urządzenie/przeglądarka nie wspiera powiadomień push (albo panel nie działa jako bezpieczny PWA).</div>
           } @else {

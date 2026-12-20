@@ -4,6 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { Icon } from '../../utils/icon';
 import type { Automation, AutomationAction, AutomationTrigger } from '../../models/automation.models';
 import { PTZ_MANUAL_PAUSE_SEC, PTZ_OP_LABELS, type PtzActionOp, type PtzState, type PtzTour, type PtzTourStep } from '../../models/cctv-ptz.models';
+import { Hint } from '../../utils/hint';
 
 type PtzAction = Extract<AutomationAction, { kind: 'cctv_ptz' }>;
 
@@ -34,7 +35,7 @@ const DAYS = [
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-ptz-planner',
-  imports: [Icon],
+  imports: [Hint, Icon],
   template: `
     <div class="fixed inset-0 z-[70] bg-black/75 flex items-center justify-center p-3" (click)="close()" (pointerdown)="$event.stopPropagation()">
       <div class="w-full max-w-2xl max-h-[92vh] overflow-hidden flex flex-col rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl text-slate-200"
@@ -91,7 +92,7 @@ const DAYS = [
                     <mat-icon class="text-sm !w-4 !h-4">add</mat-icon>Dodaj pozycję
                   </button>
                 </div>
-                <div class="text-[11px] text-slate-500">
+                <div appHint class="text-[11px] text-slate-500">
                   Postój liczy się od dojazdu kamery. Ruszenie kamery z panelu wstrzymuje trasę na {{ pauseMin }} min, potem jedzie dalej.
                 </div>
                 <div class="flex justify-end gap-2">
@@ -128,7 +129,7 @@ const DAYS = [
               }
             </div>
           } @else {
-            <p class="text-xs text-slate-400">
+            <p appHint class="text-xs text-slate-400">
               O wybranej godzinie (albo o wschodzie / zachodzie słońca) kamera obraca się na pozycję albo zaczyna lub kończy trasę.
               Np. „7:00 w dni robocze — uruchom trasę Obchód” i „22:00 — obróć na Brama”. Wpisy widać też w zakładce Automatyzacje.
             </p>

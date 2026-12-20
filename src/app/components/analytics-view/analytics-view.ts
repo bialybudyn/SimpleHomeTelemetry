@@ -18,6 +18,7 @@ import { Chart, ChartDataset, registerables } from 'chart.js';
 import { forkJoin, of } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import { formatEuropeanDateTime, formatChartTimeLabel } from '../../utils/date-format';
+import { Hint } from '../../utils/hint';
 
 export interface DeviceHistoryData {
   device: Device;
@@ -43,7 +44,7 @@ const SELECTION_KEY = 'analytics.selectedSensors';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-analytics-view',
-  imports: [Icon],
+  imports: [Hint, Icon],
   template: `
     <div class="space-y-6">
       <!-- Pasek nagłówka sekcji analityki -->
@@ -56,7 +57,7 @@ const SELECTION_KEY = 'analytics.selectedSensors';
           <h2 class="text-xl font-bold text-white tracking-tight">
             {{ hasBinarySensors() ? 'Chronologiczny dziennik zdarzeń sensorów (detekcja, otwarcie, zalanie)' : 'Wielozakresowa analityka trendów środowiskowych' }}
           </h2>
-          <p class="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
+          <p appHint class="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
             @if (hasBinarySensors()) {
               Zunifikowany, chronologiczny rejestr zdarzeń z wielu wybranych czujników (ruch, kontaktrony, zalanie) z precyzyjnym timestampem. Brak syntetycznych danych.
             } @else {
@@ -251,7 +252,7 @@ const SELECTION_KEY = 'analytics.selectedSensors';
               </span>
             </div>
             <div class="flex items-center gap-3 text-xs font-mono text-slate-400">
-              <span>Zdarzenia uporządkowane chronologicznie (od najnowszych) z timestampem</span>
+              <span>Od najnowszych</span>
             </div>
           </div>
 
@@ -340,7 +341,7 @@ const SELECTION_KEY = 'analytics.selectedSensors';
               <div class="flex flex-col items-center justify-center h-[340px] text-center p-6 border border-dashed border-slate-800/80 rounded-xl">
                 <mat-icon class="text-4xl text-slate-600 mb-2">event_busy</mat-icon>
                 <p class="text-sm font-semibold text-slate-300">Brak zarejestrowanych zdarzeń</p>
-                <p class="text-xs text-slate-500 max-w-sm mt-1">
+                <p appHint class="text-xs text-slate-500 max-w-sm mt-1">
                   W wybranym przedziale czasu ({{ activeRangeLabel() }}) żaden z wybranych czujników binarnych nie zarejestrował zmian stanu. Aplikacja nie generuje sztucznych zdarzeń.
                 </p>
               </div>
@@ -384,7 +385,7 @@ const SELECTION_KEY = 'analytics.selectedSensors';
               <div class="flex flex-col items-center justify-center h-[360px] text-center p-6 border border-dashed border-slate-800/80 rounded-xl">
                 <mat-icon class="text-4xl text-slate-600 mb-2">signal_wifi_bad</mat-icon>
                 <p class="text-sm font-semibold text-slate-300">Brak próbek pomiarowych</p>
-                <p class="text-xs text-slate-500 max-w-sm mt-1">
+                <p appHint class="text-xs text-slate-500 max-w-sm mt-1">
                   Brak odnotowanych próbek w bazie SQLite dla wybranego zakresu czasu ({{ activeRangeLabel() }}). Aplikacja nie syntetyzuje sztucznych danych.
                 </p>
               </div>
@@ -398,7 +399,7 @@ const SELECTION_KEY = 'analytics.selectedSensors';
         <div class="p-12 rounded-2xl bg-slate-900 border border-dashed border-slate-800 text-center">
           <mat-icon class="text-5xl text-slate-600 mb-3">touch_app</mat-icon>
           <h3 class="text-base font-bold text-slate-200">Wybierz co najmniej jeden czujnik z listy powyżej</h3>
-          <p class="text-xs text-slate-500 max-w-md mx-auto mt-1">
+          <p appHint class="text-xs text-slate-500 max-w-md mx-auto mt-1">
             Możesz zaznaczyć wiele czujników ruchu, drzwi i zalania, aby przeglądać ich chronologiczną oś zdarzeń, lub czujniki temperatury do porównania na wykresie.
           </p>
           <div class="mt-4">

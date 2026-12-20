@@ -23,6 +23,7 @@ import { HeatingModal } from '../heating-modal/heating-modal';
 import { CctvCameras } from '../../services/cctv-cameras';
 import { PTZ_OP_LABELS, type PtzActionOp, type PtzState } from '../../models/cctv-ptz.models';
 import { SwitchLinkModal } from '../switch-link-modal/switch-link-modal';
+import { Hint } from '../../utils/hint';
 
 const OPS: { v: AutomationOp; label: string }[] = [
   { v: '<', label: '<' },
@@ -83,13 +84,12 @@ function newDraft(): Automation {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-automations-view',
-  imports: [Icon, HeatingModal, SwitchLinkModal, AnnouncePanel],
+  imports: [Hint, Icon, HeatingModal, SwitchLinkModal, AnnouncePanel],
   template: `
     <div class="max-w-5xl mx-auto space-y-4">
       <div class="flex items-center justify-between gap-3">
         <div>
           <h2 class="text-lg font-bold text-white flex items-center gap-2"><mat-icon class="text-fuchsia-400">auto_mode</mat-icon>Automatyzacje</h2>
-          <p class="text-xs text-slate-400">Reguły: wyzwalacz → warunki (AND/OR) → akcje. Działają obok alarmów, nie zastępują ich.</p>
         </div>
         <div class="flex flex-wrap gap-2 justify-end">
           <button (click)="openHeating(null)" class="px-3 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-sm font-bold flex items-center gap-1.5 cursor-pointer" title="Piec: regulator z harmonogramem i tryb Kominek">
@@ -281,7 +281,7 @@ function newDraft(): Automation {
                       }
                     </div>
                     @if (!motionSensors().length) { <div class="text-[11px] text-amber-300">Brak sparowanych czujników ruchu ani otwarcia.</div> }
-                    <div class="text-[11px] text-slate-500">Działa, gdy którykolwiek z zaznaczonych czujników wykryje ruch (z „brak ruchu” na „ruch”) albo otwarcie (z „zamknięte” na „otwarte”).</div>
+                    <div appHint class="text-[11px] text-slate-500">Działa, gdy którykolwiek z zaznaczonych czujników wykryje ruch (z „brak ruchu” na „ruch”) albo otwarcie (z „zamknięte” na „otwarte”).</div>
                   </div>
                 }
                 @case ('button') {
@@ -300,7 +300,7 @@ function newDraft(): Automation {
                       </div>
                     }
                     @if (!buttons().length) { <div class="text-[11px] text-amber-300">Brak sparowanych przycisków.</div> }
-                    <div class="text-[11px] text-slate-500">Każde kliknięcie tego rodzaju uruchamia automatyzację. Dla innego rodzaju kliknięcia dodaj osobną automatyzację.</div>
+                    <div appHint class="text-[11px] text-slate-500">Każde kliknięcie tego rodzaju uruchamia automatyzację. Dla innego rodzaju kliknięcia dodaj osobną automatyzację.</div>
                   </div>
                 }
                 @case ('device_state') {

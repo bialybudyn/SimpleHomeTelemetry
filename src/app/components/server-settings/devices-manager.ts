@@ -8,6 +8,7 @@ import {
 import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
 import { Device } from '../../models/telemetry.models';
+import { Hint } from '../../utils/hint';
 
 type FilterCategory = 'all' | 'active' | 'disconnected' | 'deleted';
 type SortField = 'added_at' | 'last_seen' | 'name' | 'ieee' | 'category';
@@ -16,7 +17,7 @@ type SortDirection = 'asc' | 'desc';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-devices-manager',
-  imports: [Icon],
+  imports: [Hint, Icon],
   template: `
     <div class="space-y-6">
       <!-- Nagłówek i Statystyki Urządzeń -->
@@ -29,7 +30,7 @@ type SortDirection = 'asc' | 'desc';
           <h3 class="text-xl font-bold text-white tracking-tight">
             Centrum Zarządzania Urządzeniami (Zigbee & Wi-Fi)
           </h3>
-          <p class="text-xs text-slate-400 mt-1 max-w-2xl">
+          <p appHint class="text-xs text-slate-400 mt-1 max-w-2xl">
             Pełny rejestr urządzeń podzielony na 3 kategorie: <strong class="text-emerald-400">Aktywne</strong>, <strong class="text-amber-400">Niepołączone</strong> oraz <strong class="text-rose-400">Usunięte z pulpitu</strong>. Wszystkie operacje są natychmiast rejestrowane w logach backendu.
           </p>
         </div>
@@ -652,7 +653,7 @@ type SortDirection = 'asc' | 'desc';
               </button>
             </div>
 
-            <p class="text-xs text-slate-400">
+            <p appHint class="text-xs text-slate-400">
               Wszystkie akcje usunięcia z pulpitu, przywrócenia, trwałego kasowania oraz ponownego dołączenia urządzeń są rejestrowane na serwerze z dokładnym znacznikiem czasu.
             </p>
 

@@ -5,6 +5,7 @@ import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
 import type { SnapshotEntry } from '../../models/cctv-recording.models';
 import { format24hTime, formatEuropeanDate } from '../../utils/date-format';
+import { Hint } from '../../utils/hint';
 
 const KIND_LABELS: Record<SnapshotEntry['kind'], string> = { motion: 'czujnik', person: 'osoba', automation: 'automatyzacja', alarm: 'alarm' };
 
@@ -15,7 +16,7 @@ const KIND_LABELS: Record<SnapshotEntry['kind'], string> = { motion: 'czujnik', 
 @Component({
   selector: 'app-snapshot-gallery',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon],
+  imports: [Hint, Icon],
   template: `
     <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
       <div class="flex flex-wrap items-center gap-2">
@@ -40,7 +41,7 @@ const KIND_LABELS: Record<SnapshotEntry['kind'], string> = { motion: 'czujnik', 
         <div class="text-xs text-rose-300">{{ e }}</div>
       }
       @if (!filtered().length && !loading()) {
-        <div class="text-xs text-slate-500 py-6 text-center">
+        <div appHint class="text-xs text-slate-500 py-6 text-center">
           Brak zdjęć z ostatnich 48 h. Zdjęcia robią się, gdy czujnik ruchu lub otwarcia z przypisaną kamerą zadziała, gdy kamera wykryje osobę albo gdy automatyzacja obróci kamerę ze zdjęciem po dojechaniu.
         </div>
       }

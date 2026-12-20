@@ -6,12 +6,13 @@ import { ALARM_DEFAULTS, ALARM_PHOTO_BURST as BURST_FRAMES, effectiveAlarmSensor
 import { PinPad } from './pin-pad';
 import { CAMERA_ALARM_LABELS, cameraAlarmKind } from '../../models/cctv-vendor.models';
 import { isOpenSensor, type Device } from '../../models/telemetry.models';
+import { Hint } from '../../utils/hint';
 
 /** Ustawienia alarmu: które czujniki go wywołują, czasy na wyjście / wejście, syrena, kamery. */
 @Component({
   selector: 'app-alarm-settings',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, PinPad],
+  imports: [Hint, Icon, PinPad],
   styles: `
     .field { width: 100%; background: #020617; border: 1px solid #334155; border-radius: 0.6rem; padding: 0.45rem 0.6rem; color: #e2e8f0; font-size: 0.85rem; }
     .field:focus { outline: none; border-color: #f43f5e; }
@@ -23,7 +24,7 @@ import { isOpenSensor, type Device } from '../../models/telemetry.models';
         <h3 class="font-bold text-white flex-1">Ustawienia alarmu</h3>
         <button (click)="closed.emit()" class="text-slate-400 hover:text-white cursor-pointer" aria-label="Zamknij ustawienia alarmu"><mat-icon>close</mat-icon></button>
       </div>
-      <p class="text-xs text-slate-400">
+      <p appHint class="text-xs text-slate-400">
         Przy uzbrojonym domu otwarcie zaznaczonego okna/drzwi albo ruch na czujniku wywołuje alarm: powiadomienie krytyczne
         (e-mail / Telegram / push), syrenę i czerwony ekran w panelach, komunikat na telewizorach, alarm kamer
         i automatyzacje z wyzwalaczem „Alarm (włamanie)”.
@@ -61,7 +62,7 @@ import { isOpenSensor, type Device } from '../../models/telemetry.models';
             </div>
           }
         </div>
-        <div class="text-[11px] text-slate-500 mt-1.5">Uzbraja: {{ activeCount() }} czujników. „wejście” zaznacz przy drzwiach, którymi wchodzisz (i czujniku ruchu w przedpokoju) — dają czas na rozbrojenie. Okna włączają alarm od razu.</div>
+        <div appHint class="text-[11px] text-slate-500 mt-1.5">Uzbraja: {{ activeCount() }} czujników. „wejście” zaznacz przy drzwiach, którymi wchodzisz (i czujniku ruchu w przedpokoju) — dają czas na rozbrojenie. Okna włączają alarm od razu.</div>
       </div>
 
       <div class="grid gap-3 sm:grid-cols-3">
@@ -138,7 +139,7 @@ import { isOpenSensor, type Device } from '../../models/telemetry.models';
               }
             </div>
           }
-          <div class="ml-5 text-[11px] text-slate-500">Czujnik z przypisaną kamerą (CCTV przy czujniku) robi zdjęcia zawsze z tej kamery. Kamera zewnętrzna przy wietrze potrafi często zgłaszać ruch — wtedy odznacz „wszystkie” i wybierz kamery w domu.</div>
+          <div appHint class="ml-5 text-[11px] text-slate-500">Czujnik z przypisaną kamerą (CCTV przy czujniku) robi zdjęcia zawsze z tej kamery. Kamera zewnętrzna przy wietrze potrafi często zgłaszać ruch — wtedy odznacz „wszystkie” i wybierz kamery w domu.</div>
         }
       </div>
 

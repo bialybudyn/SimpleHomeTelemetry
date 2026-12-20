@@ -9,11 +9,12 @@ import { DatePipe } from '@angular/common';
 import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
 import { SystemBackupPackage, BackupImportResponse } from '../../models/telemetry.models';
+import { Hint } from '../../utils/hint';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-backup-manager',
-  imports: [Icon, DatePipe],
+  imports: [Hint, Icon, DatePipe],
   template: `
     <div class="space-y-6">
       <!-- NAGŁÓWEK GŁÓWNY MODUŁU BACKUPU -->
@@ -27,7 +28,7 @@ import { SystemBackupPackage, BackupImportResponse } from '../../models/telemetr
             <h2 class="text-xl sm:text-2xl font-bold text-white tracking-tight flex items-center gap-2.5">
               <span>Kopia Zapasowa (Backup & Restore)</span>
             </h2>
-            <p class="text-xs text-slate-400 max-w-3xl leading-relaxed">
+            <p appHint class="text-xs text-slate-400 max-w-3xl leading-relaxed">
               Zapisz i odtwórz urządzenia Zigbee i Wi-Fi, ich klucze (Tuya Local Key, Sonoff devicekey), adresy IP oraz ustawienia powiadomień. Historia pomiarów nie wchodzi do kopii. Plik zawiera klucze — przechowuj go bezpiecznie.
             </p>
           </div>
@@ -97,7 +98,6 @@ import { SystemBackupPackage, BackupImportResponse } from '../../models/telemetr
                 </div>
                 <div>
                   <h3 class="text-sm font-bold text-white tracking-wide">1. Pobierz Kopię Zapasową (Eksport)</h3>
-                  <p class="text-[11px] text-slate-400">Zapisz cały stan obecnej instancji do pojedynczego pliku .json</p>
                 </div>
               </div>
               <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-950 text-cyan-300 border border-cyan-800">
@@ -149,7 +149,7 @@ import { SystemBackupPackage, BackupImportResponse } from '../../models/telemetr
                 </span>
                 <span class="text-amber-400 font-bold">bez szyfrowania</span>
               </div>
-              <p class="text-slate-500 text-[10px] leading-relaxed">
+              <p appHint class="text-slate-500 text-[10px] leading-relaxed">
                 Klucze urządzeń, AppSecret eWeLink, hasło SMTP i token bota są w pliku zapisane jawnym tekstem. Plik nie ma sumy kontrolnej — przy imporcie sprawdzana jest tylko jego struktura.
               </p>
             </div>

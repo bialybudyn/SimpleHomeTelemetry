@@ -3,6 +3,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { Icon } from '../../utils/icon';
 import type { DayNightMode, LineDirection, VPoint, VendorAction, VendorCamState } from '../../models/cctv-vendor.models';
+import { Hint } from '../../utils/hint';
 
 type DrawMode = 'zone' | 'line' | null;
 
@@ -26,7 +27,7 @@ const MAX_ZONE_POINTS = 8;
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-vendor-panel',
-  imports: [Icon],
+  imports: [Hint, Icon],
   template: `
     <div class="fixed inset-0 z-[70] bg-black/75 flex items-center justify-center p-3" (click)="closed.emit()" (pointerdown)="$event.stopPropagation()">
       <div class="w-full max-w-3xl max-h-[94vh] overflow-hidden flex flex-col rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl text-slate-200" (click)="$event.stopPropagation()">
@@ -124,7 +125,7 @@ const MAX_ZONE_POINTS = 8;
             <!-- Wykrywanie -->
             <section class="p-3 rounded-xl border border-slate-800 bg-slate-950/40 space-y-3">
               <div class="font-semibold text-white flex items-center gap-1.5"><mat-icon class="text-cyan-300 !w-5 !h-5 text-lg">radar</mat-icon> Wykrywanie w kamerze</div>
-              <div class="text-[11px] text-slate-500">
+              <div appHint class="text-[11px] text-slate-500">
                 Wykrycia trafiają na oś czasu nagrań (gdy kamera nagrywa). Strefa, linia i twarz mogą też podnieść alarm — włącz „Alarm, gdy kamera wykryje osobę” w ustawieniach kamery.
               </div>
 

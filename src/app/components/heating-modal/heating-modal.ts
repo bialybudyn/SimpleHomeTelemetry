@@ -31,6 +31,7 @@ import {
   type HeatingStatus,
   type HeatingTargetHistory,
 } from '../../models/heating.models';
+import { Hint } from '../../utils/hint';
 
 type Tab = 'control' | 'schedule' | 'settings';
 
@@ -63,7 +64,7 @@ export function tempColor(t: number): string {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-heating-modal',
-  imports: [Icon, FireplacePanel, HeatingWizard],
+  imports: [Hint, Icon, FireplacePanel, HeatingWizard],
   template: `
     <div class="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/85 backdrop-blur-md" (click)="closed.emit()">
       <div class="w-full max-w-3xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl flex flex-col max-h-[96vh]" (click)="$event.stopPropagation()">
@@ -211,7 +212,7 @@ export function tempColor(t: number): string {
                   </div>
                 </div>
                 <div class="h-64 rounded-xl bg-slate-950/60 border border-slate-800 p-2"><canvas #chart></canvas></div>
-                <div class="text-[11px] text-slate-500">
+                <div appHint class="text-[11px] text-slate-500">
                   Turkusowa maska: temperatura zadana ± histereza ({{ fmt(draft().hysteresis) }}°C), przerywana linia: sama zadana.
                   Biała linia to temperatura, którą steruje piec ({{ draft().aggregate === 'min' ? 'najzimniejszy czujnik' : 'średnia z czujników' }}); na czerwono, gdy spada poniżej maski.
                   Przerwa w masce = piec wyłączony. Zadana sprzed włączenia zapisu historii jest odtworzona z harmonogramu.
@@ -375,7 +376,7 @@ export function tempColor(t: number): string {
                         @if (draft().roomMinTemp !== null) {
                           <div class="flex items-center gap-2 mt-1 text-xs text-slate-400">grzej, gdy którykolwiek czujnik pokaże mniej niż<input type="number" step="0.5" min="5" max="30" class="field !w-20" [value]="draft().roomMinTemp" (change)="patch({ roomMinTemp: num($event) })" />°C</div>
                         }
-                        <span class="hint">Średnia 19°C nie wystarczy, jeśli w jednym pokoju jest 16°C. Minimum nie przekracza temperatury z harmonogramu.</span>
+                        <span appHint class="hint">Średnia 19°C nie wystarczy, jeśli w jednym pokoju jest 16°C. Minimum nie przekracza temperatury z harmonogramu.</span>
                       </div>
                     }
                   }
@@ -484,6 +485,7 @@ export function tempColor(t: number): string {
     `.lbl { display:block; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:#94a3b8; margin-bottom:.35rem; }
      .sec { display:flex; align-items:center; gap:.35rem; font-size:12px; font-weight:700; color:#fdba74; border-bottom:1px solid #1e293b; padding-bottom:.35rem; }
      .hint { display:block; font-size:11px; color:#64748b; margin-top:.25rem; line-height:1.35; }
+     .hint.hint-clamp:not(.hint-open) { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:1; overflow:hidden; }
      .field { width:100%; background:#020617; border:1px solid #334155; border-radius:.6rem; padding:.45rem .6rem; color:#e2e8f0; font-size:.85rem; }
      .field:focus { outline:none; border-color:#f97316; }
      .mode { display:flex; flex-direction:column; align-items:center; gap:.15rem; padding:.6rem .4rem; border-radius:.8rem; background:#0f172a; border:1px solid #1e293b; color:#94a3b8; font-size:12px; font-weight:700; cursor:pointer; }

@@ -109,3 +109,26 @@
 
 /* Szukajka Pulpitu: krótkie podświetlenie kafelka, do którego przeskoczono */
 .search-flash { box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.85), 0 0 28px rgba(34, 211, 238, 0.45); transition: box-shadow 0.3s; }
+
+/* Opisy pomocnicze zwinięte do jednej linii (dyrektywa appHint) */
+.hint-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  overflow: hidden;
+  cursor: pointer;
+}
+.hint-clamp:not(.hint-open)::after {
+  content: '';
+}
+.hint-clamp.hint-open {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  overflow: visible;
+}
+.hint-clamp:focus-visible {
+  outline: 1px solid rgb(100 116 139 / 0.6);
+  border-radius: 4px;
+}
