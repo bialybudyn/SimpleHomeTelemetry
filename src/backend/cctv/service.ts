@@ -10,6 +10,7 @@ import { PtzControl, type PtzTimings } from './ptz-control';
 import { SonoffCamera, sanitizeSonoffPatch, type SonoffAction, type SonoffState } from './sonoff-camera';
 import type { PtzState } from '../../app/models/cctv-ptz.models';
 import { VENDOR_APIS, type VendorAction, type VendorApi, type VendorCamState } from '../../app/models/cctv-vendor.models';
+import { normalizeMac } from './camera-finder';
 import { createVendorCamera, sanitizeVendorPatch, type VendorCamera } from './vendor-camera';
 import type { CameraSchedule, ScheduleState } from '../../app/models/cctv-schedule.models';
 import { sanitizeSchedule, scheduleActive, scheduleLocation, scheduleState } from './schedule';
@@ -49,6 +50,10 @@ export interface CameraConfig {
   sonoff_password?: string;
   /** Tylko w odpowiedzi do przeglądarki: czy hasło API Sonoff jest zapisane. */
   sonoff_api?: boolean;
+  /** Adres MAC kamery (zapamiętany, gdy działa) — po nim panel znajduje kamerę pod nowym adresem IP. */
+  mac?: string;
+  /** false = nie szukaj kamery w sieci, gdy zniknie ze swojego adresu. Brak = szukaj. */
+  find_moved?: boolean;
   /** Ustawienia i zdarzenia przez API producenta (Hikvision ISAPI, Hanwha SUNAPI); logowanie jak w RTSP. */
   vendor_api?: VendorApi;
   /** Alarm, gdy kamera sama wykryje osobę (zdarzenia ONVIF, np. PeopleDetect w Sonoff). */
@@ -720,6 +725,11 @@ export class CctvService {
     const from = hhmm(input.person_alarm_from, stored?.person_alarm_from);
     const to = hhmm(input.person_alarm_to, stored?.person_alarm_to);
     if (Boolean(from) !== Boolean(to)) throw new CctvValidationError('Podaj obie godziny czuwania albo żadnej.');
+    // MAC: brak pola = bez zmian, '' = zapomnij; nowy adres kamery nie kasuje MAC (to on ją znajduje)
+    const macRaw = (input as { mac?: unknown }).mac;
+    const mac = macRaw === undefined ? stored?.mac : macRaw === null || macRaw === '' ? undefined : normalizeMac(macRaw);
+    if (macRaw && !mac) throw new CctvValidationError('Adres MAC w postaci aa:bb:cc:dd:ee:ff.');
+    const findMoved = typeof input.find_moved === 'boolean' ? input.find_moved : stored?.find_moved;
     const tiltRaw = input.ptz_tilt_min !== undefined ? input.ptz_tilt_min : stored?.ptz_tilt_min;
     const tiltMin = tiltRaw === undefined || tiltRaw === null || String(tiltRaw) === '' ? undefined : Math.round(Number(tiltRaw));
     if (tiltMin !== undefined && (!Number.isFinite(tiltMin) || tiltMin < -90 || tiltMin > 0)) throw new CctvValidationError('Najniżej w dół: od −90 do 0 stopni.');
@@ -783,6 +793,8 @@ export class CctvService {
       ...(tourResume !== undefined ? { track_tour_resume_sec: tourResume } : {}),
       ...(retTo ? { track_return_to: retTo } : {}),
       ...(trackMode ? { track_mode: trackMode } : {}),
+      ...(mac ? { mac } : {}),
+      ...(findMoved === false ? { find_moved: false } : {}),
       ...(record && record !== 'off' ? { record } : {}),
       ...(recordQuality === 'sub' ? { record_quality: recordQuality } : {}),
     };
@@ -822,6 +834,32 @@ export class CctvService {
     if (moved) this.ptz.reset(id); // inna kamera pod tym wpisem: pozycja i zakres do ustalenia od nowa
     if (cam.ptz === undefined || (cam.ptz && !cam.onvif_port)) void this.detect(id).catch(() => undefined);
     return this.cameras().find((c) => c.id === id)!;
+  }
+
+  /** Zapamiętany MAC kamery (z tablicy ARP, gdy kamera działa). */
+  setMac(id: string, mac: string): void {
+    const list = this.load();
+    const cam = list.find((c) => c.id === id);
+    if (!cam || cam.mac === mac) return;
+    cam.mac = mac;
+    this.save(list);
+  }
+
+  /**
+   * Ta sama kamera (ten sam MAC) pod nowym adresem IP: przepisuje adres w strumieniach, bez zmiany
+   * loginu i hasła i bez kasowania tego, co panel wie o kamerze (obrót, pozycje, wykrycie ONVIF).
+   */
+  relocate(id: string, oldHost: string, newHost: string): CameraConfig | null {
+    const list = this.load();
+    const cam = list.find((c) => c.id === id);
+    if (!cam) return null;
+    const swap = (url: string) => replaceRtspHost(url, oldHost, newHost);
+    cam.url = swap(cam.url);
+    cam.sub_url = swap(cam.sub_url);
+    this.save(list);
+    this.stopCamera(id); // oglądający połączą się od nowa, już z nowym adresem
+    this.ptzClients.delete(id);
+    return cam;
   }
 
   remove(id: string): void {
@@ -1069,4 +1107,12 @@ export class CctvService {
     for (const s of this.streams.values()) s.stop();
     this.streams.clear();
   }
+}
+
+/** Podmienia adres hosta w adresie RTSP (login i hasło zostają). Inny host = adres bez zmian. */
+export function replaceRtspHost(url: string, oldHost: string, newHost: string): string {
+  if (!url) return url;
+  const m = /^(rtsps?:\/\/(?:[^@/]*@)?)([^:/?#]+)(.*)$/i.exec(url);
+  if (!m || m[2] !== oldHost) return url;
+  return m[1] + newHost + m[3];
 }

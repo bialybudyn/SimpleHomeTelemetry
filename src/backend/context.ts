@@ -35,6 +35,7 @@ import { StormWatch } from './weather/storm';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { SnapshotStore } from './cctv/snapshot-store';
+import { CameraFinder } from './cctv/camera-finder';
 import { ArmService } from './arm';
 import { AlarmSystem } from './alarm';
 import { AccountStore } from './accounts';
@@ -87,6 +88,7 @@ export interface Backend {
   cameraListener: CameraListener;
   uptime: UptimeService;
   telegramBot: TelegramBot;
+  cameraFinder: CameraFinder;
   start(): void;
   stop(): void;
 }
@@ -403,6 +405,40 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     void notifier.telegramPhoto(`${shot.label}\n${cam?.name ?? 'kamera'} · ${time}`, shot.jpeg);
   };
 
+  // Kamera pod nowym adresem IP (DHCP po zaniku prądu): szukanie po zapamiętanym MAC
+  const cameraFinder = new CameraFinder({
+    cameras: () =>
+      cctv
+        .configsWithSecrets()
+        .filter((c) => c.enabled)
+        .flatMap((c) => {
+          try {
+            const u = new URL(c.url);
+            if (!/^rtsps?:$/.test(u.protocol) || !u.hostname) return [];
+            return [{ id: c.id, name: c.name, host: u.hostname, port: Number(u.port) || 554, mac: c.mac, find: c.find_moved !== false }];
+          } catch {
+            return [];
+          }
+        }),
+    setMac: (id, mac) => cctv.setMac(id, mac),
+    relocate: (id, oldHost, newHost) => {
+      const cam = cctv.relocate(id, oldHost, newHost);
+      if (!cam) return;
+      const monitors = uptime.retargetHost(oldHost, newHost);
+      personAlarms.sync();
+      motionTracker.sync();
+      recorder.sync();
+      const extra = monitors.length ? ` Monitory w Dostępności też przestawione: ${monitors.join(', ')}.` : '';
+      registry.audit('control', { ieee_address: 'cctv', friendly_name: 'CCTV' }, `Kamera „${cam.name}” znaleziona pod nowym adresem ${newHost} (poprzednio ${oldHost}).`);
+      notifier.system(
+        'cctv',
+        'info',
+        `Kamera ${cam.name} ma nowy adres`,
+        `Kamera „${cam.name}” zniknęła spod ${oldHost} i panel znalazł ją po adresie MAC pod ${newHost}. Adres w panelu został poprawiony.${extra} Żeby adres się nie zmieniał, zarezerwuj go dla tej kamery w routerze (DHCP).`,
+      );
+    },
+  });
+
   // Bot Telegram: /foto, /kamery z czatu właściciela; akcja automatyzacji „zdjęcie na Telegram”
   const telegramBot = new TelegramBot({
     config: () => notifier.getConfig(),
@@ -479,6 +515,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     cameraListener,
     uptime,
     telegramBot,
+    cameraFinder,
     start() {
       voice.start();
       cameraListener.start();
@@ -503,6 +540,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       storm.start();
       uptime.start();
       telegramBot.start();
+      cameraFinder.start();
       // Harmonogram działania kamer: podgląd poza nim jest zatrzymywany
       scheduleTimer = setInterval(() => cctv.enforceSchedules(), 30_000);
       scheduleTimer.unref?.();
@@ -525,6 +563,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       storm.stop();
       uptime.stop();
       telegramBot.stop();
+      cameraFinder.stop();
       rules.stop();
       heating.stop();
       switchLinks.stop();

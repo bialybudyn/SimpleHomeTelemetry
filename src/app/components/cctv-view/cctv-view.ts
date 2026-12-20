@@ -39,6 +39,9 @@ interface Draft {
   ptz_invert_pan?: boolean;
   ptz_invert_tilt?: boolean;
   ptz_tilt_min?: number | null;
+  /** Szukaj kamery pod nowym adresem IP (po MAC). */
+  find_moved?: boolean;
+  mac?: string;
   /** Hasło API Sonoff: undefined = bez zmian, null = usuń, tekst = nowe. */
   sonoff_password?: string | null;
   sonoff_api?: boolean;
@@ -188,6 +191,18 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
                     class="w-24 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white" aria-label="Najniżej w dół, stopnie" />
                   <span class="text-slate-400">°</span>
                   <span class="block basis-full text-[11px] text-slate-500">Kamera nie zejdzie niżej (strzałki, śledzenie, trasy). Ustaw, jeśli na dole widać obudowę — w Sonoff CAM-PT2 ok. −32°.</span>
+                </label>
+              }
+              @if (draft().id) {
+                <label class="flex items-start gap-2 text-slate-300">
+                  <input type="checkbox" class="mt-1 accent-sky-500" [checked]="draft().find_moved !== false" (change)="patch({ find_moved: $any($event.target).checked })" />
+                  <span>
+                    Znajdź kamerę, gdy zmieni adres IP
+                    <span appHint class="block text-[11px] text-slate-500">
+                      @if (draft().mac) { MAC {{ draft().mac }}. } @else { MAC zostanie zapamiętany, gdy kamera odpowie. }
+                      Gdy kamera przestanie odpowiadać (np. router po zaniku prądu da jej inny adres), panel poszuka jej w sieci po MAC i sam poprawi adres. Najpewniej i tak zarezerwować adres w routerze.
+                    </span>
+                  </span>
                 </label>
               }
               <label class="block text-slate-300">
@@ -534,7 +549,7 @@ export class CctvView implements OnDestroy {
 
   edit(c: Camera): void {
     this.draft.set({
-      id: c.id, name: c.name, url: c.url, sub_url: c.sub_url, enabled: c.enabled, ptz: c.ptz, ptz_invert_pan: c.ptz_invert_pan, ptz_invert_tilt: c.ptz_invert_tilt, ptz_tilt_min: c.ptz_tilt_min ?? null, sonoff_api: c.sonoff_api, vendor_api: c.vendor_api ?? '',
+      id: c.id, name: c.name, url: c.url, sub_url: c.sub_url, enabled: c.enabled, ptz: c.ptz, ptz_invert_pan: c.ptz_invert_pan, ptz_invert_tilt: c.ptz_invert_tilt, ptz_tilt_min: c.ptz_tilt_min ?? null, find_moved: c.find_moved, mac: c.mac, sonoff_api: c.sonoff_api, vendor_api: c.vendor_api ?? '',
       person_alarm: c.person_alarm,
       alarm_schedule: c.alarm_schedule ?? (c.person_alarm_from && c.person_alarm_to ? { kind: 'hours', from: c.person_alarm_from, to: c.person_alarm_to } : null),
       active_schedule: c.active_schedule ?? null,
@@ -562,6 +577,7 @@ export class CctvView implements OnDestroy {
       ptz_invert_pan: d.ptz_invert_pan === true,
       ptz_invert_tilt: d.ptz_invert_tilt === true,
       ptz_tilt_min: d.ptz_tilt_min ?? '',
+      ...(d.find_moved !== undefined ? { find_moved: d.find_moved } : {}),
       ...(d.sonoff_password !== undefined ? { sonoff_password: d.sonoff_password } : {}),
       vendor_api: d.vendor_api ?? '',
       person_alarm: d.person_alarm === true,

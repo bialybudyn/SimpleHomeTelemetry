@@ -9,6 +9,10 @@ import type { CameraSchedule, ScheduleState } from '../models/cctv-schedule.mode
 export interface CctvCamera {
   id: string;
   name: string;
+  /** Adres MAC (zapamiętany przez panel) — po nim kamera jest znajdowana pod nowym adresem IP. */
+  mac?: string;
+  /** false = nie szukaj kamery pod nowym adresem. */
+  find_moved?: boolean;
   url: string;
   sub_url: string;
   enabled: boolean;

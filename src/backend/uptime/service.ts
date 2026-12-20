@@ -292,6 +292,29 @@ export class UptimeService {
     return m;
   }
 
+  /** Urządzenie zmieniło adres IP: monitory sprawdzające stary adres przechodzą na nowy. Zwraca ich nazwy. */
+  retargetHost(oldHost: string, newHost: string): string[] {
+    const list = this.monitors();
+    const changed: string[] = [];
+    const urlRe = new RegExp(`^(\\w+://(?:[^@/]*@)?)${oldHost.replace(/\./g, '\\.')}(?=[:/?#]|$)`);
+    for (const m of list) {
+      let hit = false;
+      if (m.hostname === oldHost) {
+        m.hostname = newHost;
+        hit = true;
+      }
+      if (m.url && urlRe.test(m.url)) {
+        m.url = m.url.replace(urlRe, `$1${newHost}`);
+        hit = true;
+      }
+      if (hit) changed.push(m.name);
+    }
+    if (!changed.length) return [];
+    this.db.setSetting(MONITORS_KEY, list);
+    for (const m of list) if (changed.includes(m.name) && m.enabled && this.started) this.schedule(m.id, 1000);
+    return changed;
+  }
+
   remove(id: string): boolean {
     const list = this.monitors();
     if (!list.some((m) => m.id === id)) return false;
