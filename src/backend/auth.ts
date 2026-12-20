@@ -25,7 +25,8 @@ declare module 'express-serve-static-core' {
 
 /** Ścieżki dostępne bez logowania: strona logowania i statyczne pliki PWA (manifest, ikony, fonty). */
 const PUBLIC_EXACT = new Set(['/login', '/manifest.webmanifest', '/sw.js', '/favicon.ico', '/simplehome-ca.crt', '/api/auth/login', '/api/health']);
-const PUBLIC_PREFIX = ['/icons/', '/fonts/'];
+// /api/uptime/push/<token>: zgłoszenia monitorów push (Dostępność) z innych urządzeń, bez logowania
+const PUBLIC_PREFIX = ['/icons/', '/fonts/', '/api/uptime/push/'];
 
 /** Ścieżki tylko dla administratora (kopie zapasowe zawierają klucze urządzeń). */
 const ADMIN_ONLY: { method?: string; prefix: string }[] = [

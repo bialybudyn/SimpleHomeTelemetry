@@ -33,6 +33,7 @@ import { AlarmOverlay } from './components/arm-toggle/alarm-overlay';
 import { DeviceSearch, normalizeSearch } from './services/device-search';
 import { DeviceConfigModal } from './components/device-config-modal/device-config-modal';
 import { AutomationsView } from './components/automations-view/automations-view';
+import { UptimeView } from './components/uptime-view/uptime-view';
 import { MotionCameraPopups } from './components/motion-camera-popups/motion-camera-popups';
 import { ConfirmDialogHost } from './components/confirm-dialog/confirm-dialog';
 import { TvSection } from './components/tv-section/tv-section';
@@ -87,6 +88,7 @@ interface DashGroup {
     AlarmOverlay,
     DeviceConfigModal,
     AutomationsView,
+    UptimeView,
     MotionCameraPopups,
     ConfirmDialogHost,
     TvSection,
@@ -119,7 +121,7 @@ export class App {
   // Stan modala / rozwinięcia szczegółów ostrzeżenia meteorologicznego
   readonly showWeatherWarningDetailsModal = signal<boolean>(false);
 
-  readonly activeTab = signal<'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations'>('dashboard');
+  readonly activeTab = signal<'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations' | 'uptime'>('dashboard');
 
   /** Zwijane menu nawigacji na telefonie (hamburger). */
   readonly mobileMenuOpen = signal<boolean>(false);
@@ -698,20 +700,21 @@ export class App {
     return canUse(this.auth.user()?.access, section);
   }
 
-  tabAllowed(tab: 'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations'): boolean {
+  tabAllowed(tab: 'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations' | 'uptime'): boolean {
     switch (tab) {
       case 'weather':
       case 'energy':
       case 'cctv':
         return this.can(tab);
       case 'automations':
+      case 'uptime':
         return !this.restricted();
       default:
         return true;
     }
   }
 
-  setTab(tab: 'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations'): void {
+  setTab(tab: 'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations' | 'uptime'): void {
     if (!this.tabAllowed(tab)) tab = 'dashboard';
     this.activeTab.set(tab);
     this.mobileMenuOpen.set(false);

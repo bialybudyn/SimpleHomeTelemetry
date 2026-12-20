@@ -279,6 +279,11 @@ fi
 # ------------------------------------------------------------------------------
 # 6. Usługa systemd
 # ------------------------------------------------------------------------------
+# Ping w zakładce Dostępność: usługa działa jako zwykły użytkownik, więc potrzebuje
+# nieuprzywilejowanych gniazd ICMP (domyślne ustawienie m.in. w Ubuntu i Fedorze).
+echo 'net.ipv4.ping_group_range = 0 2147483647' > /etc/sysctl.d/60-simplehome-ping.conf
+sysctl -q -p /etc/sysctl.d/60-simplehome-ping.conf >/dev/null 2>&1 || c_warn "Nie ustawiono net.ipv4.ping_group_range — ping w zakładce Dostępność może nie działać."
+
 # Wyłączenie starej wersji panelu (iot-telemetry.service z /opt/zigbee-telemetry-panel)
 # (bez "| grep -q": przy set -o pipefail grep kończy się wcześniej, systemctl dostaje SIGPIPE i warunek wychodzi fałszywy)
 if [ -n "$(systemctl list-unit-files iot-telemetry.service --no-legend 2>/dev/null)" ]; then

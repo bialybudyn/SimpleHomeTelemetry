@@ -45,6 +45,7 @@ import type { VoiceTimer } from './voice/timers';
 import { RoomsService } from './rooms';
 import { applyTracking, trackingState } from './cctv/tracking-toggle';
 import { DEFAULT_PTZ_TIMINGS } from './cctv/ptz-control';
+import { UptimeService } from './uptime/service';
 
 export interface Backend {
   db: Db;
@@ -82,6 +83,7 @@ export interface Backend {
   voice: VoiceService;
   rooms: RoomsService;
   cameraListener: CameraListener;
+  uptime: UptimeService;
   start(): void;
   stop(): void;
 }
@@ -377,6 +379,9 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   });
   rules.floorPower = (act) => voice.floorPower(act.floor, act.on, act.what);
 
+  // Dostępność usług w sieci, łącze internetowe i pomiar prędkości → powiadomienia (panel, e-mail, Telegram, push)
+  const uptime = new UptimeService(db, { notify: (level, subject, message) => notifier.system('uptime', level, subject, message) });
+
   let maintenance: ReturnType<typeof setInterval> | null = null;
   let scheduleTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -437,6 +442,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     voice,
     rooms,
     cameraListener,
+    uptime,
     start() {
       voice.start();
       cameraListener.start();
@@ -459,6 +465,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       recorder.start();
       weatherAlerts.start();
       storm.start();
+      uptime.start();
       // Harmonogram działania kamer: podgląd poza nim jest zatrzymywany
       scheduleTimer = setInterval(() => cctv.enforceSchedules(), 30_000);
       scheduleTimer.unref?.();
@@ -479,6 +486,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       castMedia.stop();
       weatherAlerts.stop();
       storm.stop();
+      uptime.stop();
       rules.stop();
       heating.stop();
       switchLinks.stop();
