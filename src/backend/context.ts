@@ -120,7 +120,19 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     events,
   );
   const sonoff = new SonoffDriver(registry);
-  const tuya = new TuyaDriver(registry);
+  // Tuya pod nowym adresem IP (DHCP po restarcie sieci): sterownik sam szuka po Device ID,
+  // a tu zgłaszamy zmianę — przestawiamy monitory Dostępności i podpowiadamy rezerwację DHCP.
+  const tuya = new TuyaDriver(registry, (dev, oldIp, newIp) => {
+    const monitors = uptime.retargetHost(oldIp, newIp);
+    const extra = monitors.length ? ` Monitory w Dostępności też przestawione: ${monitors.join(', ')}.` : '';
+    registry.audit('control', dev, `Urządzenie „${dev.friendly_name}” znalezione pod nowym adresem ${newIp} (poprzednio ${oldIp}).`);
+    notifier.system(
+      'device',
+      'info',
+      `${dev.friendly_name} ma nowy adres`,
+      `Urządzenie Wi-Fi „${dev.friendly_name}” zniknęło spod ${oldIp} i panel znalazł je po Device ID pod ${newIp}. Adres w panelu został poprawiony.${extra} Żeby adres się nie zmieniał, zarezerwuj go dla tego urządzenia w routerze (DHCP).`,
+    );
+  });
   const tv = new TvDriver(registry);
   registry.registerDriver(z2m);
   registry.registerDriver(sonoff);

@@ -1,5 +1,7 @@
-import { readFile } from 'node:fs/promises';
 import { candidateHosts, scanPort } from '../inverter/service';
+import { MAC_RE, normalizeMac, readArp } from '../net/arp';
+
+export { MAC_RE, normalizeMac, readArp };
 
 /**
  * Kamera pod nowym adresem (np. router po zaniku prądu dał inny adres z DHCP).
@@ -32,27 +34,10 @@ export interface CameraFinderDeps {
   now?: () => number;
 }
 
-const MAC_RE = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/;
 /** Tyle kolejnych nieudanych sprawdzeń (co minutę), zanim zaczniemy szukać. */
 const FAILS_BEFORE_SCAN = 2;
 /** Najwyżej jedno przeszukanie sieci na kamerę w tym czasie. */
 const SCAN_COOLDOWN_MS = 10 * 60_000;
-
-export async function readArp(path = '/proc/net/arp'): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  const text = await readFile(path, 'utf8').catch(() => '');
-  for (const line of text.split('\n').slice(1)) {
-    const [ip, , flags, mac] = line.trim().split(/\s+/);
-    // 0x2 = wpis kompletny; 00:00:… = brak odpowiedzi. Flaga ma zapis „0x2”, więc Number, nie parseInt(…,16)
-    if (ip && mac && (Number(flags) & 0x2) && MAC_RE.test(mac.toLowerCase()) && mac !== '00:00:00:00:00:00') out.set(ip, mac.toLowerCase());
-  }
-  return out;
-}
-
-export function normalizeMac(v: unknown): string | undefined {
-  const m = String(v ?? '').trim().toLowerCase().replace(/-/g, ':');
-  return MAC_RE.test(m) ? m : undefined;
-}
 
 export class CameraFinder {
   private readonly fails = new Map<string, number>();

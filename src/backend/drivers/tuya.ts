@@ -2,18 +2,30 @@ import TuyAPI from 'tuyapi';
 import type { CommandResult, DeviceRegistry, Driver } from '../registry';
 import { commandToDps, effectiveDpMap, normalizeTuyaDps } from './tuya-protocol';
 import type { Device } from '../../app/models/telemetry.models';
+import { macForIp } from '../net/arp';
 
 const MIN_BACKOFF_MS = 10_000;
 const MAX_BACKOFF_MS = 5 * 60_000;
+/**
+ * Po tylu nieudanych próbach połączenia z zapamiętanym adresem zaczynamy go szukać na nowo:
+ * nasłuch rozgłoszeń UDP urządzenia (dopasowanie po Device ID — pewniejsze niż MAC). Dzięki temu
+ * urządzenie, któremu router po restarcie dał inny adres z DHCP, samo wraca, bez „nie ma w sieci”.
+ */
+const FAILS_BEFORE_REDISCOVER = 2;
 
 interface Conn {
   api: TuyAPI;
   connected: boolean;
   backoff: number;
   timer: ReturnType<typeof setTimeout> | null;
+  /** Kolejne nieudane próby połączenia (po progu wymuszają szukanie adresu po Device ID). */
+  fails: number;
   /** Odcisk konfiguracji — zmiana klucza/IP/wersji wymusza ponowne połączenie. */
   signature: string;
 }
+
+/** Urządzenie Tuya znalezione pod nowym adresem IP (DHCP po restarcie) — do powiadomienia. */
+export type TuyaMovedHandler = (dev: Device, oldIp: string, newIp: string) => void;
 
 export const tuyaId = (devId: string) => `tuya_${devId}`;
 
@@ -27,7 +39,11 @@ export class TuyaDriver implements Driver {
   private conns = new Map<string, Conn>();
   private running = false;
 
-  constructor(private readonly registry: DeviceRegistry) {}
+  constructor(
+    private readonly registry: DeviceRegistry,
+    /** Wywoływane, gdy urządzenie odnaleziono pod nowym adresem IP (powiadomienie o DHCP). */
+    private readonly onMoved?: TuyaMovedHandler,
+  ) {}
 
   start(): void {
     this.running = true;
@@ -64,7 +80,7 @@ export class TuyaDriver implements Driver {
       version: dev.tuya_protocol_version || '3.3',
       issueRefreshOnConnect: true,
     });
-    const conn: Conn = { api, connected: false, backoff: MIN_BACKOFF_MS, timer: null, signature: signatureOf(dev) };
+    const conn: Conn = { api, connected: false, backoff: MIN_BACKOFF_MS, timer: null, fails: 0, signature: signatureOf(dev) };
     this.conns.set(dev.ieee_address, conn);
     const id = dev.ieee_address;
 
@@ -78,7 +94,9 @@ export class TuyaDriver implements Driver {
     api.on('connected', () => {
       conn.connected = true;
       conn.backoff = MIN_BACKOFF_MS;
+      conn.fails = 0;
       this.registry.setAvailability(id, true);
+      void this.rememberMac(id);
     });
     api.on('disconnected', () => {
       conn.connected = false;
@@ -96,18 +114,38 @@ export class TuyaDriver implements Driver {
     const conn = this.conns.get(id);
     if (!conn) return;
     try {
-      // Bez IP: nasłuch rozgłoszeń UDP urządzenia (pasywnie, bez skanowania sieci)
       const dev = this.registry.get(id);
-      if (!dev?.ip_address) {
+      const oldIp = dev?.ip_address;
+      // Bez IP albo po kilku nieudanych próbach: szukamy adresu nasłuchem rozgłoszeń UDP urządzenia
+      // (pasywnie, bez skanowania sieci). Dopasowanie po Device ID, więc łapiemy urządzenie także
+      // pod nowym adresem z DHCP. find() wraca od razu, gdy IP jest już znane — dlatego je czyścimy.
+      if (!oldIp || conn.fails >= FAILS_BEFORE_REDISCOVER) {
+        const api = conn.api as unknown as { device: { ip?: string } };
+        api.device.ip = undefined;
         await conn.api.find({ timeout: 20 });
-        const ip = (conn.api as unknown as { device: { ip?: string } }).device.ip;
-        if (ip) this.registry.upsert(id, { ip_address: ip }, { silent: true });
+        const ip = api.device.ip;
+        if (ip && ip !== oldIp) {
+          this.registry.upsert(id, { ip_address: ip }, { silent: true });
+          if (oldIp) this.onMoved?.(this.registry.get(id) ?? dev!, oldIp, ip);
+        }
       }
       await conn.api.connect();
     } catch (err) {
+      conn.fails++;
       const msg = err instanceof Error ? err.message : String(err);
       this.registry.upsert(id, { last_error: `Brak połączenia z urządzeniem Tuya: ${msg}`, connection_status: 'offline' });
       this.scheduleReconnect(id);
+    }
+  }
+
+  /** Zapamiętuje MAC urządzenia z tablicy ARP (adres był właśnie odpytany przy łączeniu). */
+  private async rememberMac(id: string): Promise<void> {
+    try {
+      const dev = this.registry.get(id);
+      const mac = await macForIp(dev?.ip_address);
+      if (mac && mac !== dev?.mac) this.registry.upsert(id, { mac }, { silent: true });
+    } catch {
+      // brak tablicy ARP (np. inny system) — MAC jest pomocniczy, pomijamy
     }
   }
 

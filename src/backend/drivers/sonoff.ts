@@ -3,6 +3,7 @@ import makeMdns from 'multicast-dns';
 import type { CommandResult, DeviceRegistry, Driver } from '../registry';
 import { buildSonoffRequests, decryptParams, encryptParams, normalizeSonoffParams, paramsFromTxt, parseTxt } from './sonoff-protocol';
 import type { Device } from '../../app/models/telemetry.models';
+import { macForIp } from '../net/arp';
 
 const SERVICE = '_ewelink._tcp.local';
 /** Jedno zapytanie mDNS co 2 minuty (jeden pakiet multicast — urządzenia odpowiadają same). */
@@ -138,8 +139,12 @@ export class SonoffDriver implements Driver {
       });
     }
     this.lastAnnounce.set(id, Date.now());
-    if (dev.ip_address?.split(':')[0] !== ip) this.registry.upsert(id, { ip_address: ip }, { silent: true });
+    const ipChanged = dev.ip_address?.split(':')[0] !== ip;
+    if (ipChanged) this.registry.upsert(id, { ip_address: ip }, { silent: true });
     this.registry.setAvailability(id, true);
+    // Zapamiętujemy MAC z ARP (raz, i po każdej zmianie adresu). Sonoff i tak wraca sam po Device ID
+    // przez mDNS — MAC jest zapisem pomocniczym i podpowiedzią do rezerwacji DHCP.
+    if (ipChanged || !dev.mac) void this.rememberMac(id, ip);
 
     const seenEntry: SonoffSeen = {
       deviceid,
@@ -186,6 +191,16 @@ export class SonoffDriver implements Driver {
       this.registry.upsert(id, { sonoff_multi_channel: true }, { silent: true });
     }
     this.registry.applyState(id, normalizeSonoffParams(params, this.registry.get(id)?.sonoff_uiid));
+  }
+
+  /** Zapamiętuje MAC urządzenia z tablicy ARP (adres właśnie się ogłosił, więc wpis ARP istnieje). */
+  private async rememberMac(id: string, ip: string): Promise<void> {
+    try {
+      const mac = await macForIp(ip);
+      if (mac && mac !== this.registry.get(id)?.mac) this.registry.upsert(id, { mac }, { silent: true });
+    } catch {
+      // brak tablicy ARP — MAC jest pomocniczy, pomijamy
+    }
   }
 
   private checkOffline(): void {

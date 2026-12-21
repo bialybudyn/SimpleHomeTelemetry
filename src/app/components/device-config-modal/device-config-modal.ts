@@ -71,7 +71,7 @@ type Brand = 'sonoff' | 'tuya';
                 <div class="min-w-0">
                   <div class="font-semibold text-white truncate">{{ d.friendly_name }}</div>
                   <div class="text-[11px] text-slate-500 font-mono truncate">
-                    {{ d.sonoff_device_id || d.tuya_dev_id }} · {{ d.ip_address || 'IP nieznany' }}
+                    {{ d.sonoff_device_id || d.tuya_dev_id }} · {{ d.ip_address || 'IP nieznany' }}@if (d.mac) { · {{ d.mac }}}
                   </div>
                   @if (d.last_error) {
                     <div class="text-[11px] text-amber-400 truncate">{{ d.last_error }}</div>

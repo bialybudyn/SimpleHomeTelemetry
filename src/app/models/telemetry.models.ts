@@ -49,6 +49,11 @@ export interface Device {
   protocol?: 'zigbee' | 'wifi';
   driver?: DeviceDriver;
   ip_address?: string;
+  /**
+   * Adres MAC urządzenia Wi-Fi (z tablicy ARP), zapamiętany gdy odpowiadało.
+   * Pozwala rozpoznać je pod nowym adresem IP po restarcie sieci i podpowiedzieć rezerwację DHCP.
+   */
+  mac?: string;
   /** Pełny ostatni stan zgłoszony przez urządzenie (payload Z2M, parametry Sonoff, DP Tuya). */
   raw_state?: Record<string, unknown>;
   /** Lista możliwości urządzenia z Zigbee2MQTT. */
