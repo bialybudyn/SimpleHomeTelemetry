@@ -484,7 +484,7 @@ export class HeatingService {
       return { id, name: dev?.friendly_name ?? id, ...t };
     });
     if (!fireplace) await this.syncTrvs(c, r, trvTargets);
-    this.checkAlerts(c, r, { temp, relayOn, sensorFailure: d.sensorFailure, nowMs, anySensors: c.sensorIds.length > 0 });
+    this.checkAlerts(c, r, { temp, relayOn, sensorFailure: d.sensorFailure, nowMs, anySensors: c.sensorIds.length > 0, trvOnly: d.trvOnly === true });
 
     const next = c.mode === 'auto' && !c.vacationUntil ? nextScheduleChange(c.schedule, now) : null;
     const status: HeatingStatus = {
@@ -644,7 +644,7 @@ export class HeatingService {
   private checkAlerts(
     c: HeatingController,
     r: Runtime,
-    s: { temp: number | null; relayOn: boolean | null; sensorFailure: boolean; nowMs: number; anySensors: boolean },
+    s: { temp: number | null; relayOn: boolean | null; sensorFailure: boolean; nowMs: number; anySensors: boolean; trvOnly: boolean },
   ): void {
     if (s.sensorFailure) {
       this.alert(c, r, 'sensors', 'warning', c.failsafe === 'duty'
@@ -660,7 +660,9 @@ export class HeatingService {
       r.notified.delete('frost');
     }
 
-    if (s.relayOn === true && r.session) {
+    // Przy grzaniu tylko na żądanie głowicy średnia z czujników stoi (piec grzeje jeden pokój),
+    // więc alarmy „pracuje bez przerwy” i „temperatura nie rośnie” byłyby fałszywe — pomijamy je.
+    if (s.relayOn === true && r.session && !s.trvOnly) {
       const runMin = (s.nowMs - r.session.startAt) / 60_000;
       if (runMin >= c.maxRunMin) {
         this.alert(c, r, 'max_run', 'warning', `Piec pracuje bez przerwy od ${Math.round(runMin)} min. Sprawdź kocioł i czujniki.`);
@@ -668,6 +670,10 @@ export class HeatingService {
       if (c.noRiseAlertMin > 0 && runMin >= c.noRiseAlertMin && s.temp !== null && r.session.startTemp !== null && s.temp - r.session.startTemp < 0.2) {
         this.alert(c, r, 'no_rise', 'warning', `Piec grzeje od ${Math.round(runMin)} min, a temperatura nie rośnie (${r.session.startTemp}°C → ${s.temp}°C). Kocioł może być w stanie awarii.`);
       }
+    } else if (s.trvOnly) {
+      // Przełączenie na grzanie wg głowicy kasuje wcześniejsze ostrzeżenia, by prawdziwa awaria mogła znów powiadomić
+      r.notified.delete('max_run');
+      r.notified.delete('no_rise');
     }
   }
 }

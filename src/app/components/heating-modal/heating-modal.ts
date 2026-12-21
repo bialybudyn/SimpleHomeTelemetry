@@ -24,6 +24,7 @@ import { Telemetry } from '../../services/telemetry';
 import { ConfirmDialog } from '../../services/confirm-dialog';
 import type { Device, HistoryResponse } from '../../models/telemetry.models';
 import {
+  fullTrvWindow,
   newHeatingController,
   type HeatingController,
   type HeatingDayStat,
@@ -357,6 +358,36 @@ export function tempColor(t: number): string {
                     <button (click)="patch({ demandSource: 'both' })" class="mode !py-2" [class.mode-on]="draft().demandSource === 'both'">Czujniki lub głowice</button>
                   </div>
                 </div>
+                @if (draft().demandSource !== 'sensors' && draft().trvIds.length) {
+                  <div class="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800">
+                    <label class="flex items-center gap-2 text-xs text-slate-200"><input type="checkbox" [checked]="draft().trvWindowEnabled" (change)="patch({ trvWindowEnabled: chk($event) })" />Ogranicz wołanie głowic do wybranych godzin</label>
+                    @if (draft().trvWindowEnabled) {
+                      <span appHint class="hint">Zaznaczone godziny = pojedyncza głowica może załączyć piec. Poza nimi liczy się tylko średnia/harmonogram domu (ta działa przez całą dobę).</span>
+                      <div class="flex flex-wrap gap-1.5 my-2 text-[11px]">
+                        <button (click)="fillWindow('all')" class="btn-mini">całą dobę</button>
+                        <button (click)="fillWindow('day')" class="btn-mini">tylko dzień (6–22)</button>
+                        <button (click)="fillWindow('none')" class="btn-mini">wyczyść</button>
+                      </div>
+                      <div class="overflow-x-auto">
+                        <table class="border-separate" style="border-spacing: 2px">
+                          <thead>
+                            <tr><th></th>@for (h of windowHours; track h) { <th class="text-[9px] text-slate-500 font-normal w-5">{{ h }}</th> }</tr>
+                          </thead>
+                          <tbody>
+                            @for (dd of days; track dd.v) {
+                              <tr>
+                                <td class="text-[10px] text-slate-400 pr-1 text-right">{{ dd.l }}</td>
+                                @for (h of windowHours; track h) {
+                                  <td><button type="button" (click)="toggleWindow(dd.v, h)" class="w-5 h-5 rounded-sm" [class]="windowAt(dd.v, h) ? 'bg-orange-600' : 'bg-slate-800'" [title]="dd.full + ' ' + h + ':00'"></button></td>
+                                }
+                              </tr>
+                            }
+                          </tbody>
+                        </table>
+                      </div>
+                    }
+                  </div>
+                }
                 <div>
                   <span class="lbl">Czujniki temperatury ({{ draft().sensorIds.length }})</span>
                   <div class="pick">
@@ -653,6 +684,25 @@ export class HeatingModal implements OnDestroy {
   }
   setPreset(key: 'comfort' | 'eco' | 'night', v: number): void {
     this.draft.update((d) => ({ ...d, presets: { ...d.presets, [key]: v } }));
+  }
+
+  // --- okno godzin głowic ---
+  readonly windowHours = Array.from({ length: 24 }, (_, h) => h);
+  windowAt(day: number, hour: number): boolean {
+    return this.draft().trvWindow?.[day]?.[hour] !== false;
+  }
+  toggleWindow(day: number, hour: number): void {
+    this.draft.update((d) => {
+      const grid = (d.trvWindow ?? fullTrvWindow()).map((row) => [...row]);
+      grid[day][hour] = !grid[day][hour];
+      return { ...d, trvWindow: grid };
+    });
+  }
+  fillWindow(mode: 'all' | 'day' | 'none'): void {
+    this.draft.update((d) => ({
+      ...d,
+      trvWindow: fullTrvWindow().map((row) => row.map((_, h) => (mode === 'all' ? true : mode === 'none' ? false : h >= 6 && h < 22))),
+    }));
   }
 
   /** Odcinki doby z temperaturą (do paska harmonogramu). */

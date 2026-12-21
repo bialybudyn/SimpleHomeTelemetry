@@ -84,6 +84,13 @@ export interface HeatingController {
    * (także gdy syncTrvSetpoints jest wyłączone); urlop, wyłączenie, okno i tryb letni działają jak dla domu.
    */
   trvSchedules?: Record<string, HeatingSchedulePoint[][]>;
+  /**
+   * Ogranicz wołanie pojedynczych głowic (demandSource 'trv'/'both') do wybranych godzin.
+   * Poza oknem głowica nie załącza pieca — liczy się tylko średnia/harmonogram domu.
+   */
+  trvWindowEnabled: boolean;
+  /** Okno godzin, w których głowice mogą załączać piec: 7 dni (0 = niedziela) × 24 godziny, true = wolno. */
+  trvWindow: boolean[][];
   /** Tryb letni: powyżej tej temperatury zewnętrznej nie grzej (null = wyłączony). */
   summerCutoff: number | null;
   /** Czujnik zewnętrzny; bez niego temperatura z prognozy dla lokalizacji z automatyzacji. */
@@ -149,6 +156,11 @@ export function defaultSchedule(p = { comfort: 21, eco: 18, night: 17 }): Heatin
   return [weekend, workday, workday, workday, workday, workday, weekend].map((d) => d.map((x) => ({ ...x })));
 }
 
+/** Puste okno godzin głowic: wszystkie godziny dozwolone (7 dni × 24 h). */
+export function fullTrvWindow(): boolean[][] {
+  return Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => true));
+}
+
 export function newHeatingController(): HeatingController {
   const presets = { comfort: 21, eco: 18, night: 17 };
   return {
@@ -185,6 +197,8 @@ export function newHeatingController(): HeatingController {
     demandSource: 'sensors',
     syncTrvSetpoints: false,
     trvSchedules: {},
+    trvWindowEnabled: false,
+    trvWindow: fullTrvWindow(),
     summerCutoff: 16,
     outdoorSensorId: null,
     optimumStart: true,

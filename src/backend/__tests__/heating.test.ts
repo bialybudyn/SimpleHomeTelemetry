@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createBackend, type Backend } from '../context';
 import { HeatingService } from '../heating/service';
-import { decide, nextScheduleChange, sanitizeController, scheduleTargetAt, splitOnTimeByDay, thermostat, updateHeatRate } from '../heating/logic';
-import { newHeatingController, type HeatingController } from '../../app/models/heating.models';
+import { decide, nextScheduleChange, sanitizeController, scheduleTargetAt, splitOnTimeByDay, thermostat, trvWindowOpenAt, updateHeatRate } from '../heating/logic';
+import { fullTrvWindow, newHeatingController, type HeatingController } from '../../app/models/heating.models';
 
 const at = (iso: string) => new Date(iso);
 const ctrl = (p: Partial<HeatingController> = {}): HeatingController => ({ ...newHeatingController(), id: 'h1', boilerId: 'b', sensorIds: ['s'], ...p });
@@ -60,6 +60,51 @@ describe('piec: logika', () => {
     const trv = ctrl({ mode: 'manual', manualTemp: 21, demandSource: 'trv', trvIds: ['t'], sensorIds: [] });
     expect(decide({ ...base, controller: trv, temp: null, trvDemand: true })).toMatchObject({ demand: true, sensorFailure: false });
     expect(decide({ ...base, controller: trv, temp: null, trvDemand: true, windowOpen: true }).demand).toBe(false);
+  });
+
+  it('okno godzin głowic + flaga trvOnly (fałszywe alarmy awarii)', () => {
+    // środa 2026-12-09 12:00 → getDay()=3, godzina 12
+    const now = base.now;
+    const closed = fullTrvWindow();
+    closed[3][12] = false;
+    expect(trvWindowOpenAt(fullTrvWindow(), now)).toBe(true);
+    expect(trvWindowOpenAt(closed, now)).toBe(false);
+    expect(trvWindowOpenAt(undefined, now)).toBe(true);
+
+    const both = ctrl({ mode: 'manual', manualTemp: 21, demandSource: 'both', trvIds: ['t'] });
+    // głowica woła, czujnik zaspokojony (22 > 21): piec rusza tylko z głowicy → trvOnly
+    expect(decide({ ...base, controller: both, temp: 22, trvDemand: true })).toMatchObject({ demand: true, trvOnly: true });
+
+    // okno zamknięte o tej godzinie: wołanie głowicy ignorowane, piec stoi
+    const windowed = ctrl({ ...both, trvWindowEnabled: true, trvWindow: closed });
+    expect(decide({ ...base, controller: windowed, temp: 22, trvDemand: true }).demand).toBe(false);
+    // ale średnia/harmonogram działa niezależnie od okna: 20 < 21 → grzej (nie trvOnly)
+    expect(decide({ ...base, controller: windowed, temp: 20, trvDemand: true })).toMatchObject({ demand: true, trvOnly: false });
+
+    // okno otwarte o tej godzinie: wołanie głowicy honorowane
+    const open = ctrl({ ...both, trvWindowEnabled: true, trvWindow: fullTrvWindow() });
+    expect(decide({ ...base, controller: open, temp: 22, trvDemand: true })).toMatchObject({ demand: true, trvOnly: true });
+  });
+
+  it('walidacja okna godzin głowic', () => {
+    const def = newHeatingController();
+    const d = sanitizeController(ctrl({ demandSource: 'both', trvIds: ['t'] }), def);
+    expect(d.ok).toBe(true);
+    if (d.ok) {
+      expect(d.value.trvWindowEnabled).toBe(false);
+      expect(d.value.trvWindow.length).toBe(7);
+      expect(d.value.trvWindow.every((row) => row.length === 24)).toBe(true);
+    }
+    // niepełne dane z UI → brakujące komórki dozwolone (true), jawne false zachowane
+    const partial = ctrl({ demandSource: 'both', trvIds: ['t'], trvWindowEnabled: true, trvWindow: [[false]] as unknown as boolean[][] });
+    const p = sanitizeController(partial, def);
+    expect(p.ok).toBe(true);
+    if (p.ok) {
+      expect(p.value.trvWindowEnabled).toBe(true);
+      expect(p.value.trvWindow[0][0]).toBe(false);
+      expect(p.value.trvWindow[0][1]).toBe(true);
+      expect(p.value.trvWindow[1][0]).toBe(true);
+    }
   });
 
   it('średnia z czujników: minimum w pojedynczym pomieszczeniu', () => {

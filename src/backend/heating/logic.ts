@@ -1,7 +1,7 @@
 /**
  * Czysta logika regulatora pieca (bez I/O): harmonogram, tryby, histereza, ochrony.
  */
-import type { HeatingController, HeatingDayStat, HeatingSchedulePoint, HeatingTargetAssessment, HeatingTargetSegment } from '../../app/models/heating.models';
+import { fullTrvWindow, type HeatingController, type HeatingDayStat, type HeatingSchedulePoint, type HeatingTargetAssessment, type HeatingTargetSegment } from '../../app/models/heating.models';
 
 const toMin = (hhmm: string): number => {
   const [h, m] = hhmm.split(':').map((x) => parseInt(x, 10));
@@ -99,6 +99,13 @@ export interface Decision {
   sensorFailure: boolean;
   /** Piec grzeje (także) dlatego, że to pomieszczenie spadło poniżej minimum, choć średnia wystarcza. */
   coldRoom?: { name: string; temp: number; floor: number } | null;
+  /** Piec grzeje WYŁĄCZNIE na żądanie głowicy (nie z czujników/średniej). Wtedy średnia stoi — alarmy „awaria” są fałszywe. */
+  trvOnly?: boolean;
+}
+
+/** Czy w tej chwili pojedyncze głowice mogą załączać piec (okno godzin). Brak wpisu = wolno. */
+export function trvWindowOpenAt(window: boolean[][] | undefined, now: Date): boolean {
+  return window?.[now.getDay()]?.[now.getHours()] !== false;
 }
 
 /** Termostat z histerezą: rusza przy (zadana − histereza), staje po osiągnięciu zadanej. */
@@ -141,14 +148,16 @@ export function decide(i: DecisionInput): Decision {
     reason = 'otwarte okno — grzanie wstrzymane';
   }
 
-  const trvWanted = c.demandSource !== 'sensors' && target !== null && i.trvDemand;
+  // Okno godzin: poza nim wołanie pojedynczej głowicy nie załącza pieca (liczy się tylko średnia domu)
+  const trvAllowed = !c.trvWindowEnabled || trvWindowOpenAt(c.trvWindow, i.now);
+  const trvWanted = c.demandSource !== 'sensors' && target !== null && i.trvDemand && trvAllowed;
 
   if (i.temp === null) {
     // Bez temperatury: przy sterowaniu samymi głowicami to nie awaria
     if (c.demandSource === 'trv') {
-      return { target, demand: trvWanted, reason: trvWanted ? 'głowice zgłaszają grzanie' : reason, summer, preheat, sensorFailure: false };
+      return { target, demand: trvWanted, reason: trvWanted ? 'głowice zgłaszają grzanie' : reason, summer, preheat, sensorFailure: false, trvOnly: trvWanted };
     }
-    if (trvWanted) return { target, demand: true, reason: 'brak odczytu czujników — grzanie wg głowic', summer, preheat, sensorFailure: true };
+    if (trvWanted) return { target, demand: true, reason: 'brak odczytu czujników — grzanie wg głowic', summer, preheat, sensorFailure: true, trvOnly: true };
     if (c.failsafe === 'duty' && target !== null) {
       const on = i.now.getMinutes() < (Math.max(0, Math.min(100, c.failsafeDutyPercent)) / 100) * 60;
       return { target, demand: on, reason: `brak odczytu czujników — tryb awaryjny ${c.failsafeDutyPercent}% godziny`, summer, preheat, sensorFailure: true };
@@ -170,7 +179,7 @@ export function decide(i: DecisionInput): Decision {
   else if (cold) reason = `${reason}: średnio ${fmt(i.temp)}, ale ${cold.name} ma ${fmt(cold.temp)} (minimum ${fmt(cold.floor)})`;
   else if (trvWanted) reason = `${reason}: głowice zgłaszają grzanie`;
   else reason = `${reason}: ${fmt(i.temp)}, cel ${fmt(target)} osiągnięty`;
-  return { target, demand, reason, summer, preheat, sensorFailure: false, coldRoom: cold };
+  return { target, demand, reason, summer, preheat, sensorFailure: false, coldRoom: cold, trvOnly: trvWanted && !sensorWanted && !cold };
 }
 
 /**
@@ -230,6 +239,15 @@ const clamp = (v: unknown, min: number, max: number, fallback: number): number =
   return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
 };
 const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length < 100) : []);
+
+/** Siatka okna godzin głowic 7×24 z danych UI (brak/uszkodzone komórki = godzina dozwolona). */
+function trvWindowFrom(raw: unknown): boolean[][] {
+  if (!Array.isArray(raw)) return fullTrvWindow();
+  return fullTrvWindow().map((day, d) => {
+    const row = Array.isArray(raw[d]) ? (raw[d] as unknown[]) : [];
+    return day.map((_, h) => row[h] !== false);
+  });
+}
 const iso = (v: unknown): string | null => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
 
 /** Walidacja i uzupełnienie konfiguracji z żądania (dane z UI — nie ufamy im). */
@@ -309,6 +327,8 @@ export function sanitizeController(body: unknown, defaults: HeatingController): 
       demandSource,
       syncTrvSetpoints: b['syncTrvSetpoints'] === true,
       trvSchedules,
+      trvWindowEnabled: b['trvWindowEnabled'] === true,
+      trvWindow: trvWindowFrom(b['trvWindow']),
       summerCutoff: b['summerCutoff'] === null || b['summerCutoff'] === '' ? null : clamp(b['summerCutoff'], 5, 30, 16),
       outdoorSensorId: outdoor,
       optimumStart: b['optimumStart'] !== false,
