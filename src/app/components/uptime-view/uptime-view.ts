@@ -370,6 +370,39 @@ const H = 120;
               </div>
             }
 
+            @if (m.type !== 'snmp' && m.type !== 'push') {
+              <div class="rounded-lg border border-slate-800 p-3 space-y-3">
+                <label class="flex items-center gap-2 font-medium"><input type="checkbox" class="accent-cyan-500" [checked]="m.snmpRead" (change)="setD('snmpRead', $any($event.target).checked)" />Odczytuj też dane po SNMP</label>
+                @if (m.snmpRead) {
+                  <p class="text-[11px] text-slate-500">Po zwykłym sprawdzeniu panel odczyta z tego samego urządzenia wartość OID i dopisze ją do statusu. Działa, gdy urządzenie ma włączony agent SNMP (np. serwery Proxmox: community „public").</p>
+                  <div class="grid md:grid-cols-3 gap-3">
+                    <label class="block">Port SNMP
+                      <input type="number" min="1" max="65535" class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700" [value]="m.snmpPort" (input)="setD('snmpPort', +$any($event.target).value || 161)" /></label>
+                    <label class="block">Wersja SNMP
+                      <select class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700" (change)="setD('snmpVersion', $any($event.target).value)">
+                        <option value="2c" [selected]="m.snmpVersion === '2c'">v2c</option>
+                        <option value="1" [selected]="m.snmpVersion === '1'">v1</option>
+                      </select></label>
+                    <label class="block">Community string
+                      <input class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono" [value]="m.community" (input)="setD('community', $any($event.target).value)" placeholder="puste = automatycznie" />
+                      <span appHint class="block text-[11px] text-slate-500 mt-1">Puste = panel sprawdzi {{ communityCount }} popularnych stringów i zapamięta trafiony.</span></label>
+                    <label class="block md:col-span-3">OID do odczytu
+                      <input class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono" [value]="m.snmpOid" (input)="setD('snmpOid', $any($event.target).value)" list="snmp-oids-add" placeholder="1.3.6.1.2.1.1.3.0" />
+                      <datalist id="snmp-oids-add">@for (o of commonOids; track o.oid) { <option [value]="o.oid">{{ o.label }}</option> }</datalist>
+                      <span class="block text-[11px] text-slate-500 mt-1">Popularne: @for (o of commonOids; track o.oid) {<button type="button" class="underline hover:text-sky-400 mr-2" (click)="setD('snmpOid', o.oid)">{{ o.label }}</button>}</span></label>
+                    <label class="block">Warunek
+                      <select class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700" (change)="setD('snmpOperator', $any($event.target).value)">
+                        @for (o of snmpOperators; track o.value) { <option [value]="o.value" [selected]="m.snmpOperator === o.value">{{ o.label }}</option> }
+                      </select></label>
+                    @if (m.snmpOperator !== 'present') {
+                      <label class="block md:col-span-2">Wartość
+                        <input class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono" [value]="m.snmpExpected" (input)="setD('snmpExpected', $any($event.target).value)" placeholder="np. 50 albo ok" /></label>
+                    }
+                  </div>
+                }
+              </div>
+            }
+
             <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
               <label class="block">{{ m.type === 'push' ? 'Oczekuj zgłoszenia co (s)' : 'Sprawdzaj co (s)' }}
                 <input type="number" min="20" class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700" [value]="m.interval" (input)="setD('interval', +$any($event.target).value)" /></label>

@@ -68,6 +68,12 @@ export interface UptimeMonitor {
   snmpOid: string;
   /** SNMP: warunek poprawności na odczytanej wartości (porównanie z expectedValue). */
   snmpOperator: SnmpOperator;
+  /** Dodatkowy odczyt SNMP dołączony do monitora innego typu (ping/HTTP/TCP). */
+  snmpRead: boolean;
+  /** SNMP (dodatkowy odczyt): port; 161 domyślnie. Osobny od `port`, którego używa TCP. */
+  snmpPort: number;
+  /** SNMP (dodatkowy odczyt): wartość do porównania. Osobna od `expectedValue`, którego używa JSON/HTTP. */
+  snmpExpected: string;
   /** Co ile sekund sprawdzać */
   interval: number;
   /** Ile nieudanych prób z rzędu przed uznaniem za niedostępną (0 = od razu) */
@@ -242,6 +248,9 @@ export function newMonitor(type: MonitorType = 'http'): UptimeMonitor {
     community: '',
     snmpOid: '1.3.6.1.2.1.1.3.0',
     snmpOperator: 'present',
+    snmpRead: false,
+    snmpPort: 161,
+    snmpExpected: '',
     interval: 60,
     retries: 1,
     retryInterval: 30,

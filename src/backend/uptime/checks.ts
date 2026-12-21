@@ -236,27 +236,34 @@ export async function dnsCheck(host: string, type: UptimeMonitor['dnsType'], ser
 /** Jedno sprawdzenie monitora (bez push — ten liczy się z czasu ostatniego zgłoszenia). */
 export async function runCheck(m: UptimeMonitor): Promise<CheckResult> {
   try {
-    switch (m.type) {
-      case 'http':
-      case 'keyword':
-      case 'json':
-        return await checkHttp(m);
-      case 'tcp':
-        if (!validHost(m.hostname) || !m.port) return { ok: false, ping: null, msg: 'Podaj host i port' };
-        return await tcpCheck(m.hostname, m.port, m.timeout);
-      case 'ping':
-        return await pingHost(m.hostname, m.timeout);
-      case 'dns':
-        if (!validHost(m.hostname)) return { ok: false, ping: null, msg: 'Nieprawidłowa nazwa' };
-        return await dnsCheck(m.hostname, m.dnsType, m.dnsServer, m.timeout);
-      case 'snmp':
-        if (!validHost(m.hostname)) return { ok: false, ping: null, msg: 'Nieprawidłowa nazwa hosta' };
-        return await snmpCheck(m);
-      case 'push':
-        return { ok: false, ping: null, msg: 'Monitor pasywny' };
-    }
+    const base = await primaryCheck(m);
+    // Dodatkowy odczyt SNMP dopinamy tylko do innych typów (typ „snmp" sam już czyta OID).
+    if (m.snmpRead && m.type !== 'snmp' && m.type !== 'push') return await augmentWithSnmp(m, base);
+    return base;
   } catch (err) {
     return { ok: false, ping: null, msg: errText(err) };
+  }
+}
+
+async function primaryCheck(m: UptimeMonitor): Promise<CheckResult> {
+  switch (m.type) {
+    case 'http':
+    case 'keyword':
+    case 'json':
+      return await checkHttp(m);
+    case 'tcp':
+      if (!validHost(m.hostname) || !m.port) return { ok: false, ping: null, msg: 'Podaj host i port' };
+      return await tcpCheck(m.hostname, m.port, m.timeout);
+    case 'ping':
+      return await pingHost(m.hostname, m.timeout);
+    case 'dns':
+      if (!validHost(m.hostname)) return { ok: false, ping: null, msg: 'Nieprawidłowa nazwa' };
+      return await dnsCheck(m.hostname, m.dnsType, m.dnsServer, m.timeout);
+    case 'snmp':
+      if (!validHost(m.hostname)) return { ok: false, ping: null, msg: 'Nieprawidłowa nazwa hosta' };
+      return await snmpCheck(m);
+    case 'push':
+      return { ok: false, ping: null, msg: 'Monitor pasywny' };
   }
 }
 
@@ -275,11 +282,17 @@ function snmpCompare(op: UptimeMonitor['snmpOperator'], value: SnmpValue, expect
   return { ok: ok as boolean, how: `${sign} ${exp}` };
 }
 
+/** Odczyt jednego OID: przy pustym community próbuje po kolei popularne stringi. */
+async function querySnmp(host: string, port: number, version: UptimeMonitor['snmpVersion'], oid: string, communityField: string, timeoutSec: number): Promise<{ auto: boolean; res: Awaited<ReturnType<typeof snmpQuery>> }> {
+  const auto = !communityField.trim();
+  const communities = auto ? COMMON_COMMUNITIES : [communityField.trim()];
+  const res = await snmpQuery({ host, port, version, oid, timeoutMs: timeoutSec * 1000 }, communities);
+  return { auto, res };
+}
+
 export async function snmpCheck(m: UptimeMonitor): Promise<CheckResult> {
   const t0 = Date.now();
-  const auto = !m.community.trim();
-  const communities = auto ? COMMON_COMMUNITIES : [m.community.trim()];
-  const res = await snmpQuery({ host: m.hostname, port: m.port ?? 161, version: m.snmpVersion, oid: m.snmpOid, timeoutMs: m.timeout * 1000 }, communities);
+  const { auto, res } = await querySnmp(m.hostname, m.port ?? 161, m.snmpVersion, m.snmpOid, m.community, m.timeout);
   const ping = Date.now() - t0;
   if ('error' in res) return { ok: false, ping, msg: res.error };
   const patch = auto && res.community !== m.community ? { community: res.community } : undefined;
@@ -288,4 +301,32 @@ export async function snmpCheck(m: UptimeMonitor): Promise<CheckResult> {
   const via = auto ? ` [community: ${res.community}]` : '';
   if (!cmp.ok) return { ok: false, ping, msg: `${shown} — nie spełnia warunku (${cmp.how})${via}`, patch };
   return { ok: true, ping, msg: `${shown}${cmp.how ? ` (${cmp.how})` : ''}${via}`, patch };
+}
+
+/** Host do odczytu SNMP dla monitora innego typu: pole hostname, a dla HTTP — host z adresu URL. */
+function snmpHostOf(m: UptimeMonitor): string {
+  if (validHost(m.hostname)) return m.hostname;
+  try {
+    return new URL(m.url).hostname;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Dokłada do wyniku monitora (ping/HTTP/TCP…) odczyt SNMP, gdy włączono „Odczytuj też dane po SNMP".
+ * Wartość dopisuje do komunikatu; błąd odczytu tylko sygnalizuje (nie wywraca głównego sprawdzenia),
+ * a warunek (gdy ustawiony i niespełniony) oznacza monitor jako niedostępny.
+ */
+export async function augmentWithSnmp(m: UptimeMonitor, base: CheckResult): Promise<CheckResult> {
+  const host = snmpHostOf(m);
+  if (!validHost(host)) return { ...base, msg: `${base.msg} · SNMP: brak hosta` };
+  const { auto, res } = await querySnmp(host, m.snmpPort || 161, m.snmpVersion, m.snmpOid, m.community, m.timeout);
+  if ('error' in res) return { ...base, msg: `${base.msg} · SNMP: ${res.error}` };
+  const patch = auto && res.community !== m.community ? { ...base.patch, community: res.community } : base.patch;
+  const cmp = snmpCompare(m.snmpOperator, res.value, m.snmpExpected);
+  const shown = res.value.text || '(pusto)';
+  const via = auto ? ` [community: ${res.community}]` : '';
+  if (!cmp.ok) return { ...base, ok: false, patch, msg: `${base.msg} · SNMP ${shown} — nie spełnia warunku (${cmp.how})${via}` };
+  return { ...base, patch, msg: `${base.msg} · SNMP ${shown}${cmp.how ? ` (${cmp.how})` : ''}${via}` };
 }

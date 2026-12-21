@@ -7,8 +7,12 @@ import type { Device } from '../../app/models/telemetry.models';
 const SERVICE = '_ewelink._tcp.local';
 /** Jedno zapytanie mDNS co 2 minuty (jeden pakiet multicast — urządzenia odpowiadają same). */
 const QUERY_INTERVAL_MS = 120_000;
-/** Bez ogłoszeń przez tyle czasu urządzenie uznajemy za niedostępne. */
-const OFFLINE_AFTER_MS = 6 * 60_000;
+/**
+ * Bez ogłoszeń przez tyle czasu urządzenie uznajemy za niedostępne.
+ * Gniazdka Sonoff (S60TPF) ogłaszają się przez mDNS co ~6–7 min, więc ciaśniejszy próg
+ * powodował ciągłe miganie offline↔online przy sprawnym WiFi. 15 min ≈ 2× tempo ogłoszeń.
+ */
+const OFFLINE_AFTER_MS = 15 * 60_000;
 const HTTP_TIMEOUT_MS = 5000;
 /**
  * Odstęp między zapytaniami do jednego urządzenia. Dokumentacja Sonoff DIY mówi o ≥ 200 ms,

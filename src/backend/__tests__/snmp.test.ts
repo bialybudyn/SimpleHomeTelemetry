@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createSocket, type Socket } from 'node:dgram';
 import { COMMON_COMMUNITIES, decodeValue, snmpQuery } from '../uptime/snmp';
-import { snmpCheck } from '../uptime/checks';
+import { augmentWithSnmp, snmpCheck } from '../uptime/checks';
 import { newMonitor } from '../../app/models/uptime.models';
 
 // --- maleńki agent SNMP do testów: odpowiada tylko na wskazany community string ---
@@ -101,5 +101,30 @@ describe('SNMP', () => {
     const r = await snmpCheck(m);
     expect(r.ok).toBe(false);
     expect(r.msg).toContain('nie spełnia');
+  });
+
+  it('dodatkowy odczyt: dopina wartość SNMP do wyniku monitora innego typu', async () => {
+    const port = await new Promise<number>((res) => (agent = fakeAgent((p) => res(p), { community: 'public' })));
+    const m = { ...newMonitor('ping'), hostname: '127.0.0.1', snmpRead: true, snmpPort: port, community: 'public', snmpOid: '1.3.6.1.2.1.1.3.0', timeout: 2 };
+    const r = await augmentWithSnmp(m, { ok: true, ping: 5, msg: '5.0 ms' });
+    expect(r.ok).toBe(true);
+    expect(r.msg).toContain('5.0 ms');
+    expect(r.msg).toContain('SNMP 42');
+  });
+
+  it('dodatkowy odczyt: niespełniony warunek wywraca monitor na niedostępny', async () => {
+    const port = await new Promise<number>((res) => (agent = fakeAgent((p) => res(p), { community: 'public' })));
+    const m = { ...newMonitor('tcp'), hostname: '127.0.0.1', port: 80, snmpRead: true, snmpPort: port, community: 'public', snmpOperator: 'lt' as const, snmpExpected: '10', timeout: 2 };
+    const r = await augmentWithSnmp(m, { ok: true, ping: 3, msg: 'Port 80 otwarty' });
+    expect(r.ok).toBe(false);
+    expect(r.msg).toContain('nie spełnia');
+  });
+
+  it('dodatkowy odczyt: błąd SNMP nie wywraca głównego sprawdzenia', async () => {
+    const port = await new Promise<number>((res) => (agent = fakeAgent((p) => res(p), { community: 'inne' })));
+    const m = { ...newMonitor('ping'), hostname: '127.0.0.1', snmpRead: true, snmpPort: port, community: 'public', timeout: 1 };
+    const r = await augmentWithSnmp(m, { ok: true, ping: 5, msg: '5.0 ms' });
+    expect(r.ok).toBe(true);
+    expect(r.msg).toContain('SNMP:');
   });
 });

@@ -133,6 +133,9 @@ export function sanitizeMonitor(body: unknown, prev?: UptimeMonitor): UptimeMoni
     community: typeof b['community'] === 'string' ? b['community'].slice(0, 100) : (prev?.community ?? ''),
     snmpOid: str(b['snmpOid'], 200) || '1.3.6.1.2.1.1.3.0',
     snmpOperator: SNMP_OPERATORS.some((o) => o.value === b['snmpOperator']) ? (b['snmpOperator'] as UptimeMonitor['snmpOperator']) : 'present',
+    snmpRead: b['snmpRead'] === true,
+    snmpPort: clampInt(b['snmpPort'], 1, 65535, 161),
+    snmpExpected: typeof b['snmpExpected'] === 'string' ? b['snmpExpected'].slice(0, 500) : '',
   };
   if (!m.name) throw new UptimeError('Podaj nazwę monitora.');
   if (m.timeout >= m.interval) m.timeout = Math.max(1, m.interval - 1);
@@ -163,6 +166,12 @@ export function sanitizeMonitor(body: unknown, prev?: UptimeMonitor): UptimeMoni
     if (m.snmpOperator !== 'present' && !m.expectedValue.trim()) throw new UptimeError('Podaj wartość do porównania albo wybierz „tylko odczyt”.');
     if ((m.snmpOperator === 'gt' || m.snmpOperator === 'gte' || m.snmpOperator === 'lt' || m.snmpOperator === 'lte') && !Number.isFinite(Number(m.expectedValue.trim())))
       throw new UptimeError('Dla porównania liczbowego podaj liczbę.');
+  }
+  if (m.snmpRead && m.type !== 'snmp') {
+    if (!/^\.?\d+(\.\d+)+$/.test(m.snmpOid)) throw new UptimeError('Dla odczytu SNMP podaj poprawny OID, np. 1.3.6.1.2.1.1.3.0.');
+    if (m.snmpOperator !== 'present' && !m.snmpExpected.trim()) throw new UptimeError('Podaj wartość SNMP do porównania albo wybierz „tylko odczyt”.');
+    if ((m.snmpOperator === 'gt' || m.snmpOperator === 'gte' || m.snmpOperator === 'lt' || m.snmpOperator === 'lte') && !Number.isFinite(Number(m.snmpExpected.trim())))
+      throw new UptimeError('Dla porównania liczbowego SNMP podaj liczbę.');
   }
   if (m.type === 'tcp' && !m.port) throw new UptimeError('Podaj port.');
   if (m.type === 'dns' && m.dnsServer && !m.dnsServer.split(',').every((s) => validHost(s.trim()))) throw new UptimeError('Nieprawidłowy serwer DNS.');
