@@ -135,6 +135,7 @@ type Brand = 'sonoff' | 'tuya';
               <div class="flex flex-wrap gap-2">
                 <button (click)="saveSelected()" [disabled]="busy()" class="btn-primary">Zapisz</button>
                 <button (click)="refreshSelected()" [disabled]="busy()" class="btn-secondary">Odczytaj stan</button>
+                <button (click)="rediscoverSelected()" [disabled]="busy()" class="btn-secondary" title="Wymuś natychmiastowe odnalezienie urządzenia w sieci (Tuya po Device ID, Sonoff przez mDNS)">Szukaj teraz</button>
               </div>
             </section>
           }
@@ -408,9 +409,29 @@ export class DeviceConfigModal implements OnInit {
     this.busy.set(false);
   }
 
+  /** Poprawny adres IPv4 (cztery oktety 0–255, bez zer wiodących). Puste pole = adres automatyczny. */
+  private validIp(s: string): boolean {
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s.trim());
+    if (!m) return false;
+    return m.slice(1).every((o) => (o.length <= 1 || o[0] !== '0') && Number(o) >= 0 && Number(o) <= 255);
+  }
+
+  async rediscoverSelected(): Promise<void> {
+    const d = this.selected();
+    if (!d) return;
+    this.busy.set(true);
+    const res = await this.telemetry.rediscoverDevice(d.ieee_address);
+    this.done(res.success, res.message);
+  }
+
   async saveSelected(): Promise<void> {
     const d = this.selected();
     if (!d) return;
+    const ip = this.editIp().trim();
+    if (ip && !this.validIp(ip)) {
+      this.done(false, 'Nieprawidłowy adres IP — podaj poprawny adres IPv4 (np. 10.0.0.50) albo zostaw puste, aby panel szukał urządzenia sam.');
+      return;
+    }
     this.busy.set(true);
     const isTuya = d.driver === 'tuya';
     const res = await this.telemetry.configureDevice(d.ieee_address, {
@@ -466,6 +487,11 @@ export class DeviceConfigModal implements OnInit {
   }
 
   async addManual(): Promise<void> {
+    const ip = this.newIp().trim();
+    if (ip && !this.validIp(ip)) {
+      this.done(false, 'Nieprawidłowy adres IP — podaj poprawny adres IPv4 (np. 10.0.0.50) albo zostaw puste.');
+      return;
+    }
     this.busy.set(true);
     const isTuya = this.brand() === 'tuya';
     const res = await this.telemetry.addWifiDevice({

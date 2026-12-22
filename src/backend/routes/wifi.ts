@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { ewelinkExchangeCode, ewelinkListDevices, ewelinkOauthUrl, type EwelinkCloudDevice } from '../drivers/ewelink-cloud';
 import { checkTuyaQrStatus, generateTuyaQrCode } from '../drivers/tuya-cloud';
 import { SECRET_MASK } from '../notifications';
+import { isValidIpv4 } from '../net/arp';
 import type { Device, DeviceCategory } from '../../app/models/telemetry.models';
 
 interface EwelinkSettings {
@@ -163,6 +164,10 @@ export function wifiRouter(b: Backend): Router {
     const body = (req.body ?? {}) as Record<string, string>;
     const driver = body['driver'];
     const name = body['name']?.trim();
+    const ip = body['ip_address']?.trim();
+    if (ip && !isValidIpv4(ip)) {
+      return void res.status(400).json({ success: false, message: 'Nieprawidłowy adres IP — podaj poprawny adres IPv4 (np. 10.0.0.50) albo zostaw puste.' });
+    }
     if (driver === 'sonoff') {
       const deviceid = body['device_id']?.trim();
       if (!deviceid) return void res.status(400).json({ success: false, message: 'Podaj deviceid (np. 1000abcdef).' });
@@ -175,7 +180,7 @@ export function wifiRouter(b: Backend): Router {
         category: (body['category'] as DeviceCategory) || 'plug',
         sonoff_device_id: deviceid,
         sonoff_api_key: body['device_key']?.trim() || null,
-        ip_address: body['ip_address']?.trim() || undefined,
+        ip_address: ip || undefined,
         is_deleted: false,
       });
       b.sonoff.start();
@@ -195,7 +200,7 @@ export function wifiRouter(b: Backend): Router {
         category,
         tuya_dev_id: devId,
         local_key: key,
-        ip_address: body['ip_address']?.trim() || undefined,
+        ip_address: ip || undefined,
         tuya_protocol_version: body['version']?.trim() || '3.3',
         tuya_dp_map: category === 'plug' ? DEFAULT_PLUG_DP_MAP : null,
         is_deleted: false,

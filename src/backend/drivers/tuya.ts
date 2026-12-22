@@ -67,6 +67,43 @@ export class TuyaDriver implements Driver {
     this.drop(id);
   }
 
+  /**
+   * „Szukaj teraz”: wymusza natychmiastowe odnalezienie adresu urządzenia po Device ID
+   * (nasłuch rozgłoszeń UDP), bez czekania na automatyczny cykl ponawiania. Zwraca wynik dla panelu.
+   */
+  async rediscover(id: string): Promise<CommandResult> {
+    const dev = this.registry.get(id);
+    if (!dev?.tuya_dev_id || !dev.local_key) return { success: false, message: 'Brak Device ID lub Local Key — uzupełnij konfigurację.' };
+    let conn = this.conns.get(id);
+    if (!conn) {
+      // Sterownik jeszcze nie utrzymuje połączenia (np. urządzenie dodane przed chwilą) — utwórz je.
+      this.ensure(dev);
+      conn = this.conns.get(id);
+      if (!conn) return { success: false, message: 'Nie udało się przygotować połączenia z urządzeniem Tuya.' };
+    }
+    if (conn.connected && dev.ip_address) return { success: true, message: `Urządzenie jest już połączone pod adresem ${dev.ip_address}.` };
+    try {
+      const api = conn.api as unknown as { device: { ip?: string } };
+      const oldIp = dev.ip_address;
+      api.device.ip = undefined;
+      await conn.api.find({ timeout: 20 });
+      const ip = api.device.ip;
+      if (!ip) {
+        return { success: false, message: 'Nie znaleziono urządzenia w sieci — brak rozgłoszeń UDP. Sprawdź, czy jest zasilane i w tej samej sieci; w razie potrzeby wpisz adres IP ręcznie.' };
+      }
+      if (ip !== oldIp) {
+        this.registry.upsert(id, { ip_address: ip }, { silent: true });
+        if (oldIp) this.onMoved?.(this.registry.get(id) ?? dev, oldIp, ip);
+      }
+      conn.fails = 0;
+      if (!conn.connected) await conn.api.connect();
+      return { success: true, message: ip !== oldIp ? `Znaleziono urządzenie pod nowym adresem ${ip}.` : `Urządzenie odpowiada pod adresem ${ip}.` };
+    } catch (err) {
+      conn.fails++;
+      return { success: false, message: `Nie udało się połączyć po odnalezieniu: ${err instanceof Error ? err.message : String(err)}` };
+    }
+  }
+
   private ensure(dev: Device): void {
     if (dev.is_deleted || this.conns.has(dev.ieee_address)) return;
     if (!dev.tuya_dev_id || !dev.local_key) {

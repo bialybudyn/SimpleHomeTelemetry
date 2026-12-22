@@ -236,13 +236,24 @@ import {
             </div>
           </div>
           @if (isWifiDevice() || device().has_local_key) {
-            <button
-              (click)="onTestConnection($event)"
-              class="px-2 py-1 rounded-lg bg-rose-600/30 hover:bg-rose-600/50 text-rose-200 text-[10px] font-bold border border-rose-500/40 shrink-0 transition-colors cursor-pointer"
-              title="Sprawdź połączenie z urządzeniem w sieci LAN"
-            >
-              Sprawdź LAN
-            </button>
+            <div class="flex flex-col gap-1 shrink-0">
+              <button
+                (click)="onTestConnection($event)"
+                class="px-2 py-1 rounded-lg bg-rose-600/30 hover:bg-rose-600/50 text-rose-200 text-[10px] font-bold border border-rose-500/40 transition-colors cursor-pointer"
+                title="Sprawdź połączenie z urządzeniem w sieci LAN"
+              >
+                Sprawdź LAN
+              </button>
+              @if (canConfigure() && (isSonoffDevice() || isTuyaDevice())) {
+                <button
+                  (click)="openDeviceConfig($event)"
+                  class="px-2 py-1 rounded-lg bg-slate-700/60 hover:bg-slate-600/70 text-slate-200 text-[10px] font-bold border border-slate-600/50 transition-colors cursor-pointer"
+                  title="Wpisz ręcznie adres IP urządzenia albo wymuś jego wyszukanie w sieci"
+                >
+                  Zmień IP
+                </button>
+              }
+            </div>
           }
         </div>
       }

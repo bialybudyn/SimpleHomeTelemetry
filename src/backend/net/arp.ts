@@ -8,6 +8,22 @@ import { readFile } from 'node:fs/promises';
 
 export const MAC_RE = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/;
 
+/**
+ * Czy tekst jest poprawnym adresem IPv4 (cztery oktety 0–255, bez zer wiodących ani spacji).
+ * Używane do walidacji ręcznie wpisanego adresu urządzenia Wi-Fi — literówka nie może cicho
+ * zepsuć połączenia.
+ */
+export function isValidIpv4(v: unknown): boolean {
+  const s = String(v ?? '').trim();
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
+  if (!m) return false;
+  return m.slice(1).every((o) => {
+    if (o.length > 1 && o[0] === '0') return false; // bez zer wiodących (np. 010)
+    const n = Number(o);
+    return n >= 0 && n <= 255;
+  });
+}
+
 export async function readArp(path = '/proc/net/arp'): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   const text = await readFile(path, 'utf8').catch(() => '');

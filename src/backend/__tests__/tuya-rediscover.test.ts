@@ -122,3 +122,68 @@ describe('Tuya pod nowym adresem IP (DHCP po restarcie sieci)', () => {
     driver.stop();
   });
 });
+
+describe('„Szukaj teraz” — wymuszone odnalezienie urządzenia Tuya', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('znajduje offline urządzenie po Device ID, przestawia adres i łączy', async () => {
+    net.foundIp = '10.0.0.88';
+    net.reachableIp = '10.0.0.88';
+    const dev = {
+      ieee_address: 'tuya_xyz',
+      friendly_name: 'Mars',
+      driver: 'tuya',
+      tuya_dev_id: 'xyz',
+      local_key: 'key',
+      ip_address: '10.0.0.36', // stary adres — nieosiągalny
+      tuya_protocol_version: '3.3',
+    } as unknown as Device;
+    const registry = fakeRegistry(dev);
+    const onMoved = vi.fn();
+
+    const { TuyaDriver } = await import('../drivers/tuya');
+    const driver = new TuyaDriver(registry, onMoved);
+    driver.start();
+    await vi.advanceTimersByTimeAsync(0); // pierwsza próba pod starym IP — nieudana (offline)
+    expect(dev.available).not.toBe(true);
+
+    const res = await driver.rediscover('tuya_xyz');
+
+    expect(res.success).toBe(true);
+    expect(res.message).toContain('10.0.0.88');
+    expect(dev.ip_address).toBe('10.0.0.88');
+    expect(dev.available).toBe(true);
+    expect(onMoved).toHaveBeenCalledWith(expect.objectContaining({ ieee_address: 'tuya_xyz' }), '10.0.0.36', '10.0.0.88');
+
+    driver.stop();
+  });
+
+  it('zwraca błąd, gdy urządzenia nie ma w sieci (brak rozgłoszeń UDP)', async () => {
+    net.foundIp = ''; // nikt się nie zgłasza
+    net.reachableIp = '10.0.0.88';
+    const dev = {
+      ieee_address: 'tuya_off',
+      friendly_name: 'Mars',
+      driver: 'tuya',
+      tuya_dev_id: 'off',
+      local_key: 'key',
+      ip_address: '10.0.0.36',
+      tuya_protocol_version: '3.3',
+    } as unknown as Device;
+    const registry = fakeRegistry(dev);
+
+    const { TuyaDriver } = await import('../drivers/tuya');
+    const driver = new TuyaDriver(registry);
+    driver.start();
+    await vi.advanceTimersByTimeAsync(0);
+
+    const res = await driver.rediscover('tuya_off');
+
+    expect(res.success).toBe(false);
+    expect(res.message).toContain('Nie znaleziono');
+    expect(dev.available).not.toBe(true);
+
+    driver.stop();
+  });
+});

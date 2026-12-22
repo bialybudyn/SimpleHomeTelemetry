@@ -1,4 +1,5 @@
 import { RoomError } from '../rooms';
+import { isValidIpv4 } from '../net/arp';
 import { deviceAllowed, roomAllowed } from '../../app/models/access.models';
 import { Router, type Request, type Response } from 'express';
 import type { Backend } from '../context';
@@ -193,6 +194,26 @@ export function devicesRouter(b: Backend): Router {
   r.post('/api/devices/:id/refresh', refresh);
   r.post('/api/devices/:id/test-connection', refresh);
 
+  /**
+   * „Szukaj teraz”: wymusza natychmiastowe odnalezienie urządzenia Wi-Fi w sieci, bez czekania
+   * na automatyczny cykl. Tuya — nasłuch rozgłoszeń UDP i dopasowanie po Device ID (łapie nowy
+   * adres z DHCP). Sonoff — zapytanie mDNS (gniazdko zgłasza swój adres samo).
+   */
+  r.post('/api/devices/:id/rediscover', async (req, res) => {
+    const dev = b.registry.get(id(req));
+    if (!dev) return void res.status(404).json({ success: false, message: 'Nie znaleziono urządzenia.' });
+    if (dev.driver === 'tuya') {
+      const result = await b.tuya.rediscover(dev.ieee_address);
+      b.registry.audit(result.success ? 'control' : 'warning', dev, `Szukaj teraz: ${result.message}`);
+      return void res.json({ success: result.success, message: result.message, device: pub(b.registry.get(dev.ieee_address) ?? dev) });
+    }
+    if (dev.driver === 'sonoff') {
+      b.sonoff.query();
+      return void res.json({ success: true, message: 'Wysłano zapytanie mDNS. Jeśli gniazdko jest w tej samej sieci i ma włączone „Sterowanie LAN”, zgłosi swój adres w ciągu kilku sekund.' });
+    }
+    res.status(400).json({ success: false, message: 'Szukanie adresu działa tylko dla urządzeń Wi-Fi (Tuya/Sonoff).' });
+  });
+
   r.post('/api/devices/:id/rename', async (req, res) => {
     const dev = b.registry.get(id(req));
     const name = String(req.body?.friendly_name ?? '').trim();
@@ -218,7 +239,13 @@ export function devicesRouter(b: Backend): Router {
     const str = (k: string) => (typeof body[k] === 'string' ? (body[k] as string).trim() : undefined);
 
     if (str('friendly_name')) patch.friendly_name = str('friendly_name');
-    if (body['ip_address'] !== undefined) patch.ip_address = str('ip_address') || undefined;
+    if (body['ip_address'] !== undefined) {
+      const ip = str('ip_address');
+      if (ip && !isValidIpv4(ip)) {
+        return void res.status(400).json({ success: false, message: 'Nieprawidłowy adres IP — podaj poprawny adres IPv4 (np. 10.0.0.50) albo zostaw puste, aby panel szukał urządzenia sam.' });
+      }
+      patch.ip_address = ip || undefined;
+    }
     if (typeof body['category'] === 'string' && CATEGORIES.includes(body['category'] as DeviceCategory)) {
       patch.category = body['category'] as DeviceCategory;
     }

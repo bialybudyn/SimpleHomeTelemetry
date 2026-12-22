@@ -494,6 +494,16 @@ export class Telemetry {
     return this.configureDevice(ieee, { ip_address: ip }).then((r) => r.success);
   }
 
+  /** „Szukaj teraz”: wymusza natychmiastowe odnalezienie urządzenia Wi-Fi w sieci (Tuya po Device ID, Sonoff przez mDNS). */
+  rediscoverDevice(ieee: string): Promise<ApiResult> {
+    return firstValueFrom(this.http.post<ApiResult>(`/api/devices/${encodeURIComponent(ieee)}/rediscover`, {}))
+      .then((res) => {
+        if (res.device) this.patchLocal(ieee, res.device);
+        return res;
+      })
+      .catch((err) => ({ success: false, message: err?.error?.message || 'Nie udało się rozpocząć wyszukiwania.' }));
+  }
+
   // ---------------------------------------------------------------- Wi-Fi (Sonoff, Tuya)
 
   addWifiDevice(input: WifiDeviceInput): Promise<ApiResult> {
