@@ -183,48 +183,49 @@ function newDraft(): Automation {
         </div>
       }
 
-      @if (automationRooms().length) {
-        <!-- Filtr pomieszczeń -->
-        <div class="flex flex-wrap items-center gap-1.5 text-xs">
-          <mat-icon class="!text-sm !w-4 !h-4 text-sky-400">meeting_room</mat-icon>
-          <button (click)="roomFilter.set(null)" class="px-2.5 py-1 rounded-lg cursor-pointer" [class.bg-sky-600]="roomFilter() === null" [class.text-white]="roomFilter() === null" [class.bg-slate-800]="roomFilter() !== null" [class.text-slate-300]="roomFilter() !== null">Wszystkie</button>
-          @for (r of automationRooms(); track r) {
-            <button (click)="roomFilter.set(r)" class="px-2.5 py-1 rounded-lg cursor-pointer" [class.bg-sky-600]="roomFilter() === r" [class.text-white]="roomFilter() === r" [class.bg-slate-800]="roomFilter() !== r" [class.text-slate-300]="roomFilter() !== r">{{ r }}</button>
-          }
-          <button (click)="roomFilter.set('')" class="px-2.5 py-1 rounded-lg cursor-pointer" [class.bg-sky-600]="roomFilter() === ''" [class.text-white]="roomFilter() === ''" [class.bg-slate-800]="roomFilter() !== ''" [class.text-slate-300]="roomFilter() !== ''">Cały dom</button>
-        </div>
-      }
+      <!-- Automatyzacje w zwijanych sekcjach po pomieszczeniach -->
+      @for (g of automationGroups(); track g.room) {
+        <section class="space-y-3">
+          <button
+            (click)="toggleRoom(g.room)"
+            class="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 text-left cursor-pointer transition-colors"
+            [attr.aria-expanded]="!isRoomCollapsed(g.room)"
+          >
+            <mat-icon class="text-sm !w-4 !h-4" [class.text-sky-400]="g.room" [class.text-slate-400]="!g.room">{{ g.room ? 'meeting_room' : 'home' }}</mat-icon>
+            <span class="font-bold text-white">{{ g.label }}</span>
+            <span class="text-[11px] font-mono px-1.5 py-0.5 rounded-md bg-slate-950 border border-slate-800 text-slate-400">{{ g.items.length }}</span>
+            <mat-icon class="ml-auto text-slate-500 !w-5 !h-5 transition-transform duration-200" [style.transform]="isRoomCollapsed(g.room) ? 'none' : 'rotate(180deg)'">expand_more</mat-icon>
+          </button>
 
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-        @for (a of visibleAutomations(); track a.id) {
-          <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2" [class.opacity-60]="!a.enabled">
-            <div class="flex items-start justify-between gap-2">
-              <div class="min-w-0">
-                @if (a.room) {
-                  <span class="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 mb-1 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold">
-                    <mat-icon class="text-[10px] !w-3 !h-3">meeting_room</mat-icon>{{ a.room }}
-                  </span>
-                }
-                <div class="font-bold text-white truncate">{{ a.name }}</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">{{ triggerSummary(a) }}@if (a.armedOnly) { <span class="ml-1 px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800/60">tylko gdy uzbrojony</span> }</div>
-              </div>
-              <button (click)="toggle(a)" class="shrink-0 w-11 h-6 rounded-full transition-colors cursor-pointer relative" [class.bg-emerald-600]="a.enabled" [class.bg-slate-700]="!a.enabled" [title]="a.enabled ? 'Włączona' : 'Wyłączona'">
-                <span class="absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all" [style.left.px]="a.enabled ? 22 : 2"></span>
-              </button>
+          @if (!isRoomCollapsed(g.room)) {
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              @for (a of g.items; track a.id) {
+                <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2" [class.opacity-60]="!a.enabled">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="font-bold text-white truncate">{{ a.name }}</div>
+                      <div class="text-[11px] text-slate-400 mt-0.5">{{ triggerSummary(a) }}@if (a.armedOnly) { <span class="ml-1 px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800/60">tylko gdy uzbrojony</span> }</div>
+                    </div>
+                    <button (click)="toggle(a)" class="shrink-0 w-11 h-6 rounded-full transition-colors cursor-pointer relative" [class.bg-emerald-600]="a.enabled" [class.bg-slate-700]="!a.enabled" [title]="a.enabled ? 'Włączona' : 'Wyłączona'">
+                      <span class="absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all" [style.left.px]="a.enabled ? 22 : 2"></span>
+                    </button>
+                  </div>
+                  <div class="text-[11px] text-slate-500 flex items-center gap-1 flex-wrap">
+                    <span class="inline-flex items-center gap-0.5" [class.text-sky-300]="a.active?.mode === 'window'" [title]="'Kiedy działa: ' + windowLabel(a)"><mat-icon class="text-xs !w-3.5 !h-3.5">schedule</mat-icon>{{ windowLabel(a) }}</span>
+                    · {{ a.actions.length }} akcj(i) · {{ a.conditions.items.length }} warunk(ów)
+                  </div>
+                  @if (a.lastResult) { <div class="text-[11px] text-slate-400 truncate" [title]="a.lastResult">⟳ {{ a.lastResult }}</div> }
+                  <div class="flex gap-2 pt-1">
+                    <button (click)="run(a)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs cursor-pointer flex items-center gap-1"><mat-icon class="text-xs !w-3.5 !h-3.5">play_arrow</mat-icon>Uruchom</button>
+                    <button (click)="edit(a)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs cursor-pointer flex items-center gap-1"><mat-icon class="text-xs !w-3.5 !h-3.5">edit</mat-icon>Edytuj</button>
+                    <button (click)="remove(a)" class="px-2.5 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-900 text-rose-300 text-xs cursor-pointer flex items-center gap-1"><mat-icon class="text-xs !w-3.5 !h-3.5">delete</mat-icon>Usuń</button>
+                  </div>
+                </div>
+              }
             </div>
-            <div class="text-[11px] text-slate-500 flex items-center gap-1 flex-wrap">
-              <span class="inline-flex items-center gap-0.5" [class.text-sky-300]="a.active?.mode === 'window'" [title]="'Kiedy działa: ' + windowLabel(a)"><mat-icon class="text-xs !w-3.5 !h-3.5">schedule</mat-icon>{{ windowLabel(a) }}</span>
-              · {{ a.actions.length }} akcj(i) · {{ a.conditions.items.length }} warunk(ów)
-            </div>
-            @if (a.lastResult) { <div class="text-[11px] text-slate-400 truncate" [title]="a.lastResult">⟳ {{ a.lastResult }}</div> }
-            <div class="flex gap-2 pt-1">
-              <button (click)="run(a)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs cursor-pointer flex items-center gap-1"><mat-icon class="text-xs !w-3.5 !h-3.5">play_arrow</mat-icon>Uruchom</button>
-              <button (click)="edit(a)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs cursor-pointer flex items-center gap-1"><mat-icon class="text-xs !w-3.5 !h-3.5">edit</mat-icon>Edytuj</button>
-              <button (click)="remove(a)" class="px-2.5 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-900 text-rose-300 text-xs cursor-pointer flex items-center gap-1"><mat-icon class="text-xs !w-3.5 !h-3.5">delete</mat-icon>Usuń</button>
-            </div>
-          </div>
-        }
-      </div>
+          }
+        </section>
+      }
     </div>
 
     @if (draft(); as d) {
@@ -712,17 +713,34 @@ export class AutomationsView {
 
   readonly automations = signal<Automation[]>([]);
   readonly roomsSvc = inject(Rooms);
-  /** null = wszystkie, '' = bez pomieszczenia (cały dom), inaczej nazwa. */
-  readonly roomFilter = signal<string | null>(null);
-  readonly automationRooms = computed(() => {
-    const used = new Set(this.automations().map((a) => a.room).filter((r): r is string => !!r));
-    return [...used].sort((a, b) => a.localeCompare(b, 'pl'));
+  /** Zwinięte sekcje pomieszczeń (klucz: nazwa pomieszczenia, '' = Cały dom). Domyślnie rozwinięte. */
+  readonly collapsedRooms = signal<Set<string>>(new Set());
+  /**
+   * Automatyzacje pogrupowane w sekcje po pomieszczeniach: nazwane pokoje alfabetycznie (pl),
+   * na końcu „Cały dom” (reguły bez pomieszczenia). Każda nowa reguła trafia do swojej sekcji,
+   * więc jest zawsze widoczna (bez filtra, który potrafił ją ukryć).
+   */
+  readonly automationGroups = computed(() => {
+    const groups = new Map<string, Automation[]>();
+    for (const a of this.automations()) {
+      const key = a.room ?? '';
+      const arr = groups.get(key);
+      if (arr) arr.push(a);
+      else groups.set(key, [a]);
+    }
+    const keys = [...groups.keys()].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, 'pl')));
+    return keys.map((room) => ({ room, label: room || 'Cały dom', items: groups.get(room)! }));
   });
-  readonly visibleAutomations = computed(() => {
-    const f = this.roomFilter();
-    if (f === null) return this.automations();
-    return this.automations().filter((a) => (a.room ?? '') === f);
-  });
+  isRoomCollapsed(room: string): boolean {
+    return this.collapsedRooms().has(room);
+  }
+  toggleRoom(room: string): void {
+    this.collapsedRooms.update((s) => {
+      const next = new Set(s);
+      next.has(room) ? next.delete(room) : next.add(room);
+      return next;
+    });
+  }
   /** Pomieszczenia z ustawień + bieżące, gdyby go na liście nie było. */
   roomOptions(current: string | null | undefined): string[] {
     const list = this.roomsSvc.list();
@@ -1131,10 +1149,19 @@ export class AutomationsView {
     this.saving.set(true);
     this.error.set(null);
     try {
-      if (d.id) await firstValueFrom(this.http.put(`/api/automations/${d.id}`, body));
-      else await firstValueFrom(this.http.post('/api/automations', body));
+      const res = d.id
+        ? await firstValueFrom(this.http.put<{ automation: Automation }>(`/api/automations/${d.id}`, body))
+        : await firstValueFrom(this.http.post<{ automation: Automation }>('/api/automations', body));
       this.draft.set(null);
       await this.load();
+      // Rozwiń sekcję pomieszczenia zapisanej reguły, żeby nowy kafelek był od razu widoczny.
+      const room = res?.automation?.room ?? '';
+      this.collapsedRooms.update((s) => {
+        if (!s.has(room)) return s;
+        const next = new Set(s);
+        next.delete(room);
+        return next;
+      });
     } catch (e: any) {
       this.error.set(e?.error?.message || 'Nie udało się zapisać.');
     } finally {
