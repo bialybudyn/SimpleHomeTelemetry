@@ -6,6 +6,9 @@ const cfg = { telegram_enabled: true, telegram_token: '111:ABC', telegram_chat_i
 
 function setup(snapFail = false) {
   const calls: { method: string; body: unknown }[] = [];
+  const power: { id: string; on: boolean }[] = [];
+  const sirens: { id: string; on: boolean }[] = [];
+  const scheduled: { at: number; label: string; action: unknown }[] = [];
   const fakeFetch = (async (url: string, init?: RequestInit) => {
     const method = String(url).split('/').pop()!;
     calls.push({ method, body: init?.body instanceof FormData ? Object.fromEntries([...init.body.entries()].map(([k, v]) => [k, typeof v === 'string' ? v : 'FILE'])) : JSON.parse(String(init?.body ?? '{}')) });
@@ -15,11 +18,21 @@ function setup(snapFail = false) {
     config: () => cfg,
     cameras: () => [{ id: 'a', name: 'Taras' }, { id: 'b', name: 'PTZ Schody' }],
     snapshot: async (id) => (snapFail && id === 'b' ? { error: 'brak obrazu' } : Buffer.from([0xff, 0xd8, 0xff])),
+    devices: () => [{ id: 'g', name: 'Oświetlenie Ganek', on: false }, { id: 's', name: 'Gniazdo Salon', on: true }],
+    setPower: async (id, on) => (power.push({ id, on }), on ? 'włączone' : 'wyłączone'),
+    cameraAlarm: async (id, on) => (sirens.push({ id, on }), on ? 'syrena włączona' : 'syrena wyłączona'),
+    listen: async (id) => (id === 'b' ? { error: 'brak mikrofonu' } : Buffer.from([0x4f, 0x67, 0x67, 0x53])),
+    scheduleOnce: (at, label, action) => (scheduled.push({ at, label, action }), { id: 'os_1', at, label, action }),
+    pendingJobs: () => scheduled.map((s, i) => ({ id: `os_${i}`, at: s.at, label: s.label, action: s.action as never })),
+    cancelJobs: () => scheduled.splice(0).length,
     fetch: fakeFetch,
     now: () => new Date('2026-12-20T18:30:00Z'),
   });
-  return { bot, calls };
+  return { bot, calls, power, sirens, scheduled };
 }
+
+const owner = { chat: { id: 42, type: 'private', first_name: 'Bartek' } } as const;
+const lastText = (calls: { method: string; body: unknown }[]) => String((calls.filter((c) => c.method === 'sendMessage').at(-1)!.body as { text: string }).text);
 
 describe('bot Telegram', () => {
   it('/foto od właściciela: album ze wszystkich kamer', async () => {
@@ -51,5 +64,81 @@ describe('bot Telegram', () => {
     expect(r).toBe('zdjęcia na Telegram: 1, nieudane: 1');
     expect((calls.find((c) => c.method === 'sendPhoto')!.body as Record<string, string>)['caption']).toBe('Ktoś przy bramie\nTaras · 19:30');
     expect(String((calls.find((c) => c.method === 'sendMessage')!.body as { text: string }).text)).toContain('PTZ Schody: brak obrazu');
+  });
+
+  it('/wlacz po nazwie włącza urządzenie od razu', async () => {
+    const { bot, power, calls } = setup();
+    await bot.handle({ ...owner, text: '/wlacz Ganek' });
+    expect(power).toEqual([{ id: 'g', on: true }]);
+    expect(lastText(calls)).toContain('Oświetlenie Ganek: włącz');
+  });
+
+  it('/wylacz działa bez polskich znaków', async () => {
+    const { bot, power } = setup();
+    await bot.handle({ ...owner, text: '/wylacz oswietlenie ganek' });
+    expect(power).toEqual([{ id: 'g', on: false }]);
+  });
+
+  it('„o 18:00” w przyszłości planuje zlecenie, nie włącza od razu', async () => {
+    const { bot, power, scheduled, calls } = setup();
+    // teraz 19:30 czasu warszawskiego → 20:00 jest w przyszłości
+    await bot.handle({ ...owner, text: '/wlacz Ganek o 20:00' });
+    expect(power).toHaveLength(0);
+    expect(scheduled).toHaveLength(1);
+    expect(scheduled[0].label).toBe('Oświetlenie Ganek: włącz');
+    expect(scheduled[0].action).toEqual({ kind: 'power', deviceId: 'g', on: true });
+    expect(lastText(calls)).toContain('dziś o 20:00');
+  });
+
+  it('godzina, która już minęła, nie planuje i ostrzega', async () => {
+    const { bot, power, scheduled, calls } = setup();
+    await bot.handle({ ...owner, text: '/wlacz Ganek o 19:00' });
+    expect(power).toHaveLength(0);
+    expect(scheduled).toHaveLength(0);
+    expect(lastText(calls)).toContain('już dziś minęła');
+  });
+
+  it('nieznane urządzenie podpowiada listę', async () => {
+    const { bot, power, calls } = setup();
+    await bot.handle({ ...owner, text: '/wlacz piwnica' });
+    expect(power).toHaveLength(0);
+    expect(lastText(calls)).toContain('Nie znam urządzenia');
+  });
+
+  it('/urzadzenia pokazuje stan', async () => {
+    const { bot, calls } = setup();
+    await bot.handle({ ...owner, text: '/urzadzenia' });
+    const t = lastText(calls);
+    expect(t).toContain('🟢 Gniazdo Salon');
+    expect(t).toContain('⚪ Oświetlenie Ganek');
+  });
+
+  it('/syrena Taras włącza, „stop” wyłącza', async () => {
+    const { bot, sirens } = setup();
+    await bot.handle({ ...owner, text: '/syrena Taras' });
+    await bot.handle({ ...owner, text: '/syrena Taras stop' });
+    expect(sirens).toEqual([{ id: 'a', on: true }, { id: 'a', on: false }]);
+  });
+
+  it('/podsluch wysyła wiadomość głosową', async () => {
+    const { bot, calls } = setup();
+    await bot.handle({ ...owner, text: '/podsluch Taras 6' });
+    expect(calls.some((c) => c.method === 'sendVoice')).toBe(true);
+  });
+
+  it('/podsluch z kamery bez mikrofonu zwraca błąd', async () => {
+    const { bot, calls } = setup();
+    await bot.handle({ ...owner, text: '/podsluch Schody' });
+    expect(calls.some((c) => c.method === 'sendVoice')).toBe(false);
+    expect(lastText(calls)).toContain('brak mikrofonu');
+  });
+
+  it('/plan pokazuje zaplanowane i anuluje', async () => {
+    const { bot, calls } = setup();
+    await bot.handle({ ...owner, text: '/wlacz Ganek o 20:00' });
+    await bot.handle({ ...owner, text: '/plan' });
+    expect(lastText(calls)).toContain('Oświetlenie Ganek: włącz');
+    await bot.handle({ ...owner, text: '/plan anuluj' });
+    expect(lastText(calls)).toContain('Skasowano');
   });
 });

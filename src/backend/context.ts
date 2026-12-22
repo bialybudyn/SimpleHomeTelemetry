@@ -49,6 +49,8 @@ import { applyTracking, trackingState } from './cctv/tracking-toggle';
 import { DEFAULT_PTZ_TIMINGS } from './cctv/ptz-control';
 import { UptimeService } from './uptime/service';
 import { TelegramBot } from './telegram-bot';
+import { OneShotScheduler, type OneShotAction, type OneShotJob } from './telegram/one-shot';
+import { captureAudioClip } from './cctv/audio-clip';
 
 export interface Backend {
   db: Db;
@@ -451,7 +453,22 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     },
   });
 
-  // Bot Telegram: /foto, /kamery z czatu właściciela; akcja automatyzacji „zdjęcie na Telegram”
+  // Sterowanie urządzeniem (gniazdo/przełącznik/wentylator) — wspólne dla bota i zleceń jednorazowych
+  const CONTROLLABLE = new Set(['plug', 'switch', 'fan', 'valve']);
+  const setPower = async (id: string, on: boolean): Promise<string> => {
+    const dev = registry.get(id);
+    if (!dev) return 'urządzenie nieznane';
+    const driver = registry.driverFor(dev);
+    if (!driver) return `brak sterownika dla ${dev.friendly_name}`;
+    const res = await driver.sendCommand(dev, { state: on ? 'ON' : 'OFF' });
+    registry.audit('control', dev, `${dev.friendly_name}: ${on ? 'włącz' : 'wyłącz'} (Telegram)`);
+    return res.message || (on ? 'włączone' : 'wyłączone');
+  };
+
+  // Jednorazowe zlecenia z czatu („włącz Ganek o 18:00”) — utrwalane, re-arm po restarcie
+  let oneShot: OneShotScheduler | null = null;
+
+  // Bot Telegram: /foto, /kamery, sterowanie, syrena, podsłuch; akcja automatyzacji „zdjęcie na Telegram”
   const telegramBot = new TelegramBot({
     config: () => notifier.getConfig(),
     cameras: () => cctv.cameras().filter((c) => c.enabled !== false).map((c) => ({ id: c.id, name: c.name })),
@@ -459,8 +476,32 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       const r = await cctv.snapshot(id);
       return 'frame' in r ? r.frame : { error: r.error };
     },
+    devices: () =>
+      registry
+        .all()
+        .filter((d) => !d.is_deleted && d.category && CONTROLLABLE.has(d.category))
+        .map((d) => ({ id: d.ieee_address, name: d.friendly_name, on: d.state === 'ON' ? true : d.state === 'OFF' ? false : null }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'pl')),
+    setPower,
+    cameraAlarm: (id, on) => cctv.cameraAlarm(id, on),
+    listen: async (id, seconds) => {
+      const cam = cctv.configsWithSecrets().find((c) => c.id === id);
+      if (!cam) return { error: 'Nie ma takiej kamery.' };
+      return captureAudioClip(cam.url, seconds);
+    },
+    scheduleOnce: (at, label, action) => oneShot!.add(at, label, action),
+    pendingJobs: () => oneShot?.pending() ?? [],
+    cancelJobs: () => oneShot?.cancelAll() ?? 0,
   });
   rules.telegramPhoto = (ids, caption) => telegramBot.sendCameras(ids, caption);
+
+  const ONESHOT_KEY = 'telegram_oneshot';
+  oneShot = new OneShotScheduler({
+    load: () => db.getSetting<OneShotJob[]>(ONESHOT_KEY, []),
+    save: (jobs) => db.setSetting(ONESHOT_KEY, jobs),
+    exec: (action: OneShotAction) => (action.kind === 'power' ? setPower(action.deviceId, action.on) : cctv.cameraAlarm(action.cameraId, action.on)),
+    notify: (text) => void telegramBot.notifyOwner(text),
+  });
 
   // Dostępność usług w sieci, łącze internetowe i pomiar prędkości → powiadomienia (panel, e-mail, Telegram, push)
   const uptime = new UptimeService(db, { notify: (level, subject, message) => notifier.system('uptime', level, subject, message) });
@@ -552,6 +593,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       storm.start();
       uptime.start();
       telegramBot.start();
+      oneShot?.start();
       cameraFinder.start();
       // Harmonogram działania kamer: podgląd poza nim jest zatrzymywany
       scheduleTimer = setInterval(() => cctv.enforceSchedules(), 30_000);
@@ -575,6 +617,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       storm.stop();
       uptime.stop();
       telegramBot.stop();
+      oneShot?.stop();
       cameraFinder.stop();
       rules.stop();
       heating.stop();
