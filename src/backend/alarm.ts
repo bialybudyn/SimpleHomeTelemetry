@@ -96,6 +96,8 @@ export class AlarmSystem {
   private sensor: string | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly last = new Map<string, boolean>();
+  /** Poprzedni stan sabotażu (tamper) per czujnik — do wykrycia zbocza fałsz→prawda. */
+  private readonly lastTamper = new Map<string, boolean>();
   private unsub: (() => void) | null = null;
   /** Kamery włączone przez ten alarm (do wyłączenia po syrenie / rozbrojeniu). */
   private camerasOn: string[] = [];
@@ -116,7 +118,10 @@ export class AlarmSystem {
 
   start(): void {
     if (this.unsub) return;
-    for (const d of this.deps.devices()) this.last.set(d.ieee_address, cameraSensorActive(d));
+    for (const d of this.deps.devices()) {
+      this.last.set(d.ieee_address, cameraSensorActive(d));
+      this.lastTamper.set(d.ieee_address, d.tamper_alarm === true);
+    }
     // Restart serwera przy uzbrojonym domu: od razu czuwa (bez ponownego odliczania)
     if (this.arm.armed()) this.setPhase('armed', null, null);
     this.unsub = this.events.subscribe((ev) => {
@@ -278,6 +283,7 @@ export class AlarmSystem {
   }
 
   private onDevice(d: Device): void {
+    this.checkTamper(d);
     const active = cameraSensorActive(d);
     const prev = this.last.get(d.ieee_address);
     this.last.set(d.ieee_address, active);
@@ -300,6 +306,25 @@ export class AlarmSystem {
       if (cfg.photos && d.motion_camera_id && !cams.includes(d.motion_camera_id)) cams.unshift(d.motion_camera_id);
       if (cams.length) this.deps.photos?.(cams, label, this.phase === 'alarm');
     }
+  }
+
+  /** Sabotaż (tamper) czujnika uzbrajającego dom → alarm od razu, bez zwłoki na wejście. */
+  private checkTamper(d: Device): void {
+    const tampered = d.tamper_alarm === true;
+    const prev = this.lastTamper.get(d.ieee_address);
+    this.lastTamper.set(d.ieee_address, tampered);
+    if (!tampered || prev === true) return; // tylko zbocze fałsz/brak → prawda (restart z tamperem nie odpala)
+    if (prev === undefined) {
+      // Nowy wpis bez historii: tylko świeża wiadomość, nie stan zapamiętany przez mostek
+      const seen = d.last_seen ? Date.parse(d.last_seen) : NaN;
+      if (!Number.isFinite(seen) || this.now() - seen > 10_000) return;
+    }
+    if (this.phase !== 'armed' && this.phase !== 'entry') return; // w 'alarm' syrena już wyje
+    // tylko czujniki objęte alarmem; sabotaż pozostałych zostaje samym powiadomieniem
+    if (!this.activeSensors().some((x) => x.id === d.ieee_address)) return;
+    const label = `${d.friendly_name}: sabotaż`;
+    console.warn(`[ALARM] Sabotaż przy uzbrojonym domu: ${d.friendly_name}`);
+    this.trigger(label);
   }
 
   private react(cfg: AlarmConfig, s: AlarmSensor, label: string): void {

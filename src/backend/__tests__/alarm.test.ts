@@ -150,4 +150,25 @@ describe('alarm domu', () => {
     alarm.resetPin();
     expect(alarm.status()).toMatchObject({ pin: false, lockedUntil: null });
   }, 20_000);
+
+  it('sabotaż (tamper) czujnika objętego alarmem → alarm od razu; spoza alarmu nie wyzwala', () => {
+    const { alarm, arm, notify, cameraAlarm, update } = setup();
+    arm.set(true, 'test');
+    vi.advanceTimersByTime(30_000);
+    expect(alarm.status().phase).toBe('armed');
+    update('other', { tamper_alarm: true }); // czujnik spoza alarmu (allContacts:false) — tylko powiadomienie
+    expect(alarm.status().phase).toBe('armed');
+    update('win', { tamper_alarm: true }); // czujnik objęty alarmem → od razu, bez zwłoki na wejście
+    expect(alarm.status()).toMatchObject({ phase: 'alarm', sensor: 'Okno kuchnia: sabotaż' });
+    expect(notify).toHaveBeenCalledWith('critical', 'ALARM', expect.stringContaining('sabotaż'));
+    expect(cameraAlarm).toHaveBeenCalledWith('cam1', true);
+  });
+
+  it('sabotaż sprzed uzbrojenia nie wyzwala alarmu po uzbrojeniu (zbocze, nie stan)', () => {
+    const { alarm, arm, update } = setup();
+    update('win', { tamper_alarm: true }); // sabotaż zanim uzbrojono
+    arm.set(true, 'test');
+    vi.advanceTimersByTime(30_000);
+    expect(alarm.status().phase).toBe('armed'); // brak alarmu mimo tamper=true
+  });
 });
