@@ -108,6 +108,7 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
     active,
     cooldownSec: typeof b['cooldownSec'] === 'number' ? b['cooldownSec'] : undefined,
     armedOnly: b['armedOnly'] === true ? true : undefined,
+    cancelOnRevert: typeof b['cancelOnRevert'] === 'boolean' ? (b['cancelOnRevert'] as boolean) : undefined,
     room: typeof b['room'] === 'string' && b['room'].trim() ? b['room'].trim().replace(/\s+/g, ' ').slice(0, 40) : null,
     lastRun: null,
     lastResult: null,

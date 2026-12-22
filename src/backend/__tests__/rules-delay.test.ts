@@ -89,6 +89,59 @@ describe('automatyzacje: akcja z opóźnieniem', () => {
     expect(count('Zgaś')).toBe(1);
   });
 
+  it('ruch: „anuluj przy powrocie” włączony → ustanie ruchu odwołuje opóźnioną akcję', async () => {
+    const { msg, count } = setup();
+    b.rules.create({
+      id: 'mr', name: 'Ruch anuluj', enabled: true,
+      trigger: { kind: 'motion', deviceIds: ['0xpir'] },
+      conditions: { logic: 'AND', items: [] },
+      actions: [{ kind: 'notification', level: 'info', subject: 'Alarm', message: 'Alarm', delaySec: 0.2 }],
+      cancelOnRevert: true,
+    });
+    msg('Czujnik ganek', { occupancy: true });
+    await wait(20);
+    expect(b.rules.pendingDelayed('mr')).toBe(1);
+    msg('Czujnik ganek', { occupancy: false }); // ruch ustał przed opóźnieniem
+    await wait(20);
+    expect(b.rules.pendingDelayed('mr')).toBe(0);
+    await wait(250);
+    expect(count('Alarm')).toBe(0);
+  });
+
+  it('ruch: domyślnie (bez flagi) ustanie ruchu NIE odwołuje opóźnionej akcji', async () => {
+    const { msg, count } = setup();
+    b.rules.create({
+      id: 'md', name: 'Ruch domyślnie', enabled: true,
+      trigger: { kind: 'motion', deviceIds: ['0xpir'] },
+      conditions: { logic: 'AND', items: [] },
+      actions: [{ kind: 'notification', level: 'info', subject: 'Foto', message: 'Foto', delaySec: 0.2 }],
+    });
+    msg('Czujnik ganek', { occupancy: true });
+    await wait(20);
+    msg('Czujnik ganek', { occupancy: false });
+    await wait(250);
+    expect(count('Foto')).toBe(1);
+  });
+
+  it('stan urządzenia: „anuluj przy powrocie” wyłączony → akcja mimo powrotu stanu', async () => {
+    const { msg, count } = setup();
+    b.rules.create({
+      id: 'dk', name: 'Drzwi bez anulowania', enabled: true,
+      trigger: { kind: 'device_state', deviceId: '0xdoor', attribute: 'contact', op: '==', value: true },
+      conditions: { logic: 'AND', items: [] },
+      actions: [{ kind: 'notification', level: 'info', subject: 'Zrób', message: 'Zrób', delaySec: 0.2 }],
+      cancelOnRevert: false,
+    });
+    msg('Drzwi Wejściowe', { contact: true }); // wyzwalacz: zamknięte
+    await wait(20);
+    expect(b.rules.pendingDelayed('dk')).toBe(1);
+    msg('Drzwi Wejściowe', { contact: false }); // stan wrócił — ale flaga wyłączona
+    await wait(20);
+    expect(b.rules.pendingDelayed('dk')).toBe(1);
+    await wait(250);
+    expect(count('Zrób')).toBe(1);
+  });
+
   it('usunięcie automatyzacji anuluje czekające akcje', async () => {
     const { msg, count } = setup();
     b.rules.create({

@@ -615,6 +615,17 @@ function newDraft(): Automation {
               <span class="text-[11px] text-slate-500">(przycisk „Uzbrój alarm” na Pulpicie albo głosem)</span>
             </label>
 
+            @if (showCancelOnRevert(d)) {
+              <label class="flex items-start gap-2 cursor-pointer text-sm text-slate-300">
+                <input type="checkbox" class="accent-fuchsia-500 mt-0.5" [checked]="effectiveCancelOnRevert(d)" (change)="patch({ cancelOnRevert: checked($event) })" />
+                <mat-icon class="text-sm !w-4 !h-4 text-fuchsia-400 mt-0.5">timer_off</mat-icon>
+                <span>
+                  Anuluj akcję z opóźnieniem, jeśli stan wróci wcześniej
+                  <span class="block text-[11px] text-slate-500">np. komunikat odezwie się tylko, gdy drzwi zostaną otwarte przez całe opóźnienie. Wyłącz, by akcja (np. zdjęcie przy uzbrojeniu) wykonała się mimo szybkiego zamknięcia.</span>
+                </span>
+              </label>
+            }
+
             <div class="flex items-center gap-2">
               <label class="lbl !mb-0">Odstęp między odpaleniami (s)</label>
               <input type="number" class="field !w-24" [value]="d.cooldownSec ?? 30" (input)="patch({ cooldownSec: num($event) })" />
@@ -916,6 +927,17 @@ export class AutomationsView {
   }
   private valueLabel(attr: string, v: unknown): string {
     return this.attrDef(attr)?.states?.find((s) => String(s.value) === String(v))?.label ?? String(v);
+  }
+
+  /** Przełącznik „anuluj przy powrocie” ma sens tylko dla wyzwalaczy, które wracają, i gdy jest akcja z opóźnieniem. */
+  showCancelOnRevert(d: Automation): boolean {
+    const k = d.trigger.kind;
+    const revertable = k === 'device_state' || k === 'inverter' || k === 'motion';
+    return revertable && d.actions.some((x) => Number((x as { delaySec?: number }).delaySec ?? 0) > 0);
+  }
+  /** Efektywna wartość flagi (gdy niezapisana: „stan urządzenia” i „falownik” anulują, „ruch” nie). */
+  effectiveCancelOnRevert(d: Automation): boolean {
+    return d.cancelOnRevert ?? (d.trigger.kind === 'device_state' || d.trigger.kind === 'inverter');
   }
 
   windowLabel(a: Automation): string { return activeWindowLabel(a.active); }

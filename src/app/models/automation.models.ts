@@ -151,6 +151,12 @@ export interface Automation {
   room?: string | null;
   /** Działa tylko, gdy dom jest uzbrojony (przycisk „Uzbrój alarm” na Pulpicie albo głosem). */
   armedOnly?: boolean;
+  /**
+   * Czy anulować akcję czekającą na opóźnienie, gdy stan wyzwalacza wróci przed jej wykonaniem
+   * (np. drzwi się zamkną / ruch ustanie). Domyślnie (undefined): wyzwalacze „stan urządzenia”
+   * i „falownik” anulują, „ruch lub otwarcie” nie — zachowanie zgodne z dotychczasowym.
+   */
+  cancelOnRevert?: boolean;
   /** Ustawiane przez silnik po uruchomieniu. */
   lastRun?: string | null;
   lastResult?: string | null;

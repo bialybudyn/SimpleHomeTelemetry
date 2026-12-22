@@ -201,12 +201,29 @@ export class RulesService {
             this.extendDelayed(a.id);
           }
         }
+      } else if (prev === true) {
+        // czujnik wrócił do spoczynku (drzwi zamknięte / brak ruchu) — reguły z „anuluj przy powrocie”
+        // odwołują czekającą akcję (dla kilku czujników liczy się każdy z nich z osobna)
+        for (const a of this.automations) {
+          if (!a.enabled || a.trigger.kind !== 'motion' || !a.trigger.deviceIds.includes(id)) continue;
+          if (this.cancelOnRevertActive(a) && (this.cancelDelayed(a.id) || a.actions.some((x) => Number(x.delaySec ?? 0) > 0))) this.lastFired.delete(a.id);
+        }
       }
     }
     for (const a of this.automations) {
       if (!a.enabled || a.trigger.kind !== 'device_state' || a.trigger.deviceId !== id) continue;
       if (this.triggerFires(a, dev![a.trigger.attribute])) void this.fire(a, `stan: ${a.trigger.attribute}`);
     }
+  }
+
+  /**
+   * Czy przy powrocie stanu wyzwalacza anulować czekającą opóźnioną akcję. Gdy użytkownik nie
+   * ustawił flagi: „stan urządzenia” i „falownik” anulują (drzwi się zamkną → komunikat odpada),
+   * a „ruch lub otwarcie” nie — żeby opóźnione akcje pod uzbrojenie (np. zdjęcie na Telegram)
+   * nie znikały po szybkim zamknięciu drzwi.
+   */
+  private cancelOnRevertActive(a: Automation): boolean {
+    return a.cancelOnRevert ?? (a.trigger.kind === 'device_state' || a.trigger.kind === 'inverter');
   }
 
   /** Detekcja zbocza: odpala tylko na przejściu w stan aktywny (lub na zmianie dla 'changed'). */
@@ -221,9 +238,9 @@ export class RulesService {
     const active = compareOp(actual, t.op, (t as { value?: unknown }).value);
     const was = this.lastActive.get(a.id) ?? false;
     this.lastActive.set(a.id, active);
-    // Wyzwalacz przestał być spełniony (drzwi znów otwarte) — zaplanowane akcje odpadają,
-    // a ponowne spełnienie odpala regułę od razu (bez czekania na odstęp między odpaleniami)
-    if (!active && was && (this.cancelDelayed(a.id) || a.actions.some((x) => Number(x.delaySec ?? 0) > 0))) this.lastFired.delete(a.id);
+    // Wyzwalacz przestał być spełniony (drzwi znów zamknięte) — jeśli reguła anuluje przy powrocie,
+    // zaplanowane akcje odpadają, a ponowne spełnienie odpala ją od razu (bez odstępu między odpaleniami)
+    if (!active && was && this.cancelOnRevertActive(a) && (this.cancelDelayed(a.id) || a.actions.some((x) => Number(x.delaySec ?? 0) > 0))) this.lastFired.delete(a.id);
     return active && !was;
   }
 
