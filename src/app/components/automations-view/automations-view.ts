@@ -53,6 +53,7 @@ const ATTR_DEFS: AttrDef[] = [
   { v: 'daily_irrigation_volume', label: 'Woda dziś (L)', category: 'valve' },
   { v: 'last_temperature', label: 'Temperatura (°C)' },
   { v: 'last_humidity', label: 'Wilgotność (%)' },
+  { v: 'last_pressure', label: 'Ciśnienie (hPa)' },
   { v: 'illuminance', label: 'Natężenie światła (lx)' },
   { v: 'power', label: 'Moc (W)' },
   { v: 'voltage', label: 'Napięcie (V)' },

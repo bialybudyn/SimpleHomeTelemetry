@@ -117,6 +117,7 @@ export class DeviceRegistry {
         linkquality: null,
         last_temperature: null,
         last_humidity: null,
+        last_pressure: null,
         raw_state: {},
       };
       this.devices.set(id, dev);

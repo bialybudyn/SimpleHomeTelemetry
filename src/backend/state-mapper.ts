@@ -36,6 +36,7 @@ const DIRECT_KEYS = new Set<string>([
 const ALIASES: Record<string, string> = {
   temperature: 'last_temperature',
   humidity: 'last_humidity',
+  pressure: 'last_pressure',
   occupied_heating_setpoint: 'current_heating_setpoint',
   current_heating_setpoint: 'current_heating_setpoint',
   presence: 'occupancy',

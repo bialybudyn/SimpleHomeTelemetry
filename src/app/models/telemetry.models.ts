@@ -164,6 +164,8 @@ export interface Device {
   // Czujniki temperatury i wilgotności (Sonoff SNZB-02 / SNZB-02D / Tuya TS0201)
   last_temperature: number | null;
   last_humidity: number | null;
+  /** Ciśnienie atmosferyczne w hPa (czujniki z barometrem, np. Sonoff SNZB-02M „AirGuard TH Pressure”). */
+  last_pressure?: number | null;
 
   // Głowice termostatyczne Sonoff TRVZB / TRVZB Gen 2 & Tuya TRV
   current_heating_setpoint?: number | null;

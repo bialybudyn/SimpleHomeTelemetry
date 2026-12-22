@@ -1442,6 +1442,22 @@ import {
               }
             </div>
           </div>
+
+          <!-- Kafelek Ciśnienie (czujniki z barometrem, np. SNZB-02M AirGuard TH Pressure) -->
+          @if (hasPressure()) {
+            <div class="col-span-2 p-3 rounded-xl bg-slate-950/80 border border-slate-800/80">
+              <div class="flex items-center gap-1 text-[11px] font-medium text-slate-400 mb-1">
+                <mat-icon class="text-violet-400 text-xs !w-3.5 !h-3.5">compress</mat-icon>
+                <span>Ciśnienie</span>
+              </div>
+              <div class="flex items-baseline gap-1">
+                <span class="text-2xl font-bold font-mono text-white tabular-nums tracking-tight">
+                  {{ formattedPressure() }}
+                </span>
+                <span class="text-xs font-mono text-violet-400">hPa</span>
+              </div>
+            </div>
+          }
         </div>
       }
 
@@ -2235,6 +2251,16 @@ export class DeviceCard {
   readonly formattedHum = computed(() => {
     const h = this.device().last_humidity;
     return h !== undefined && h !== null ? h.toFixed(1) : 'brak danych';
+  });
+
+  readonly hasPressure = computed(() => {
+    const p = this.device().last_pressure;
+    return p !== undefined && p !== null;
+  });
+
+  readonly formattedPressure = computed(() => {
+    const p = this.device().last_pressure;
+    return p !== undefined && p !== null ? Math.round(p).toString() : 'brak danych';
   });
 
   readonly batteryIcon = computed(() => {
