@@ -1162,6 +1162,13 @@ import {
               </div>
             </div>
           </div>
+          <!-- Sabotaż (tamper): czujniki z ochroną przed zdjęciem, np. SNZB-04PR2 -->
+          @if (device().tamper_alarm !== undefined && device().tamper_alarm !== null) {
+            <div class="text-xs font-mono flex items-center gap-1" [class.text-red-400]="device().tamper_alarm" [class.text-emerald-400]="!device().tamper_alarm" [title]="'Ochrona przed zdjęciem czujnika'">
+              <mat-icon class="text-sm !w-4 !h-4">{{ device().tamper_alarm ? 'gpp_bad' : 'verified_user' }}</mat-icon>
+              <span>{{ device().tamper_alarm ? 'SABOTAŻ' : 'OK' }}</span>
+            </div>
+          }
         </div>
       }
 

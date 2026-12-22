@@ -406,6 +406,10 @@ export class DeviceRegistry {
     if (state['smoke'] === true || state['smoke_alarm'] === true) {
       this.notifier.alarm(dev, 'smoke', 'Wykryto dym!');
     }
+    // Sabotaż: czujnik zdjęty z podstawy / otwarta obudowa (np. Sonoff SNZB-04PR2). Cooldown chroni przed powtórkami.
+    if (state['tamper'] === true) {
+      this.notifier.alarm(dev, 'tamper', 'Czujnik naruszony lub zdjęty z podstawy (sabotaż).');
+    }
     // Elektrozawór wody: wyciek za zaworem i brak wody na wejściu
     const valveStatus = typeof state['current_device_status'] === 'string' ? state['current_device_status'] : '';
     if (valveStatus.includes('water_leakage')) this.notifier.alarm(dev, 'valve_leak', 'Zawór wykrył wyciek wody!');
