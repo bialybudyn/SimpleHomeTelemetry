@@ -74,4 +74,47 @@ describe('OneShotScheduler', () => {
     expect(sched.cancelAll()).toBe(2);
     expect(sched.pending()).toHaveLength(0);
   });
+
+  it('codzienne zlecenie po odpaleniu przestawia się na następny dzień', async () => {
+    const execs: OneShotAction[] = [];
+    const s = store();
+    const sched = new OneShotScheduler({ load: s.load, save: s.save, exec: async (a) => (execs.push(a), 'ok'), notify: () => undefined });
+    const at = Date.now() + 60_000;
+    sched.add(at, 'Ganek: włącz', { kind: 'power', deviceId: 'g', on: true }, 'daily');
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(execs).toHaveLength(1);
+    // nie skasowane — przestawione o ~dobę
+    expect(s.current()).toHaveLength(1);
+    const next = s.current()[0];
+    expect(next.repeat).toBe('daily');
+    expect(next.at).toBeGreaterThan(at + 23 * 3600_000);
+
+    await vi.advanceTimersByTimeAsync(24 * 3600_000);
+    expect(execs).toHaveLength(2);
+  });
+
+  it('start(): przegapione codzienne nie odpala wstecz, tylko przestawia w przyszłość', async () => {
+    const now = Date.now();
+    const execs: OneShotAction[] = [];
+    const s = store([{ id: 'd', at: now - 3 * 3600_000, label: 'ranek', action: { kind: 'power', deviceId: 'g', on: true }, repeat: 'daily' }]);
+    const sched = new OneShotScheduler({ load: s.load, save: s.save, exec: async (a) => (execs.push(a), 'ok'), notify: () => undefined });
+    sched.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(execs).toHaveLength(0);
+    expect(s.current()[0].at).toBeGreaterThan(now);
+  });
+
+  it('akcje announce i photo przechodzą do exec', async () => {
+    const execs: OneShotAction[] = [];
+    const s = store();
+    const sched = new OneShotScheduler({ load: s.load, save: s.save, exec: async (a) => (execs.push(a), 'ok'), notify: () => undefined });
+    sched.add(Date.now() - 1, 'powiedz', { kind: 'announce', text: 'Pobudka' });
+    sched.add(Date.now() - 1, 'foto', { kind: 'photo', cameraIds: ['a', 'b'] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(execs).toEqual([
+      { kind: 'announce', text: 'Pobudka' },
+      { kind: 'photo', cameraIds: ['a', 'b'] },
+    ]);
+  });
 });

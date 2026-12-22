@@ -8,7 +8,9 @@ function setup(snapFail = false) {
   const calls: { method: string; body: unknown }[] = [];
   const power: { id: string; on: boolean }[] = [];
   const sirens: { id: string; on: boolean }[] = [];
-  const scheduled: { at: number; label: string; action: unknown }[] = [];
+  const announced: string[] = [];
+  const scheduled: { at: number; label: string; action: unknown; repeat?: 'daily' }[] = [];
+  let armed = false;
   const fakeFetch = (async (url: string, init?: RequestInit) => {
     const method = String(url).split('/').pop()!;
     calls.push({ method, body: init?.body instanceof FormData ? Object.fromEntries([...init.body.entries()].map(([k, v]) => [k, typeof v === 'string' ? v : 'FILE'])) : JSON.parse(String(init?.body ?? '{}')) });
@@ -22,13 +24,19 @@ function setup(snapFail = false) {
     setPower: async (id, on) => (power.push({ id, on }), on ? 'włączone' : 'wyłączone'),
     cameraAlarm: async (id, on) => (sirens.push({ id, on }), on ? 'syrena włączona' : 'syrena wyłączona'),
     listen: async (id) => (id === 'b' ? { error: 'brak mikrofonu' } : Buffer.from([0x4f, 0x67, 0x67, 0x53])),
-    scheduleOnce: (at, label, action) => (scheduled.push({ at, label, action }), { id: 'os_1', at, label, action }),
-    pendingJobs: () => scheduled.map((s, i) => ({ id: `os_${i}`, at: s.at, label: s.label, action: s.action as never })),
+    scheduleOnce: (at, label, action, repeat) => (scheduled.push({ at, label, action, repeat }), { id: 'os_1', at, label, action, ...(repeat ? { repeat } : {}) }),
+    pendingJobs: () => scheduled.map((s, i) => ({ id: `os_${i}`, at: s.at, label: s.label, action: s.action as never, ...(s.repeat ? { repeat: s.repeat } : {}) })),
     cancelJobs: () => scheduled.splice(0).length,
+    armed: () => armed,
+    setArmed: (on) => ((armed = on), on ? 'dom uzbrojony' : 'dom rozbrojony'),
+    announce: async (text) => (announced.push(text), 'wysłane na telewizor (1)'),
+    homeStatus: () => '🏠 Dom — 🔓 rozbrojony\nUrządzenia: 5/6 online\n🌡️ 21.3°C · piec grzeje 🔥',
+    inverterText: () => '☀️ Falownik\nProdukcja PV: 1500 W',
+    heatingText: () => '🌡️ Ogrzewanie:\nPiec: 21.3°C 🔥 grzeje',
     fetch: fakeFetch,
     now: () => new Date('2026-12-20T18:30:00Z'),
   });
-  return { bot, calls, power, sirens, scheduled };
+  return { bot, calls, power, sirens, scheduled, announced, isArmed: () => armed };
 }
 
 const owner = { chat: { id: 42, type: 'private', first_name: 'Bartek' } } as const;
@@ -140,5 +148,69 @@ describe('bot Telegram', () => {
     expect(lastText(calls)).toContain('Oświetlenie Ganek: włącz');
     await bot.handle({ ...owner, text: '/plan anuluj' });
     expect(lastText(calls)).toContain('Skasowano');
+  });
+
+  it('/status zwraca podsumowanie domu', async () => {
+    const { bot, calls } = setup();
+    await bot.handle({ ...owner, text: '/status' });
+    expect(lastText(calls)).toContain('🏠 Dom');
+  });
+
+  it('/uzbroj i /rozbroj przestawiają alarm; powtórka mówi, że już', async () => {
+    const { bot, calls, isArmed } = setup();
+    await bot.handle({ ...owner, text: '/uzbroj' });
+    expect(isArmed()).toBe(true);
+    expect(lastText(calls)).toContain('uzbrojony');
+    await bot.handle({ ...owner, text: '/uzbroj' });
+    expect(lastText(calls)).toContain('już uzbrojony');
+    await bot.handle({ ...owner, text: '/rozbroj' });
+    expect(isArmed()).toBe(false);
+  });
+
+  it('/falownik i /temperatura zwracają odczyty', async () => {
+    const { bot, calls } = setup();
+    await bot.handle({ ...owner, text: '/falownik' });
+    expect(lastText(calls)).toContain('Falownik');
+    await bot.handle({ ...owner, text: '/temperatura' });
+    expect(lastText(calls)).toContain('Ogrzewanie');
+  });
+
+  it('/powiedz od razu mówi na telewizorze', async () => {
+    const { bot, announced } = setup();
+    await bot.handle({ ...owner, text: '/powiedz Kolacja gotowa' });
+    expect(announced).toEqual(['Kolacja gotowa']);
+  });
+
+  it('/powiedz o godzinie planuje komunikat', async () => {
+    const { bot, announced, scheduled } = setup();
+    await bot.handle({ ...owner, text: '/powiedz Pobudka o 20:00' });
+    expect(announced).toHaveLength(0);
+    expect(scheduled).toHaveLength(1);
+    expect(scheduled[0].action).toEqual({ kind: 'announce', text: 'Pobudka' });
+  });
+
+  it('„codziennie o 20:00” planuje powtarzalne', async () => {
+    const { bot, scheduled, calls } = setup();
+    await bot.handle({ ...owner, text: '/wlacz Ganek codziennie o 20:00' });
+    expect(scheduled).toHaveLength(1);
+    expect(scheduled[0].repeat).toBe('daily');
+    expect(lastText(calls)).toContain('codziennie o 20:00');
+  });
+
+  it('„codziennie” po minionej godzinie planuje na jutro, nie zgłasza błędu', async () => {
+    const { bot, scheduled, calls } = setup();
+    // teraz 19:30 warszawskiego; 10:00 już minęło, ale codziennie → jutro
+    await bot.handle({ ...owner, text: '/wlacz Ganek codziennie o 10:00' });
+    expect(scheduled).toHaveLength(1);
+    expect(scheduled[0].repeat).toBe('daily');
+    expect(scheduled[0].at).toBeGreaterThan(new Date('2026-12-20T18:30:00Z').getTime());
+    expect(lastText(calls)).not.toContain('minęła');
+  });
+
+  it('/foto o godzinie planuje zdjęcie', async () => {
+    const { bot, scheduled } = setup();
+    await bot.handle({ ...owner, text: '/foto Taras o 20:00' });
+    expect(scheduled).toHaveLength(1);
+    expect(scheduled[0].action).toEqual({ kind: 'photo', cameraIds: ['a'] });
   });
 });

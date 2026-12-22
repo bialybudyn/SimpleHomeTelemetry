@@ -465,6 +465,64 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     return res.message || (on ? 'włączone' : 'wyłączone');
   };
 
+  // Teksty podsumowań dla komend Telegram (/status, /falownik, /temperatura)
+  const fmtW = (w: number) => `${Math.round(w)} W`;
+  const heatName = (id: string) => heating.list().find((c) => c.id === id)?.name ?? 'Piec';
+  const heatingText = (): string => {
+    const sts = heating.statuses();
+    if (!sts.length) return 'Ogrzewanie nie jest skonfigurowane.';
+    const lines = sts.map((s) => {
+      const t = s.currentTemp != null ? `${s.currentTemp.toFixed(1)}°C` : 'brak odczytu';
+      const burn = (s.relayOn ?? s.demand) ? ' 🔥 grzeje' : '';
+      const trv = s.trvDemand.length ? ` · głowice wołają: ${s.trvDemand.length}` : '';
+      const fail = s.sensorFailure ? ' ⚠️ awaria czujnika' : '';
+      return `${heatName(s.id)}: ${t}${burn}${trv}${fail}`;
+    });
+    return `🌡️ Ogrzewanie:\n${lines.join('\n')}`;
+  };
+  const heatingBrief = (): string | null => {
+    const sts = heating.statuses();
+    if (!sts.length) return null;
+    const temps = sts.map((s) => s.currentTemp).filter((t): t is number => t != null);
+    const avg = temps.length ? `${(temps.reduce((a, b) => a + b, 0) / temps.length).toFixed(1)}°C` : '—';
+    return `🌡️ ${avg} · ${sts.some((s) => s.relayOn ?? s.demand) ? 'piec grzeje 🔥' : 'piec nie grzeje'}`;
+  };
+  const inverterConfigured = () => inverter.status.configured && inverter.status.enabled;
+  const inverterBrief = (): string | null => {
+    if (!inverterConfigured()) return null;
+    const l = inverter.live;
+    if (!inverter.status.connected || !l) return '☀️ Falownik: brak połączenia';
+    const grid = l.grid_power >= 0 ? `pobór ${fmtW(l.grid_power)}` : `oddawanie ${fmtW(-l.grid_power)}`;
+    return `☀️ PV ${fmtW(l.pv_power)} · bateria ${Math.round(l.battery_soc)}% · sieć: ${grid}`;
+  };
+  const inverterText = (): string => {
+    if (!inverterConfigured()) return 'Falownik nie jest skonfigurowany.';
+    const l = inverter.live;
+    if (!inverter.status.connected || !l) return '☀️ Falownik: brak połączenia.';
+    const grid = l.grid_power >= 0 ? `pobór z sieci ${fmtW(l.grid_power)}` : `oddawanie do sieci ${fmtW(-l.grid_power)}`;
+    const bat = l.battery_power >= 0 ? `rozładowanie ${fmtW(l.battery_power)}` : `ładowanie ${fmtW(-l.battery_power)}`;
+    return [
+      '☀️ Falownik',
+      `Produkcja PV: ${fmtW(l.pv_power)}`,
+      `Bateria: ${Math.round(l.battery_soc)}% (${bat})`,
+      `Sieć: ${grid}`,
+      `Zużycie domu: ${fmtW(l.load_power)}`,
+      `Dziś: PV ${l.today.pv.toFixed(1)} kWh, oddane ${l.today.grid_export.toFixed(1)} kWh`,
+    ].join('\n');
+  };
+  const homeStatus = (): string => {
+    const all = registry.all().filter((d) => !d.is_deleted);
+    const online = all.filter((d) => registry.isOnline(d)).length;
+    const lines = [`🏠 Dom — ${arm.armed() ? '🔒 uzbrojony' : '🔓 rozbrojony'}`, `Urządzenia: ${online}/${all.length} online`];
+    const heat = heatingBrief();
+    if (heat) lines.push(heat);
+    const inv = inverterBrief();
+    if (inv) lines.push(inv);
+    const al = weatherAlerts.active();
+    if (al.length) lines.push(`⚠️ Pogoda: ${al.map((a) => `${a.event} (${a.level}°)`).join(', ')}`);
+    return lines.join('\n');
+  };
+
   // Jednorazowe zlecenia z czatu („włącz Ganek o 18:00”) — utrwalane, re-arm po restarcie
   let oneShot: OneShotScheduler | null = null;
 
@@ -489,9 +547,18 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       if (!cam) return { error: 'Nie ma takiej kamery.' };
       return captureAudioClip(cam.url, seconds);
     },
-    scheduleOnce: (at, label, action) => oneShot!.add(at, label, action),
+    scheduleOnce: (at, label, action, repeat) => oneShot!.add(at, label, action, repeat),
     pendingJobs: () => oneShot?.pending() ?? [],
     cancelJobs: () => oneShot?.cancelAll() ?? 0,
+    armed: () => arm.armed(),
+    setArmed: (on) => (rules.setArmed ? rules.setArmed(on, 'Telegram') : 'uzbrajanie niedostępne'),
+    announce: async (text) => {
+      const r = await announcer.say(text, { title: 'Telegram' });
+      return r.targets.length ? `wysłane na telewizor (${r.targets.length})` : 'brak skonfigurowanych telewizorów';
+    },
+    homeStatus,
+    inverterText,
+    heatingText,
   });
   rules.telegramPhoto = (ids, caption) => telegramBot.sendCameras(ids, caption);
 
@@ -499,7 +566,18 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   oneShot = new OneShotScheduler({
     load: () => db.getSetting<OneShotJob[]>(ONESHOT_KEY, []),
     save: (jobs) => db.setSetting(ONESHOT_KEY, jobs),
-    exec: (action: OneShotAction) => (action.kind === 'power' ? setPower(action.deviceId, action.on) : cctv.cameraAlarm(action.cameraId, action.on)),
+    exec: (action: OneShotAction) => {
+      switch (action.kind) {
+        case 'power':
+          return setPower(action.deviceId, action.on);
+        case 'siren':
+          return cctv.cameraAlarm(action.cameraId, action.on);
+        case 'announce':
+          return announcer.say(action.text, { title: 'Telegram' }).then((r) => (r.targets.length ? `powiedziane: „${action.text}”` : 'brak telewizorów'));
+        case 'photo':
+          return telegramBot.sendCameras(action.cameraIds, 'Zaplanowane zdjęcie');
+      }
+    },
     notify: (text) => void telegramBot.notifyOwner(text),
   });
 

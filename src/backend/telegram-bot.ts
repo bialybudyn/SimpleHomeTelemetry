@@ -35,12 +35,24 @@ export interface TelegramBotDeps {
   cameraAlarm?: (id: string, on: boolean) => Promise<string>;
   /** Nagranie dźwięku z mikrofonu kamery (/podsluch) — bufor OGG/Opus albo błąd. */
   listen?: (id: string, seconds: number) => Promise<Buffer | { error: string }>;
-  /** Zaplanuj jednorazowe zlecenie na dziś o danej godzinie. */
-  scheduleOnce?: (at: number, label: string, action: OneShotAction) => OneShotJob;
+  /** Zaplanuj zlecenie o danej godzinie (repeat='daily' → codziennie). */
+  scheduleOnce?: (at: number, label: string, action: OneShotAction, repeat?: 'daily') => OneShotJob;
   /** Lista zaplanowanych zleceń (/plan). */
   pendingJobs?: () => OneShotJob[];
   /** Anuluj wszystkie zaplanowane zlecenia; zwraca ile. */
   cancelJobs?: () => number;
+  /** Czy dom jest uzbrojony. */
+  armed?: () => boolean;
+  /** Uzbrój/rozbrój dom (/uzbroj, /rozbroj); zwraca potwierdzenie. */
+  setArmed?: (on: boolean) => string;
+  /** Komunikat głosowy na telewizorze (/powiedz); zwraca wynik. */
+  announce?: (text: string) => Promise<string>;
+  /** Gotowy tekst podsumowania domu (/status). */
+  homeStatus?: () => string;
+  /** Gotowy tekst stanu falownika (/falownik). */
+  inverterText?: () => string;
+  /** Gotowy tekst ogrzewania (/temperatura). */
+  heatingText?: () => string;
   fetch?: typeof fetch;
   now?: () => Date;
 }
@@ -58,20 +70,31 @@ const COMMANDS = [
   { command: 'urzadzenia', description: 'Lista urządzeń i ich stan' },
   { command: 'syrena', description: 'Włącz syrenę kamery (/syrena Taras, /syrena Taras stop)' },
   { command: 'podsluch', description: 'Nagraj dźwięk z kamery (/podsluch Taras 8)' },
+  { command: 'status', description: 'Podsumowanie domu' },
+  { command: 'uzbroj', description: 'Uzbrój alarm' },
+  { command: 'rozbroj', description: 'Rozbrój alarm' },
+  { command: 'falownik', description: 'Fotowoltaika: produkcja, bateria, sieć' },
+  { command: 'temperatura', description: 'Ogrzewanie: temperatury i czy piec grzeje' },
+  { command: 'powiedz', description: 'Komunikat na telewizorze (/powiedz Kolacja)' },
   { command: 'plan', description: 'Zaplanowane zlecenia (/plan anuluj — skasuj)' },
   { command: 'pomoc', description: 'Co umiem' },
 ];
 
 const HELP = [
   'SimpleHome — komendy:',
+  '/status — podsumowanie domu',
   '/foto [nazwa] — zdjęcia z kamer',
   '/kamery — lista kamer',
   '/wlacz <nazwa> — włącz urządzenie (np. /wlacz Ganek)',
   '/wylacz <nazwa> — wyłącz urządzenie',
-  '  …dopisz „o 18:00”, by zrobić to dziś o danej godzinie',
+  '  …dopisz „o 18:00”, by zrobić to dziś; „codziennie o 18:00” — co dzień',
   '/urzadzenia — lista urządzeń i stan',
+  '/uzbroj, /rozbroj — alarm',
+  '/falownik — fotowoltaika',
+  '/temperatura — ogrzewanie',
   '/syrena <kamera> [stop] — syrena kamery',
   '/podsluch <kamera> [sekundy] — nagraj dźwięk z kamery',
+  '/powiedz <tekst> [o 18:00] — komunikat na telewizorze',
   '/plan — zaplanowane zlecenia; /plan anuluj — skasuj wszystkie',
 ].join('\n');
 
@@ -86,23 +109,54 @@ function warsawHm(now: Date): { h: number; m: number } {
   return { h, m };
 }
 
+interface Parsed {
+  rest: string;
+  at: number | null;
+  past: boolean;
+  hhmm: string;
+  repeat: 'daily' | null;
+}
+
 /**
- * Wyłuskuje z końca argumentu godzinę „o 18”, „o 18:30”, „o 18.30” i liczy czas DZIŚ (strefa Warszawy).
- * at = ms epoch (gdy w przyszłości), past = true gdy godzina już dziś minęła, rest = argument bez godziny.
+ * Wyłuskuje godzinę „o 18”, „o 18:30”, „o 18.30” oraz słowo „codziennie”/„co dzień” i liczy czas w strefie Warszawy.
+ * at = ms epoch (jednorazowo dziś lub, dla codziennie po minionej godzinie, jutro); past = true gdy jednorazowa godzina już minęła.
  */
-function parseWhen(arg: string, now: Date): { rest: string; at: number | null; past: boolean; hhmm: string } {
-  const m = /\bo\s+(\d{1,2})(?:[:.](\d{2}))?\s*$/i.exec(arg);
-  if (!m) return { rest: arg.trim(), at: null, past: false, hhmm: '' };
+function parseWhen(arg: string, now: Date): Parsed {
+  const tokens = arg.trim().split(/\s+/).filter(Boolean);
+  let repeat: 'daily' | null = null;
+  const kept: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const f = fold(tokens[i]);
+    if (f === 'co' && i + 1 < tokens.length && /^dzie(n|nie)?$/.test(fold(tokens[i + 1]))) {
+      repeat = 'daily';
+      i++;
+      continue;
+    }
+    if (/^(codziennie|codzien|codzienne|codzienny)$/.test(f)) {
+      repeat = 'daily';
+      continue;
+    }
+    kept.push(tokens[i]);
+  }
+  const a = kept.join(' ');
+  const m = /\bo\s+(\d{1,2})(?:[:.](\d{2}))?\s*$/i.exec(a);
+  if (!m) return { rest: a.trim(), at: null, past: false, hhmm: '', repeat };
   const H = Number(m[1]);
   const M = m[2] ? Number(m[2]) : 0;
-  if (H > 23 || M > 59) return { rest: arg.trim(), at: null, past: false, hhmm: '' };
-  const rest = arg.slice(0, m.index).trim();
+  if (H > 23 || M > 59) return { rest: a.trim(), at: null, past: false, hhmm: '', repeat };
+  const rest = a.slice(0, m.index).trim();
   const hhmm = `${String(H).padStart(2, '0')}:${String(M).padStart(2, '0')}`;
   const cur = warsawHm(now);
-  const delta = H * 60 + M - (cur.h * 60 + cur.m);
-  if (delta <= 0) return { rest, at: null, past: true, hhmm };
-  return { rest, at: now.getTime() + delta * 60_000, past: false, hhmm };
+  let delta = H * 60 + M - (cur.h * 60 + cur.m);
+  if (delta <= 0) {
+    if (repeat === 'daily') return { rest, at: now.getTime() + (delta + 1440) * 60_000, past: false, hhmm, repeat };
+    return { rest, at: null, past: true, hhmm, repeat };
+  }
+  return { rest, at: now.getTime() + delta * 60_000, past: false, hhmm, repeat };
 }
+
+/** „dziś o 18:00” / „codziennie o 18:00”. */
+const whenLabel = (repeat: 'daily' | null, hhmm: string) => `${repeat ? 'codziennie' : 'dziś'} o ${hhmm}`;
 
 /** Dopasowanie po nazwie: najpierw dokładnie, potem „zawiera”; sygnalizuje wiele trafień. */
 function pickByName<T extends { name: string }>(items: T[], query: string): { hit?: T; many?: T[] } {
@@ -222,6 +276,12 @@ export class TelegramBot {
     if (cmd === 'urzadzenia' || cmd === 'lista') return this.devicesCommand(cfg);
     if (cmd === 'syrena' || cmd === 'alarm') return this.sirenCommand(cfg, arg);
     if (cmd === 'podsluch' || cmd === 'nasluch' || cmd === 'dzwiek') return this.listenCommand(cfg, arg);
+    if (cmd === 'status' || cmd === 'dom') return void (await this.reply(cfg, this.deps.homeStatus?.() ?? 'Podsumowanie domu jest niedostępne.'));
+    if (cmd === 'uzbroj' || cmd === 'uzbrajam' || cmd === 'arm') return this.armCommand(cfg, true);
+    if (cmd === 'rozbroj' || cmd === 'rozbrajam' || cmd === 'disarm') return this.armCommand(cfg, false);
+    if (cmd === 'falownik' || cmd === 'pv' || cmd === 'fotowoltaika' || cmd === 'solar') return void (await this.reply(cfg, this.deps.inverterText?.() ?? 'Falownik jest niedostępny.'));
+    if (cmd === 'temperatura' || cmd === 'temp' || cmd === 'ogrzewanie' || cmd === 'piec') return void (await this.reply(cfg, this.deps.heatingText?.() ?? 'Ogrzewanie jest niedostępne.'));
+    if (cmd === 'powiedz' || cmd === 'mow' || cmd === 'komunikat') return this.sayCommand(cfg, arg);
     if (cmd === 'plan' || cmd === 'plany' || cmd === 'zlecenia') return this.planCommand(cfg, arg);
     if (cmd === 'start' || cmd === 'pomoc' || cmd === 'help') return void (await this.reply(cfg, HELP));
     await this.reply(cfg, 'Nie znam tej komendy. Napisz /pomoc.');
@@ -229,14 +289,21 @@ export class TelegramBot {
 
   private async photoCommand(cfg: NotificationConfig, arg: string): Promise<void> {
     const cams = this.deps.cameras();
+    const { rest, at, past, hhmm, repeat } = parseWhen(arg, this.deps.now?.() ?? new Date());
     let chosen = cams;
-    if (arg) {
-      const q = fold(arg);
+    if (rest) {
+      const q = fold(rest);
       chosen = cams.filter((c) => fold(c.name) === q);
       if (!chosen.length) chosen = cams.filter((c) => fold(c.name).includes(q));
-      if (!chosen.length) return void (await this.reply(cfg, `Nie znam kamery „${arg}”. Kamery: ${cams.map((c) => c.name).join(', ') || 'brak'}.`));
+      if (!chosen.length) return void (await this.reply(cfg, `Nie znam kamery „${rest}”. Kamery: ${cams.map((c) => c.name).join(', ') || 'brak'}.`));
     }
     if (!chosen.length) return void (await this.reply(cfg, 'Brak włączonych kamer.'));
+    if (past) return void (await this.reply(cfg, `Godzina ${hhmm} już dziś minęła. Napisz bez godziny, by dostać zdjęcie teraz.`));
+    if (at && this.deps.scheduleOnce) {
+      const label = `Zdjęcie: ${chosen.map((c) => c.name).join(', ')}`;
+      this.deps.scheduleOnce(at, label, { kind: 'photo', cameraIds: chosen.map((c) => c.id) }, repeat ?? undefined);
+      return void (await this.reply(cfg, `OK — ${whenLabel(repeat, hhmm)}: ${label}.`));
+    }
     await this.api(cfg.telegram_token, 'sendChatAction', { chat_id: cfg.telegram_chat_id.trim(), action: 'upload_photo' }).catch(() => undefined);
     await this.sendCameras(chosen.map((c) => c.id), '', cfg);
   }
@@ -250,7 +317,7 @@ export class TelegramBot {
   private async powerCommand(cfg: NotificationConfig, arg: string, on: boolean): Promise<void> {
     if (!this.deps.devices || !this.deps.setPower) return void (await this.reply(cfg, 'Sterowanie urządzeniami jest niedostępne.'));
     const list = this.deps.devices();
-    const { rest, at, past, hhmm } = parseWhen(arg, this.deps.now?.() ?? new Date());
+    const { rest, at, past, hhmm, repeat } = parseWhen(arg, this.deps.now?.() ?? new Date());
     if (!rest) return void (await this.reply(cfg, `Podaj nazwę, np. /${on ? 'wlacz' : 'wylacz'} ${list[0]?.name ?? 'Ganek'}. ${this.devicesHint(list)}`));
     const { hit, many } = pickByName(list, rest);
     if (many) return void (await this.reply(cfg, `Pasuje kilka: ${many.map((d) => d.name).join(', ')}. Dopisz pełną nazwę.`));
@@ -258,8 +325,8 @@ export class TelegramBot {
     const label = `${hit.name}: ${on ? 'włącz' : 'wyłącz'}`;
     if (past) return void (await this.reply(cfg, `Godzina ${hhmm} już dziś minęła. Napisz bez godziny, by zrobić to teraz.`));
     if (at && this.deps.scheduleOnce) {
-      this.deps.scheduleOnce(at, label, { kind: 'power', deviceId: hit.id, on });
-      return void (await this.reply(cfg, `OK — dziś o ${hhmm}: ${label}.`));
+      this.deps.scheduleOnce(at, label, { kind: 'power', deviceId: hit.id, on }, repeat ?? undefined);
+      return void (await this.reply(cfg, `OK — ${whenLabel(repeat, hhmm)}: ${label}.`));
     }
     const res = await this.deps.setPower(hit.id, on).catch((e: unknown) => `błąd: ${e instanceof Error ? e.message : String(e)}`);
     await this.reply(cfg, `${label}: ${res}`);
@@ -283,7 +350,7 @@ export class TelegramBot {
       on = false;
       tokens.pop();
     }
-    const { rest, at, past, hhmm } = parseWhen(tokens.join(' '), this.deps.now?.() ?? new Date());
+    const { rest, at, past, hhmm, repeat } = parseWhen(tokens.join(' '), this.deps.now?.() ?? new Date());
     const cams = this.deps.cameras();
     if (!rest) return void (await this.reply(cfg, cams.length ? `Podaj kamerę. Kamery: ${cams.map((c) => c.name).join(', ')}` : 'Brak włączonych kamer.'));
     const { hit, many } = pickByName(cams, rest);
@@ -292,8 +359,8 @@ export class TelegramBot {
     const label = `Syrena ${hit.name}: ${on ? 'włącz' : 'wyłącz'}`;
     if (past) return void (await this.reply(cfg, `Godzina ${hhmm} już dziś minęła.`));
     if (at && this.deps.scheduleOnce) {
-      this.deps.scheduleOnce(at, label, { kind: 'siren', cameraId: hit.id, on });
-      return void (await this.reply(cfg, `OK — dziś o ${hhmm}: ${label}.`));
+      this.deps.scheduleOnce(at, label, { kind: 'siren', cameraId: hit.id, on }, repeat ?? undefined);
+      return void (await this.reply(cfg, `OK — ${whenLabel(repeat, hhmm)}: ${label}.`));
     }
     const res = await this.deps.cameraAlarm(hit.id, on).catch((e: unknown) => `błąd: ${e instanceof Error ? e.message : String(e)}`);
     await this.reply(cfg, `${label}: ${res}`);
@@ -318,6 +385,28 @@ export class TelegramBot {
     await this.voice(cfg, r, `${hit.name} · ${time}`);
   }
 
+  /** /uzbroj, /rozbroj: zdalne uzbrajanie alarmu. */
+  private async armCommand(cfg: NotificationConfig, on: boolean): Promise<void> {
+    if (!this.deps.setArmed) return void (await this.reply(cfg, 'Uzbrajanie alarmu jest niedostępne.'));
+    if (this.deps.armed?.() === on) return void (await this.reply(cfg, on ? 'Dom jest już uzbrojony.' : 'Dom jest już rozbrojony.'));
+    const res = this.deps.setArmed(on);
+    await this.reply(cfg, `🔒 ${res}`);
+  }
+
+  /** /powiedz <tekst> [o HH:MM] [codziennie]: komunikat na telewizorze, od razu albo zaplanowany. */
+  private async sayCommand(cfg: NotificationConfig, arg: string): Promise<void> {
+    if (!this.deps.announce) return void (await this.reply(cfg, 'Komunikaty na telewizorze są niedostępne.'));
+    const { rest, at, past, hhmm, repeat } = parseWhen(arg, this.deps.now?.() ?? new Date());
+    if (!rest) return void (await this.reply(cfg, 'Podaj treść, np. /powiedz Kolacja gotowa albo /powiedz Pobudka o 7:00.'));
+    if (past) return void (await this.reply(cfg, `Godzina ${hhmm} już dziś minęła. Napisz bez godziny, by powiedzieć teraz.`));
+    if (at && this.deps.scheduleOnce) {
+      this.deps.scheduleOnce(at, `Powiedz: „${rest}”`, { kind: 'announce', text: rest }, repeat ?? undefined);
+      return void (await this.reply(cfg, `OK — ${whenLabel(repeat, hhmm)}: powiem „${rest}”.`));
+    }
+    const res = await this.deps.announce(rest).catch((e: unknown) => `błąd: ${e instanceof Error ? e.message : String(e)}`);
+    await this.reply(cfg, `📺 ${res}`);
+  }
+
   /** /plan: lista zaplanowanych zleceń; „/plan anuluj” kasuje wszystkie. */
   private async planCommand(cfg: NotificationConfig, arg: string): Promise<void> {
     const a = fold(arg);
@@ -328,7 +417,7 @@ export class TelegramBot {
     const jobs = this.deps.pendingJobs?.() ?? [];
     if (!jobs.length) return void (await this.reply(cfg, 'Brak zaplanowanych zleceń. Dodaj np. /wlacz Ganek o 18:00.'));
     const fmt = new Intl.DateTimeFormat('pl-PL', { timeZone: 'Europe/Warsaw', hour: '2-digit', minute: '2-digit' });
-    const line = (j: OneShotJob) => `• ${fmt.format(new Date(j.at))} — ${j.label}`;
+    const line = (j: OneShotJob) => `• ${fmt.format(new Date(j.at))}${j.repeat === 'daily' ? ' (codziennie)' : ''} — ${j.label}`;
     await this.reply(cfg, `Zaplanowane:\n${jobs.map(line).join('\n')}\n\n/plan anuluj — skasuj wszystkie`);
   }
 
