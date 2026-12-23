@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Apka ma ufać certyfikatowi panelu (self-signed, wystawiony przez „SimpleHome Local CA"),
+  inaczej WebView/fetch odrzuca połączenie HTTPS. Wpinamy publiczny cert CA (res/raw/simplehome_ca.pem)
+  obok systemowych CA. Cleartext dozwolony, gdyby panel był wystawiony po HTTP w sieci lokalnej.
+  Trust-anchory z pliku są honorowane przez WebView od Androida 7 (API 24+).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/simplehome_ca" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
