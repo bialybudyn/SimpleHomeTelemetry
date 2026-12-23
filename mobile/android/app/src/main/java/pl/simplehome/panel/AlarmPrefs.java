@@ -17,6 +17,10 @@ final class AlarmPrefs {
     static String token(Context ctx) { return prefs(ctx).getString("token", ""); }
     static boolean configured(Context ctx) { return !url(ctx).isEmpty() && !topic(ctx).isEmpty(); }
 
+    /** Czy ostrzegać lokalnie, gdy apka traci kontakt z serwerem (domyślnie tak). */
+    static boolean connWatch(Context ctx) { return prefs(ctx).getBoolean("connWatch", true); }
+    static void setConnWatch(Context ctx, boolean on) { prefs(ctx).edit().putBoolean("connWatch", on).apply(); }
+
     private static SharedPreferences prefs(Context ctx) {
         return ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }

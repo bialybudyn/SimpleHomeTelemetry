@@ -14,6 +14,9 @@ import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.RingtoneManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -51,9 +54,13 @@ public class AlarmService extends Service {
     static final String CH_ALARM = "simplehome_alarm";
     static final String CH_INFO = "simplehome_info";
     static final String ACTION_SILENCE = "pl.simplehome.panel.SILENCE";
+    static final String CH_LINK = "simplehome_link";
     private static final int NOTIF_SERVICE = 1001;
     private static final int NOTIF_ALARM = 2002;
+    private static final int NOTIF_LINK = 1002;
     private static final long AUTO_STOP_MS = 180_000; // alarm sam ucichnie po 3 min, jeśli nikt nie wyciszy
+    private static final long LINK_LOST_MS = 6 * 60_000; // brak kontaktu z serwerem dłużej niż 6 min → ostrzeż
+    private static final long LINK_CHECK_MS = 60_000;    // sprawdzaj łączność co minutę
 
     private volatile boolean running = false;
     private Thread worker;
@@ -61,6 +68,15 @@ public class AlarmService extends Service {
     private Vibrator vibrator;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final AtomicInteger infoId = new AtomicInteger(3000); // rolujące ID zwykłych powiadomień (3000–3999)
+    private final Handler connHandler = new Handler(Looper.getMainLooper()); // osobny handler watchdoga (handler alarmu się czyści)
+    private volatile long lastContact = 0;      // ostatni udany kontakt ze strumieniem ntfy
+    private volatile boolean linkLost = false;  // czy wysłano już ostrzeżenie o braku łączności
+    private final Runnable connCheck = new Runnable() {
+        @Override public void run() {
+            try { checkConnectivity(); } catch (Exception e) { Log.w(TAG, "watchdog: " + e.getMessage()); }
+            if (running) connHandler.postDelayed(this, LINK_CHECK_MS);
+        }
+    };
 
     static void start(Context ctx) {
         Intent i = new Intent(ctx, AlarmService.class);
@@ -87,9 +103,12 @@ public class AlarmService extends Service {
         startForegroundSelf();
         if (!running) {
             running = true;
+            lastContact = System.currentTimeMillis();
             worker = new Thread(this::loop, "ntfy-listen");
             worker.setDaemon(true);
             worker.start();
+            connHandler.removeCallbacks(connCheck);
+            connHandler.postDelayed(connCheck, LINK_CHECK_MS);
         }
         return START_STICKY;
     }
@@ -124,9 +143,11 @@ public class AlarmService extends Service {
                 int code = conn.getResponseCode();
                 if (code != 200) { Log.w(TAG, "ntfy HTTP " + code); sleep(backoff * 1000L); backoff = Math.min(backoff * 2, 60); continue; }
                 backoff = 2;
+                onContact();
                 try (BufferedReader r = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
                     String line;
                     while (running && (line = r.readLine()) != null) {
+                        lastContact = System.currentTimeMillis();
                         if (!line.isEmpty()) handleLine(line);
                     }
                 }
@@ -138,6 +159,60 @@ public class AlarmService extends Service {
                 if (conn != null) conn.disconnect();
             }
         }
+    }
+
+    /** Udany kontakt z serwerem: odśwież znacznik i — jeśli wcześniej zgłoszono brak łączności — powiadom o powrocie. */
+    private void onContact() {
+        lastContact = System.currentTimeMillis();
+        if (linkLost) {
+            linkLost = false;
+            showLinkNotification("Łączność z domem przywrócona", "Aplikacja znów ma kontakt z serwerem.", true);
+        }
+    }
+
+    /** Watchdog: brak kontaktu z serwerem dłużej niż próg, mimo działającej sieci w telefonie → lokalne ostrzeżenie. */
+    private void checkConnectivity() {
+        if (!AlarmPrefs.connWatch(this) || !AlarmPrefs.configured(this)) return;
+        long age = System.currentTimeMillis() - lastContact;
+        if (!linkLost && lastContact > 0 && age >= LINK_LOST_MS && hasNetwork()) {
+            linkLost = true;
+            showLinkNotification("Brak łączności z domem",
+                    "Aplikacja nie ma kontaktu z serwerem od " + (age / 60_000) + " min — alarmy mogą nie dotrzeć. Sprawdź dom, internet lub ZeroTier.",
+                    false);
+        }
+    }
+
+    /** Czy telefon ma w ogóle działającą sieć (żeby nie straszyć „brak domu", gdy to telefon jest offline). */
+    private boolean hasNetwork() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            Network net = cm.getActiveNetwork();
+            if (net == null) return false;
+            NetworkCapabilities nc = cm.getNetworkCapabilities(net);
+            return nc != null && nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Powiadomienie o stanie łączności (bez pełnego ekranu); jedno ID, więc „powrót" zastępuje „brak". */
+    private void showLinkNotification(String title, String text, boolean autoCancel) {
+        Intent open = new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pi = PendingIntent.getActivity(this, 3, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification n = new Notification.Builder(this, CH_LINK)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
+                .setSmallIcon(getApplicationInfo().icon)
+                .setContentIntent(pi)
+                .setAutoCancel(autoCancel)
+                .setOnlyAlertOnce(true)
+                .build();
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) nm.notify(NOTIF_LINK, n);
     }
 
     private void handleLine(String line) {
@@ -318,6 +393,11 @@ public class AlarmService extends Service {
         info.setDescription("Zdjęcia z kamer i inne powiadomienia z panelu (bez pełnego ekranu).");
         info.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
         nm.createNotificationChannel(info);
+
+        NotificationChannel link = new NotificationChannel(CH_LINK, "Łączność z domem", NotificationManager.IMPORTANCE_DEFAULT);
+        link.setDescription("Ostrzeżenie, gdy aplikacja traci kontakt z serwerem (oraz powrót łączności).");
+        link.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+        nm.createNotificationChannel(link);
     }
 
     private void sleep(long ms) {
@@ -328,6 +408,7 @@ public class AlarmService extends Service {
     public void onDestroy() {
         running = false;
         if (worker != null) worker.interrupt();
+        connHandler.removeCallbacksAndMessages(null);
         silence();
         super.onDestroy();
     }
