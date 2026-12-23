@@ -154,6 +154,14 @@ const ROOM_WORDS = [
               <p appHint class="text-[11px] text-slate-500">Działa, dopóki panel jest otwarty i widoczny — w telefonie aplikacja w tle albo przy zgaszonym ekranie nie ma dostępu do mikrofonu. Dźwięk rozpoznaje serwer w domu, nic nie jest nagrywane.</p>
             </div>
 
+            @if (appHome) {
+              <div class="rounded-lg border border-slate-800 px-3 py-2 space-y-1">
+                <div class="text-sm text-slate-200">Nasłuch „hej dom” w tle</div>
+                <p class="text-[11px] text-slate-500">Osobny, natywny nasłuch — działa też po zamknięciu aplikacji i przy zgaszonym ekranie. Włączysz go w ustawieniach aplikacji.</p>
+                <a [href]="appHome + '#app'" class="inline-flex items-center gap-1.5 text-xs text-cyan-300 hover:text-cyan-200 underline">Otwórz ustawienia aplikacji</a>
+              </div>
+            }
+
             <details class="text-xs text-slate-400">
               <summary class="cursor-pointer hover:text-slate-200">Przykładowe polecenia</summary>
               <ul class="mt-2 space-y-1 list-disc pl-5">
@@ -283,6 +291,8 @@ export class VoiceControl {
   private readonly http = inject(HttpClient);
   private readonly telemetry = inject(Telemetry);
   private readonly browser = isPlatformBrowser(inject(PLATFORM_ID));
+  /** Adres skorupy aplikacji (gdy panel działa w apce) — przycisk powrotu do ustawień aplikacji. */
+  readonly appHome = this.browser && typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('apphome') : null;
 
   readonly open = signal(false);
   readonly tab = signal<'voice' | 'rooms' | 'camera'>('voice');

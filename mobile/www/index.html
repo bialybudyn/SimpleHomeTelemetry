@@ -103,8 +103,10 @@
     <span style="font-weight:700;color:#cbd5e1;font-size:13px">Nasłuch „hej dom” w tle</span>
   </label>
   <p class="hint" style="margin-top:6px">Aplikacja nasłuchuje słowa „hej dom” i pozwala sterować domem głosem — także gdy działa w tle. Wymaga zgody na mikrofon i zużywa trochę baterii.</p>
+  <button id="hwBattery" class="ghost" type="button" style="margin-top:8px">Wyjątek baterii / autostart (zalecane w tle)</button>
 
   <button id="check" class="primary" type="button">Sprawdź i połącz</button>
+  <button id="openPanel" class="ghost hidden" type="button">Otwórz panel</button>
 
   <p class="hint">Podaj adres z portem panelu (zwykle <b>:3000</b>), np. https://10.0.0.21:3000. Musi zgadzać się z certyfikatem panelu (ten sam, pod którym otwierasz panel w przeglądarce). Adresy zapisują się na tym urządzeniu.</p>
   <div class="ver" id="ver"></div>
@@ -137,7 +139,7 @@
     } catch (_) { return false; }
   }
 
-  function goTo(base) { localStorage.setItem(LAST, base); window.location.href = base + '/'; }
+  function goTo(base) { localStorage.setItem(LAST, base); window.location.href = base + '/?apphome=' + encodeURIComponent(location.origin); }
 
   // Adresy do spróbowania: ostatni działający, potem lokalny, potem ZeroTier.
   function candidates() {
@@ -364,8 +366,16 @@
       const base = localStorage.getItem(LAST) || norm($('local').value) || norm($('zt').value);
       if (base) configureHotword(base);
     });
-    $('ver').textContent = 'SimpleHome mobile 0.7.0';
-    autoConnect();
+    $('hwBattery').addEventListener('click', () => { try { const ap = alarmPlugin(); if (ap && ap.openSetting) ap.openSetting({ which: 'battery' }); } catch (_) {} });
+    $('openPanel').addEventListener('click', () => { const last = localStorage.getItem(LAST); if (last) goTo(last); });
+    $('ver').textContent = 'SimpleHome mobile 0.8.0';
+    // Wejście z panelu („Ustawienia aplikacji") — pokaż ustawienia, nie łącz automatycznie.
+    if (location.hash === '#app') {
+      showConfig();
+      if (localStorage.getItem(LAST)) $('openPanel').classList.remove('hidden');
+    } else {
+      autoConnect();
+    }
   })();
 </script>
 </body>

@@ -120,6 +120,15 @@ export class App {
   readonly weather = inject(Weather);
 
   constructor() {
+    // Skorupa aplikacji przekazuje swój adres w ?apphome — zapamiętujemy, by wrócić do ustawień aplikacji (nasłuch „hej dom" w tle).
+    if (isPlatformBrowser(this.platformId)) {
+      try {
+        const home = new URL(location.href).searchParams.get('apphome');
+        if (home) sessionStorage.setItem('apphome', home);
+      } catch {
+        /* brak dostępu — pomijamy */
+      }
+    }
     // Ekrany na ścianie same przeładują się po aktualizacji serwera
     inject(AppRefresh).start();
     // W aplikacji mobilnej: po zalogowaniu skonfiguruj push/alarmy (ntfy) dla usługi w tle
