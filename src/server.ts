@@ -24,6 +24,7 @@ import { armRouter } from './backend/routes/arm';
 import { heatingRouter } from './backend/routes/heating';
 import { pushRouter } from './backend/routes/push';
 import { updateRouter } from './backend/routes/update';
+import { appUpdateRouter } from './backend/routes/app-update';
 import { voiceRouter } from './backend/routes/voice';
 import { uptimeRouter } from './backend/routes/uptime';
 
@@ -79,6 +80,7 @@ if (backend) {
   app.use(heatingRouter(backend));
   app.use(pushRouter(backend));
   app.use(updateRouter(backend));
+  app.use(appUpdateRouter());
   app.use(voiceRouter(backend));
   app.use(uptimeRouter(backend));
 }
