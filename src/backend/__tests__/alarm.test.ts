@@ -57,7 +57,7 @@ describe('alarm domu', () => {
     expect(alarm.status().phase).toBe('armed');
     update('win', { contact: false });
     expect(alarm.status()).toMatchObject({ phase: 'alarm', sensor: 'Okno kuchnia: otwarcie', open: ['Okno kuchnia'] });
-    expect(notify).toHaveBeenCalledWith('critical', 'ALARM', expect.stringContaining('Okno kuchnia'));
+    expect(notify).toHaveBeenCalledWith('critical', 'ALARM', expect.stringContaining('Okno kuchnia'), { alarm: true });
     expect(cameraAlarm).toHaveBeenCalledWith('cam1', true);
     expect(announce).toHaveBeenCalledWith('Uwaga! Alarm! Okno kuchnia: otwarcie.');
     expect(onAlarm).toHaveBeenCalledWith('Okno kuchnia: otwarcie');
@@ -79,7 +79,7 @@ describe('alarm domu', () => {
     arm.set(false, 'panel');
     vi.advanceTimersByTime(60_000);
     expect(alarm.status().phase).toBe('off');
-    expect(notify).not.toHaveBeenCalledWith('critical', expect.anything(), expect.anything());
+    expect(notify.mock.calls.some((c) => c[0] === 'critical')).toBe(false);
   });
 
   it('wejście bez rozbrojenia → alarm; okno w czasie wejścia → alarm od razu; wyciszenie zostawia uzbrojenie', async () => {
@@ -116,9 +116,9 @@ describe('alarm domu', () => {
     const { alarm, arm, update } = setup();
     alarm.saveConfig({ allContacts: true, excluded: ['other'], sensors: [{ id: 'pir', delayed: false }], exitDelaySec: 0, entryDelaySec: 10, sirenSec: 30 });
     expect(alarm.activeSensors()).toEqual([
-      { id: 'pir', delayed: false },
-      { id: 'door', delayed: true },
-      { id: 'win', delayed: false },
+      { id: 'pir', delayed: false, fullscreen: true },
+      { id: 'door', delayed: true, fullscreen: true },
+      { id: 'win', delayed: false, fullscreen: true },
     ]);
     arm.set(true, 'test');
     expect(alarm.status().phase).toBe('armed');
@@ -160,8 +160,29 @@ describe('alarm domu', () => {
     expect(alarm.status().phase).toBe('armed');
     update('win', { tamper_alarm: true }); // czujnik objęty alarmem → od razu, bez zwłoki na wejście
     expect(alarm.status()).toMatchObject({ phase: 'alarm', sensor: 'Okno kuchnia: sabotaż' });
-    expect(notify).toHaveBeenCalledWith('critical', 'ALARM', expect.stringContaining('sabotaż'));
+    expect(notify).toHaveBeenCalledWith('critical', 'ALARM', expect.stringContaining('sabotaż'), { alarm: true });
     expect(cameraAlarm).toHaveBeenCalledWith('cam1', true);
+  });
+
+  it('czujnik z wyłączonym „pełny ekran” → alarm bez markera pełnoekranowego (zwykłe krytyczne)', () => {
+    const { alarm, arm, notify, update } = setup();
+    alarm.saveConfig({
+      allContacts: false,
+      sensors: [
+        { id: 'win', delayed: false, fullscreen: false },
+        { id: 'door', delayed: true, fullscreen: true },
+      ],
+      exitDelaySec: 0,
+      entryDelaySec: 20,
+      sirenSec: 60,
+      cameraIds: ['cam1'],
+    });
+    arm.set(true, 'test');
+    expect(alarm.status().phase).toBe('armed'); // czas na wyjście 0
+    update('win', { contact: false });
+    expect(alarm.status()).toMatchObject({ phase: 'alarm', sensor: 'Okno kuchnia: otwarcie' });
+    // marker alarm=false → apka nie odpala pełnego ekranu, zostaje zwykłe powiadomienie krytyczne
+    expect(notify).toHaveBeenCalledWith('critical', 'ALARM', expect.stringContaining('Okno kuchnia'), { alarm: false });
   });
 
   it('sabotaż sprzed uzbrojenia nie wyzwala alarmu po uzbrojeniu (zbocze, nie stan)', () => {

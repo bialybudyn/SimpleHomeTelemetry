@@ -287,10 +287,10 @@ export class Notifier {
    * Powiadomienie systemowe (np. urządzenia przestały odpowiadać, Zigbee2MQTT nie działa):
    * wpis w panelu + zdarzenie na żywo + e-mail/Telegram. O powtórzeniach decyduje wywołujący.
    */
-  system(type: string, level: SystemNotification['level'], subject: string, message: string, photo?: NotificationPhoto): void {
+  system(type: string, level: SystemNotification['level'], subject: string, message: string, photo?: NotificationPhoto, opts: { alarm?: boolean } = {}): void {
     this.store(null, type, level, message, { device_name: subject, ...(photo ? { image: photo.url } : {}) });
     this.events.broadcast({ type: 'system_alert', alert_type: type, level, message, timestamp: new Date().toISOString() });
-    void this.sendExternal(message, subject, level, photo);
+    void this.sendExternal(message, subject, level, photo, opts);
   }
 
   private store(dev: Device | null, type: string, level: string, message: string, extra: Record<string, unknown> = {}): void {

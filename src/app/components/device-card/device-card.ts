@@ -1581,6 +1581,10 @@ import {
             }
           </div>
 
+          @if (category() === 'occupancy' || category() === 'contact' || category() === 'water_leak') {
+            <div class="text-[10px] text-slate-500 leading-snug">{{ alarmHint() }}</div>
+          }
+
           <!-- Dodatkowe progi dla alarmu temperatury -->
           @if ((category() === 'sensor' || category() === 'climate') && device().temp_alarm_enabled) {
             <div class="grid grid-cols-2 gap-2 text-[10px] font-mono pt-1.5">
@@ -1841,6 +1845,13 @@ export class DeviceCard {
       return !!d.smoke_alarm;
     }
     return false;
+  });
+
+  /** Opis pod przełącznikiem „Alarm dźwiękowy” — tłumaczy, że to głośny, pełnoekranowy alarm w apce, niezależny od uzbrojenia. */
+  readonly alarmHint = computed(() => {
+    const trigger =
+      this.category() === 'occupancy' ? 'wykryje ruch' : this.category() === 'contact' ? 'zostanie otwarty' : 'wykryje wyciek wody';
+    return `Włączony: gdy czujnik ${trigger}, telefon z aplikacją dostaje głośny, pełnoekranowy alarm (i push) — niezależnie od uzbrojenia domu.`;
   });
 
   readonly isSmokeAlarm = computed(() => {

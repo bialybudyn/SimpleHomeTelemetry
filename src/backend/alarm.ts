@@ -25,8 +25,8 @@ export class AlarmPinError extends Error {
 
 export interface AlarmDeps {
   devices: () => Device[];
-  /** Powiadomienie (panel + e-mail/Telegram/push). */
-  notify: (level: 'critical' | 'warning' | 'info', subject: string, message: string) => void;
+  /** Powiadomienie (panel + e-mail/Telegram/push). `alarm` = marker pełnoekranowego, głośnego alarmu w apce. */
+  notify: (level: 'critical' | 'warning' | 'info', subject: string, message: string, opts?: { alarm?: boolean }) => void;
   /** Alarm dźwiękowy kamery (Sonoff — odstraszanie, Hanwha — wyjście alarmowe). */
   cameraAlarm: (cameraId: string, on: boolean) => Promise<unknown>;
   /** Komunikat na telewizorach. */
@@ -54,7 +54,7 @@ export function normalizeAlarmConfig(input: unknown): AlarmConfig {
     .map((s) => (s && typeof s === 'object' ? (s as Record<string, unknown>) : {}))
     .filter((s) => typeof s['id'] === 'string' && s['id'] && s['id'].length <= 100 && !seen.has(s['id']) && seen.add(s['id']))
     .slice(0, 100)
-    .map((s) => ({ id: s['id'] as string, delayed: s['delayed'] === true }));
+    .map((s) => ({ id: s['id'] as string, delayed: s['delayed'] === true, fullscreen: s['fullscreen'] !== false }));
   const ex = new Set<string>();
   const excluded = (Array.isArray(o['excluded']) ? o['excluded'] : []).filter(
     (c): c is string => typeof c === 'string' && !!c && c.length <= 100 && !ex.has(c) && !!ex.add(c),
@@ -324,7 +324,8 @@ export class AlarmSystem {
     if (!this.activeSensors().some((x) => x.id === d.ieee_address)) return;
     const label = `${d.friendly_name}: sabotaż`;
     console.warn(`[ALARM] Sabotaż przy uzbrojonym domu: ${d.friendly_name}`);
-    this.trigger(label);
+    const fullscreen = this.activeSensors().find((x) => x.id === d.ieee_address)?.fullscreen !== false;
+    this.trigger(label, fullscreen);
   }
 
   private react(cfg: AlarmConfig, s: AlarmSensor, label: string): void {
@@ -332,22 +333,23 @@ export class AlarmSystem {
     if (this.phase === 'armed' && s.delayed && cfg.entryDelaySec > 0) {
       console.log(`[ALARM] Wejście: ${label} — ${cfg.entryDelaySec} s na rozbrojenie.`);
       this.setPhase('entry', this.now() + cfg.entryDelaySec * 1000, label);
-      this.schedule(cfg.entryDelaySec * 1000, () => this.trigger(label));
+      this.schedule(cfg.entryDelaySec * 1000, () => this.trigger(label, s.fullscreen));
       return;
     }
     // okno przy uzbrojonym domu albo drugi czujnik w czasie wejścia: od razu
     if (this.phase === 'entry' && s.delayed) return;
-    this.trigger(label);
+    this.trigger(label, s.fullscreen);
   }
 
-  private trigger(label: string): void {
+  private trigger(label: string, fullscreen = true): void {
     const cfg = this.config();
     this.clearTimer();
     const at = this.now();
     this.db.setSetting(LAST_ALARM_KEY, { at: new Date(at).toISOString(), sensor: label });
     this.setPhase('alarm', at + cfg.sirenSec * 1000, label);
     console.warn(`[ALARM] ALARM: ${label}`);
-    this.deps.notify('critical', 'ALARM', `ALARM w domu — ${label}. Dom był uzbrojony.`);
+    // Marker `alarm` = pełny ekran + głośny dźwięk w apce; per-czujnik można go wyłączyć (wtedy zwykłe powiadomienie krytyczne).
+    this.deps.notify('critical', 'ALARM', `ALARM w domu — ${label}. Dom był uzbrojony.`, { alarm: fullscreen });
     if (cfg.announce) this.deps.announce?.(`Uwaga! Alarm! ${label}.`);
     const sirens = cfg.allAlarmCameras ? (this.deps.alarmCameras?.() ?? []) : cfg.cameraIds;
     this.camerasOn = [...sirens];

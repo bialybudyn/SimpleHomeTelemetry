@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, output, signal } 
 import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
 import { CctvCameras } from '../../services/cctv-cameras';
-import { ALARM_DEFAULTS, ALARM_PHOTO_BURST as BURST_FRAMES, effectiveAlarmSensors, looksLikeEntry, type AlarmConfig } from '../../models/arm.models';
+import { ALARM_DEFAULTS, ALARM_PHOTO_BURST as BURST_FRAMES, effectiveAlarmSensors, looksLikeEntry, type AlarmConfig, type AlarmSensor } from '../../models/arm.models';
 import { PinPad } from './pin-pad';
 import { CAMERA_ALARM_LABELS, cameraAlarmKind } from '../../models/cctv-vendor.models';
 import { isOpenSensor, type Device } from '../../models/telemetry.models';
@@ -46,7 +46,7 @@ import { Hint } from '../../utils/hint';
         }
         <div class="grid gap-1.5 sm:grid-cols-2">
           @for (d of sensors(); track d.ieee_address) {
-            <div class="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950 border" [class.border-rose-800]="on(d)" [class.border-slate-800]="!on(d)">
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 rounded-xl bg-slate-950 border" [class.border-rose-800]="on(d)" [class.border-slate-800]="!on(d)">
               <label class="flex items-center gap-2 flex-1 min-w-0 cursor-pointer">
                 <input type="checkbox" class="accent-rose-500" [checked]="on(d)" (change)="toggleSensor(d, $any($event.target).checked)" />
                 <mat-icon class="!text-base !w-4 !h-4 text-slate-400">{{ isOpen(d) ? 'sensor_door' : 'directions_run' }}</mat-icon>
@@ -58,11 +58,15 @@ import { Hint } from '../../utils/hint';
                   <input type="checkbox" class="accent-amber-500" [checked]="delayed(d)" (change)="setDelayed(d, $any($event.target).checked)" />
                   wejście
                 </label>
+                <label class="flex items-center gap-1 text-[11px] text-slate-400 shrink-0 cursor-pointer" title="Pełnoekranowy, głośny alarm na telefonie dla tego czujnika. Bez zaznaczenia — zwykłe powiadomienie krytyczne (bez przejmowania ekranu).">
+                  <input type="checkbox" class="accent-rose-500" [checked]="fullscreen(d)" (change)="setFullscreen(d, $any($event.target).checked)" />
+                  pełny ekran
+                </label>
               }
             </div>
           }
         </div>
-        <div appHint class="text-[11px] text-slate-500 mt-1.5">Uzbraja: {{ activeCount() }} czujników. „wejście” zaznacz przy drzwiach, którymi wchodzisz (i czujniku ruchu w przedpokoju) — dają czas na rozbrojenie. Okna włączają alarm od razu.</div>
+        <div appHint class="text-[11px] text-slate-500 mt-1.5">Uzbraja: {{ activeCount() }} czujników. „wejście” zaznacz przy drzwiach, którymi wchodzisz (i czujniku ruchu w przedpokoju) — dają czas na rozbrojenie. Okna włączają alarm od razu. „pełny ekran” (domyślnie wł.) — czy ten czujnik odpala na telefonie głośny, pełnoekranowy alarm; bez niego dostaniesz samo powiadomienie krytyczne.</div>
       </div>
 
       <div class="grid gap-3 sm:grid-cols-3">
@@ -226,6 +230,9 @@ export class AlarmSettings {
   delayed(d: Device): boolean {
     return this.effective(d)?.delayed === true;
   }
+  fullscreen(d: Device): boolean {
+    return this.effective(d)?.fullscreen !== false;
+  }
   val(e: Event): string {
     return (e.target as HTMLSelectElement).value;
   }
@@ -240,14 +247,23 @@ export class AlarmSettings {
     const auto = c.allContacts && isOpenSensor(d);
     if (on) {
       // czujnik otwarcia przy „wszystkich”: wystarczy zdjąć wykluczenie
-      this.patch({ excluded, sensors: auto ? rest : [...rest, { id: d.ieee_address, delayed: looksLikeEntry(d.friendly_name) }] });
+      this.patch({ excluded, sensors: auto ? rest : [...rest, { id: d.ieee_address, delayed: looksLikeEntry(d.friendly_name), fullscreen: true }] });
     } else {
       this.patch({ sensors: rest, excluded: auto ? [...excluded, d.ieee_address] : excluded });
     }
   }
-  setDelayed(d: Device, delayed: boolean): void {
+  /** Zmienia flagę czujnika, zachowując pozostałe (dla auto-kontaktronów tworzy jawny wpis z bieżącymi wartościami). */
+  private upsertSensor(d: Device, changes: Partial<AlarmSensor>): void {
+    const cur = this.effective(d);
+    const base: AlarmSensor = cur ?? { id: d.ieee_address, delayed: looksLikeEntry(d.friendly_name), fullscreen: true };
     const rest = this.cfg().sensors.filter((s) => s.id !== d.ieee_address);
-    this.patch({ sensors: [...rest, { id: d.ieee_address, delayed }] });
+    this.patch({ sensors: [...rest, { ...base, id: d.ieee_address, ...changes }] });
+  }
+  setDelayed(d: Device, delayed: boolean): void {
+    this.upsertSensor(d, { delayed });
+  }
+  setFullscreen(d: Device, fullscreen: boolean): void {
+    this.upsertSensor(d, { fullscreen });
   }
 
   startPin(remove: boolean): void {

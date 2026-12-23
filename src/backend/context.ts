@@ -248,7 +248,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   // Alarm: czujniki przy uzbrojonym domu → powiadomienie, syrena w panelach i kamerach, komunikat na TV
   const alarm = new AlarmSystem(db, events, arm, {
     devices: () => registry.all(),
-    notify: (level, subject, message) => notifier.system('alarm', level, subject, message),
+    notify: (level, subject, message, opts) => notifier.system('alarm', level, subject, message, undefined, opts),
     cameraAlarm: (id, on) => cctv.cameraAlarm(id, on),
     announce: (text) => announcer.sayAlert(text, 'ALARM', true),
     onAlarm: (sensor) => rules.onAlarm(sensor),

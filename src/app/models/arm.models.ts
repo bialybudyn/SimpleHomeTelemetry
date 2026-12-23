@@ -12,6 +12,8 @@ export interface AlarmSensor {
   id: string;
   /** Drzwi wejściowe: najpierw odliczanie na rozbrojenie, potem alarm. Okna: od razu. */
   delayed: boolean;
+  /** Pełnoekranowy, głośny alarm na telefonie dla tego czujnika (domyślnie tak). */
+  fullscreen: boolean;
 }
 
 export interface AlarmConfig {
@@ -73,11 +75,12 @@ export const looksLikeEntry = (name: string) => /drzwi|wej[sś]|furtk|brama|gara
 /** Czujniki, które naprawdę uzbrajają: wybrane ręcznie + wszystkie czujniki otwarcia (gdy włączone). */
 export function effectiveAlarmSensors(cfg: AlarmConfig, devices: Device[]): AlarmSensor[] {
   const out = new Map<string, AlarmSensor>();
-  for (const s of cfg.sensors) out.set(s.id, s);
+  // Znormalizuj flagi (stare konfiguracje bez `fullscreen` → domyślnie pełny ekran).
+  for (const s of cfg.sensors) out.set(s.id, { id: s.id, delayed: s.delayed === true, fullscreen: s.fullscreen !== false });
   if (cfg.allContacts) {
     for (const d of devices) {
       if (!isContact(d) || cfg.excluded.includes(d.ieee_address) || out.has(d.ieee_address)) continue;
-      out.set(d.ieee_address, { id: d.ieee_address, delayed: looksLikeEntry(d.friendly_name) });
+      out.set(d.ieee_address, { id: d.ieee_address, delayed: looksLikeEntry(d.friendly_name), fullscreen: true });
     }
   }
   for (const id of cfg.excluded) out.delete(id);
