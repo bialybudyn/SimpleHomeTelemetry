@@ -27,88 +27,140 @@
   button:disabled{opacity:.5}
   .hint{margin-top:16px;font-size:11px;color:#64748b;line-height:1.5}
   .ver{margin-top:14px;text-align:center;font-size:10px;color:#475569}
+  .hidden{display:none !important}
+  /* Ekran łączenia */
+  #connecting{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center;
+    background:radial-gradient(circle at 50% 30%,rgba(8,145,178,.15),transparent 55%),#020617;z-index:10}
+  .spinner{width:46px;height:46px;border-radius:50%;border:4px solid #1e293b;border-top-color:#06b6d4;animation:spin 1s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  #connecting .msg{font-size:14px;color:#cbd5e1}
+  #connecting .sub{font-size:12px;color:#64748b;min-height:16px}
+  #connecting button{max-width:220px}
+  .banner{margin:0 0 14px;padding:10px 12px;border-radius:10px;font-size:12px;background:rgba(159,18,57,.2);border:1px solid rgba(244,63,94,.4);color:#fecdd3}
 </style>
 </head>
 <body>
-<main class="card">
+
+<!-- Ekran łączenia (pokazywany przy starcie, gdy są zapisane adresy) -->
+<section id="connecting" class="hidden">
+  <div class="spinner"></div>
+  <div class="msg">Łączę z domem…</div>
+  <div class="sub" id="connSub"></div>
+  <button class="ghost" type="button" id="toSettings">Zmień adresy</button>
+</section>
+
+<!-- Ekran konfiguracji -->
+<main class="card hidden" id="config">
   <div class="brand">
     <div class="logo">🏠</div>
     <div><b>SimpleHome</b><span>Połączenie z serwerem domu</span></div>
   </div>
-  <p class="lead">Podaj adres panelu. Możesz wpisać dwa — lokalny (gdy jesteś w domu) i przez ZeroTier (spoza domu). Aplikacja wybierze ten, który odpowiada.</p>
+  <div id="connError" class="banner hidden"></div>
+  <p class="lead">Podaj adres panelu. Możesz wpisać dwa — lokalny (gdy jesteś w domu) i przez ZeroTier (spoza domu). Aplikacja przy starcie sama wybierze ten, który odpowiada.</p>
 
   <label for="local">Adres lokalny</label>
-  <input id="local" type="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="np. https://192.168.1.50">
+  <input id="local" type="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="np. https://10.0.0.21">
   <div id="localStatus" class="status"></div>
 
   <label for="zt">Adres przez ZeroTier</label>
-  <input id="zt" type="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="np. https://10.147.17.1">
+  <input id="zt" type="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="np. https://10.10.8.74">
   <div id="ztStatus" class="status"></div>
 
-  <button id="check" class="primary" type="button">Sprawdź połączenie</button>
-  <button id="open" class="ghost" type="button" disabled>Otwórz panel</button>
+  <button id="check" class="primary" type="button">Sprawdź i połącz</button>
 
-  <p class="hint">Adresy zapisują się na tym urządzeniu. „Sprawdź połączenie" pinguje serwer; „Otwórz panel" wczyta panel z adresu, który działa.</p>
+  <p class="hint">Adres musi zgadzać się z certyfikatem panelu (ten sam, pod którym otwierasz panel w przeglądarce). Adresy zapisują się na tym urządzeniu.</p>
   <div class="ver" id="ver"></div>
 </main>
 
 <script>
   const $ = (id) => document.getElementById(id);
   const KEY = 'simplehome.addresses';
+  const LAST = 'simplehome.last';
   const norm = (v) => (v || '').trim().replace(/\/+$/, '');
 
-  function load() {
-    try {
-      const s = JSON.parse(localStorage.getItem(KEY) || '{}');
-      $('local').value = s.local || '';
-      $('zt').value = s.zt || '';
-    } catch (_) {}
+  function getAddrs() { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (_) { return {}; } }
+  function saveAddrs() { localStorage.setItem(KEY, JSON.stringify({ local: norm($('local').value), zt: norm($('zt').value) })); }
+
+  function showConfig(errText) {
+    $('connecting').classList.add('hidden');
+    $('config').classList.remove('hidden');
+    const b = $('connError');
+    if (errText) { b.textContent = errText; b.classList.remove('hidden'); } else { b.classList.add('hidden'); }
   }
-  function save() {
-    localStorage.setItem(KEY, JSON.stringify({ local: norm($('local').value), zt: norm($('zt').value) }));
+  function showConnecting(sub) {
+    $('config').classList.add('hidden');
+    $('connecting').classList.remove('hidden');
+    $('connSub').textContent = sub || '';
   }
 
-  // Health-check: /api/health odpowiada bez logowania. no-cors => nie odczytamy treści,
-  // ale sam brak błędu sieci oznacza, że serwer odpowiada pod tym adresem.
+  // Health-check: /api/health odpowiada bez logowania. no-cors => nie czytamy treści,
+  // ale brak błędu sieci oznacza, że serwer odpowiada pod tym adresem (i certyfikat jest zaufany).
   async function reachable(base) {
     if (!base) return false;
     try {
       await fetch(base + '/api/health', { method: 'GET', mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(6000) });
       return true;
-    } catch (_) {
-      return false;
-    }
+    } catch (_) { return false; }
   }
 
-  let firstGood = null;
+  function goTo(base) { localStorage.setItem(LAST, base); window.location.href = base + '/'; }
 
-  async function check() {
-    save();
-    firstGood = null;
-    $('open').disabled = true;
+  // Lista adresów do spróbowania: najpierw ostatni działający, potem lokalny, potem ZeroTier.
+  function candidates() {
+    const a = getAddrs();
+    const list = [];
+    const last = localStorage.getItem(LAST);
+    for (const base of [last, norm(a.local), norm(a.zt)]) {
+      if (base && !list.includes(base)) list.push(base);
+    }
+    return list;
+  }
+
+  let cancelled = false;
+
+  // Auto-łączenie przy starcie: próbuje po kolei, pierwszy działający otwiera panel.
+  async function autoConnect() {
+    const list = candidates();
+    if (list.length === 0) { showConfig(); return; }
+    showConnecting('Szukam serwera…');
+    for (const base of list) {
+      if (cancelled) return;
+      $('connSub').textContent = 'Próbuję: ' + base;
+      if (await reachable(base)) { goTo(base); return; }
+    }
+    if (!cancelled) showConfig('Nie mogę połączyć się z domem. Sprawdź, czy jesteś w sieci domowej lub ZeroTier, i czy adresy są poprawne.');
+  }
+
+  // Ręczne „Sprawdź i połącz": pokazuje status każdego pola i otwiera pierwszy działający.
+  async function manualCheck() {
+    saveAddrs();
     $('check').disabled = true;
     const targets = [['local', norm($('local').value)], ['zt', norm($('zt').value)]];
+    let good = null;
     for (const [id, base] of targets) {
       const el = $(id + 'Status');
       if (!base) { el.textContent = ''; continue; }
       el.className = 'status wait'; el.textContent = 'Sprawdzam…';
       const ok = await reachable(base);
       el.className = 'status ' + (ok ? 'ok' : 'bad');
-      el.textContent = ok ? '✓ serwer odpowiada' : '✗ brak odpowiedzi';
-      if (ok && !firstGood) firstGood = base;
+      el.textContent = ok ? '✓ serwer odpowiada — otwieram panel…' : '✗ brak odpowiedzi';
+      if (ok && !good) good = base;
     }
     $('check').disabled = false;
-    if (firstGood) { $('open').disabled = false; }
+    if (good) goTo(good);
   }
 
-  function openPanel() {
-    if (firstGood) window.location.href = firstGood + '/';
-  }
+  $('check').addEventListener('click', manualCheck);
+  $('toSettings').addEventListener('click', () => { cancelled = true; const a = getAddrs(); $('local').value = a.local || ''; $('zt').value = a.zt || ''; showConfig(); });
 
-  $('check').addEventListener('click', check);
-  $('open').addEventListener('click', openPanel);
-  load();
-  $('ver').textContent = 'SimpleHome mobile 0.2.0 · zaufanie do CA panelu';
+  // start
+  (function init() {
+    const a = getAddrs();
+    $('local').value = a.local || '';
+    $('zt').value = a.zt || '';
+    $('ver').textContent = 'SimpleHome mobile 0.3.0';
+    autoConnect();
+  })();
 </script>
 </body>
 </html>
