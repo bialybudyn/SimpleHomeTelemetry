@@ -121,6 +121,8 @@ export interface HeatingStatus {
   waitingSec: number;
   windowOpen: string[];
   trvDemand: string[];
+  /** Piec grzeje WYŁĄCZNIE dlatego, że głowica woła o ciepło (średnia/harmonogram już zaspokojone). */
+  trvOnly?: boolean;
   outdoorTemp: number | null;
   summer: boolean;
   preheat: boolean;

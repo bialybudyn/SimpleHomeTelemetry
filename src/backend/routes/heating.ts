@@ -108,6 +108,11 @@ export function heatingRouter(b: Backend): Router {
       patch.vacationUntil = null;
     }
     if (body['manualTemp'] !== undefined) patch.manualTemp = Number(body['manualTemp']);
+    // Szybka zmiana źródła zapotrzebowania wprost z karty „Sterowanie” (walidacja w sanitizeController)
+    if (body['demandSource'] !== undefined) {
+      if (!['sensors', 'trv', 'both'].includes(String(body['demandSource']))) return void res.status(400).json({ success: false, message: 'Nieznane źródło zapotrzebowania.' });
+      patch.demandSource = body['demandSource'] as HeatingController['demandSource'];
+    }
     if (body['boost'] === true) patch.boostUntil = new Date(Date.now() + c.boostMinutes * 60_000).toISOString();
     if (body['boost'] === false) patch.boostUntil = null;
     if (body['vacationUntil'] !== undefined) {

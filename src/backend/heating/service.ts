@@ -499,6 +499,7 @@ export class HeatingService {
       waitingSec,
       windowOpen,
       trvDemand,
+      trvOnly: d.trvOnly === true,
       outdoorTemp,
       summer: d.summer,
       preheat: d.preheat,

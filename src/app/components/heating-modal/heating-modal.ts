@@ -134,6 +134,22 @@ export function tempColor(t: number): string {
                   <span>{{ s.reason }}</span>
                 </div>
 
+                <!-- Piec grzeje tylko przez głowice, choć średnia już wystarcza — wyjaśnienie + zmiana źródła na miejscu -->
+                @if (s.trvOnly && s.relayOn) {
+                  <div class="p-3 rounded-xl bg-amber-950/30 border border-amber-800/60 space-y-2 text-xs">
+                    <div class="flex items-start gap-2 text-amber-100">
+                      <mat-icon class="text-sm !w-4 !h-4 text-amber-400 shrink-0">device_thermostat</mat-icon>
+                      <span>Piec grzeje, bo <b>głowica woła o ciepło</b>, choć średnia<span class="font-mono"> {{ s.currentTemp !== null ? fmt(s.currentTemp) + '°' : '—' }}</span> już przekracza cel<span class="font-mono"> {{ s.targetTemp !== null ? fmt(s.targetTemp) + '°' : '—' }}</span>. To nie awaria — tak działa źródło „{{ demandLabel(draft().demandSource) }}”.</span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class="text-amber-200/80">Grzej według:</span>
+                      <button (click)="control({ demandSource: 'sensors' })" class="btn-mini" [class.!bg-orange-600]="draft().demandSource === 'sensors'">tylko czujników</button>
+                      <button (click)="control({ demandSource: 'both' })" class="btn-mini" [class.!bg-orange-600]="draft().demandSource === 'both'">czujników lub głowic</button>
+                      <button (click)="tab.set('settings')" class="ml-auto text-amber-300 hover:text-amber-200 cursor-pointer flex items-center gap-0.5">więcej<mat-icon class="text-sm !w-4 !h-4">chevron_right</mat-icon></button>
+                    </div>
+                  </div>
+                }
+
                 <!-- Tryby -->
                 <div class="space-y-2">
                   <div class="lbl">Tryb</div>
@@ -357,6 +373,13 @@ export function tempColor(t: number): string {
                     <button (click)="patch({ demandSource: 'trv' })" class="mode !py-2" [class.mode-on]="draft().demandSource === 'trv'">Głowice TRV</button>
                     <button (click)="patch({ demandSource: 'both' })" class="mode !py-2" [class.mode-on]="draft().demandSource === 'both'">Czujniki lub głowice</button>
                   </div>
+                  <span appHint class="hint">
+                    @switch (draft().demandSource) {
+                      @case ('sensors') { Piec rusza tylko, gdy średnia/harmonogram domu spadnie poniżej celu. Pojedyncza głowica sama go nie uruchomi. }
+                      @case ('trv') { Piec rusza tylko, gdy któraś głowica woła o ciepło. Średnia z czujników nie decyduje o załączeniu. }
+                      @default { Piec rusza, gdy średnia spadnie poniżej celu LUB gdy któraś głowica woła o ciepło — więc może grzać nawet przy osiągniętej średniej. }
+                    }
+                  </span>
                 </div>
                 @if (draft().demandSource !== 'sensors' && draft().trvIds.length) {
                   <div class="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800">
@@ -832,11 +855,15 @@ export class HeatingModal implements OnDestroy {
       const res = await firstValueFrom(this.http.post<{ controller: HeatingController }>(`/api/heating/${id}/control`, body));
       // Pola sterowania z serwera, reszta szkicu (np. niezapisany harmonogram) zostaje
       const c = res.controller;
-      this.patch({ mode: c.mode, manualTemp: c.manualTemp, boostUntil: c.boostUntil, vacationUntil: c.vacationUntil, vacationTemp: c.vacationTemp });
+      this.patch({ mode: c.mode, manualTemp: c.manualTemp, boostUntil: c.boostUntil, vacationUntil: c.vacationUntil, vacationTemp: c.vacationTemp, demandSource: c.demandSource });
       this.changed.emit();
     } catch (e) {
       this.flash((e as { error?: { message?: string } })?.error?.message || 'Nie udało się zmienić trybu.', false);
     }
+  }
+
+  demandLabel(s: HeatingController['demandSource']): string {
+    return s === 'sensors' ? 'Czujniki' : s === 'trv' ? 'Głowice TRV' : 'Czujniki lub głowice';
   }
 
   startVacation(): void {
