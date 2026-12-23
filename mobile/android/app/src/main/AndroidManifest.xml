@@ -39,4 +39,6 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Samo-aktualizacja: pobranie i instalacja nowego APK z panelu (user raz zezwala „instaluj nieznane aplikacje"). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 </manifest>
