@@ -37,6 +37,17 @@
   .overlay button{max-width:240px}
   .banner{margin:0 0 14px;padding:10px 12px;border-radius:10px;font-size:12px;background:rgba(159,18,57,.2);border:1px solid rgba(244,63,94,.4);color:#fecdd3}
   .uplogo{width:60px;height:60px;border-radius:16px;background:linear-gradient(135deg,#0891b2,#6366f1);display:flex;align-items:center;justify-content:center;font-size:30px}
+  #perms{justify-content:flex-start;overflow-y:auto;padding-top:34px;gap:12px}
+  .plist{width:100%;max-width:360px;display:flex;flex-direction:column;gap:10px}
+  .prow{display:flex;align-items:flex-start;gap:10px;padding:12px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;text-align:left}
+  .prow.okrow{opacity:.6}
+  .pico{font-size:18px;line-height:1.3}
+  .pbody{flex:1;min-width:0}
+  .pname{font-size:13px;font-weight:700;color:#e2e8f0}
+  .pwhy{font-size:11px;color:#94a3b8;margin-top:3px;line-height:1.45}
+  .pbtn{width:auto;margin:8px 0 0;padding:8px 14px;font-size:12px;border-radius:9px;background:#0891b2;color:#fff;font-weight:700}
+  .oemhint{width:100%;max-width:360px;font-size:11px;color:#fcd34d;background:rgba(120,53,15,.25);border:1px solid rgba(217,119,6,.4);border-radius:10px;padding:10px 12px;line-height:1.5}
+  .plink{background:none;border:0;color:#64748b;font-size:11px;font-weight:600;text-decoration:underline;width:auto;margin:4px 0 0;padding:4px;cursor:pointer}
 </style>
 </head>
 <body>
@@ -56,6 +67,18 @@
   <div class="sub" id="upSub"></div>
   <button class="primary" type="button" id="doUpdate">Aktualizuj</button>
   <button class="ghost" type="button" id="skipUpdate">Pomiń teraz</button>
+</section>
+
+<!-- Sprawdzenie zgód potrzebnych do niezawodnych alarmów -->
+<section id="perms" class="overlay hidden">
+  <div class="uplogo">🔔</div>
+  <div class="msg">Zgody do alarmów</div>
+  <div class="sub" id="permsSub">Aby alarmy po uzbrojeniu domu działały niezawodnie, SimpleHome potrzebuje kilku zgód systemowych.</div>
+  <div class="plist" id="permsList"></div>
+  <div class="oemhint hidden" id="permsHint"></div>
+  <button class="primary" type="button" id="permsRecheck">Sprawdź ponownie</button>
+  <button class="ghost" type="button" id="permsGo">Przejdź do panelu</button>
+  <button class="plink" type="button" id="permsSkip">Nie przypominaj o zgodach</button>
 </section>
 
 <!-- Konfiguracja adresów -->
@@ -90,7 +113,7 @@
   function getAddrs() { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (_) { return {}; } }
   function saveAddrs() { localStorage.setItem(KEY, JSON.stringify({ local: norm($('local').value), zt: norm($('zt').value) })); }
 
-  function hideAll() { ['connecting', 'update', 'config'].forEach((id) => $(id).classList.add('hidden')); }
+  function hideAll() { ['connecting', 'update', 'config', 'perms'].forEach((id) => $(id).classList.add('hidden')); }
   function showConfig(errText) {
     hideAll(); $('config').classList.remove('hidden');
     const b = $('connError');
@@ -120,6 +143,10 @@
   }
 
   const appUpdate = () => (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AppUpdate) || null;
+  const alarmPlugin = () => {
+    const cap = window.Capacitor;
+    return (cap && cap.Plugins && cap.Plugins.AlarmPush) || (cap && cap.registerPlugin && cap.registerPlugin('AlarmPush')) || null;
+  };
 
   async function currentVersionCode() {
     const p = appUpdate();
@@ -148,19 +175,98 @@
   // WebView — dlatego nie zależymy od mostu na stronie panelu (tam most bywa niedostępny).
   function startAlarmWatch(base) {
     try {
-      const cap = window.Capacitor;
-      const ap = (cap && cap.Plugins && cap.Plugins.AlarmPush) || (cap && cap.registerPlugin && cap.registerPlugin('AlarmPush')) || null;
+      const ap = alarmPlugin();
       if (ap && ap.watchLogin) ap.watchLogin({ base });
     } catch (_) {}
   }
 
-  // Wejście do panelu: najpierw uruchom nasłuch alarmów, potem ewentualna aktualizacja, na końcu panel.
+  // Wejście do panelu: nasłuch alarmów → aktualizacja → sprawdzenie zgód → panel.
   async function enter(base) {
     startAlarmWatch(base);
     const info = await updateFor(base);
     if (cancelled) return;
     if (info) { pending = { base, info }; showUpdate(info); return; }
+    if (await maybeShowPermissions(base)) return; // pokazano checklistę; sama wejdzie do panelu
     goTo(base);
+  }
+
+  // ——— Sprawdzanie zgód potrzebnych do niezawodnych alarmów ———
+  let permBase = null;
+  const PERM_DEFS = [
+    { key: 'notifications', name: 'Powiadomienia', required: true,
+      why: 'Bez nich telefon nie pokaże alarmu ani się nie odezwie.' },
+    { key: 'fullScreen', name: 'Alarmy pełnoekranowe', required: true, minSdk: 34,
+      why: 'Pozwalają alarmowi wybudzić telefon i zająć cały ekran nad blokadą.' },
+    { key: 'battery', name: 'Brak ograniczeń baterii', required: true,
+      why: 'System nie uśpi nasłuchu w tle — alarm dotrze nawet po godzinach bezczynności.' },
+    { key: 'overlay', name: 'Wyświetlanie nad innymi aplikacjami', required: false,
+      why: 'Zapas: na części telefonów to ono niezawodnie otwiera pełny ekran alarmu.' },
+  ];
+
+  function oemHint(mf) {
+    mf = mf || '';
+    if (/xiaomi|redmi|poco/.test(mf)) return { text: 'Xiaomi / HyperOS: dodatkowo włącz Autostart (przycisk niżej) oraz w Ustawienia → Aplikacje → SimpleHome → Inne uprawnienia → „Wyświetlaj okna pop-up w tle".', autostart: true };
+    if (/oppo|realme|oneplus/.test(mf)) return { text: 'Oppo / Realme / OnePlus: ustaw zużycie baterii na „Nie ograniczaj" i zezwól na autostart (przycisk niżej).', autostart: true };
+    if (/vivo|iqoo/.test(mf)) return { text: 'Vivo / iQOO: zezwól na uruchamianie w tle / autostart (przycisk niżej) i „wysokie zużycie w tle".', autostart: true };
+    if (/huawei|honor/.test(mf)) return { text: 'Huawei / Honor: w Menedżerze telefonu zezwól SimpleHome na autostart i pracę w tle (przycisk niżej).', autostart: true };
+    if (/samsung/.test(mf)) return { text: 'Samsung: dodatkowo Ustawienia → Bateria → SimpleHome → „Bez ograniczeń" i upewnij się, że apka nie trafiła do „Uśpione aplikacje".', autostart: false };
+    return { text: 'Jeśli alarmy bywają opóźnione: wyłącz dla SimpleHome oszczędzanie baterii i zezwól na pracę w tle.', autostart: false };
+  }
+
+  // Buduje listę zgód; zwraca liczbę brakujących WYMAGANYCH.
+  async function renderPerms() {
+    const p = alarmPlugin();
+    const list = $('permsList');
+    list.innerHTML = '';
+    if (!p || !p.permissionStatus) return 0; // nie w apce
+    let st;
+    try { st = await p.permissionStatus(); } catch (_) { return 0; }
+    const sdk = st.sdk || 0;
+    let missing = 0;
+    for (const d of PERM_DEFS) {
+      if (d.minSdk && sdk < d.minSdk) continue;
+      const granted = !!st[d.key];
+      if (!granted && d.required) missing++;
+      const row = document.createElement('div');
+      row.className = 'prow' + (granted ? ' okrow' : '');
+      const ico = granted ? '✅' : (d.required ? '⛔' : '➕');
+      const body = document.createElement('div');
+      body.className = 'pbody';
+      body.innerHTML = '<div class="pname">' + d.name + '</div><div class="pwhy">' + d.why + '</div>';
+      if (!granted) {
+        const btn = document.createElement('button');
+        btn.className = 'pbtn'; btn.type = 'button'; btn.textContent = 'Włącz';
+        btn.addEventListener('click', () => { try { p.openSetting({ which: d.key }); } catch (_) {} });
+        body.appendChild(btn);
+      }
+      const icoEl = document.createElement('div');
+      icoEl.className = 'pico'; icoEl.textContent = ico;
+      row.appendChild(icoEl); row.appendChild(body);
+      list.appendChild(row);
+    }
+    const hint = oemHint(st.manufacturer);
+    const hintEl = $('permsHint');
+    hintEl.textContent = hint.text;
+    hintEl.classList.remove('hidden');
+    if (hint.autostart) {
+      const btn = document.createElement('button');
+      btn.className = 'pbtn'; btn.type = 'button'; btn.textContent = 'Otwórz autostart / pracę w tle';
+      btn.style.marginTop = '10px';
+      btn.addEventListener('click', () => { try { p.openSetting({ which: 'autostart' }); } catch (_) {} });
+      list.appendChild(btn);
+    }
+    return missing;
+  }
+
+  async function maybeShowPermissions(base) {
+    if (localStorage.getItem('simplehome.permSkip') === '1') return false;
+    const p = alarmPlugin();
+    if (!p || !p.permissionStatus) return false; // np. przeglądarka — pomijamy
+    permBase = base;
+    const missing = await renderPerms();
+    if (missing <= 0) return false; // wszystko przyznane — nie zawracamy głowy
+    hideAll(); $('perms').classList.remove('hidden');
+    return true;
   }
 
   async function autoConnect() {
@@ -223,12 +329,18 @@
   $('toSettings').addEventListener('click', () => { cancelled = true; const a = getAddrs(); $('local').value = a.local || ''; $('zt').value = a.zt || ''; showConfig(); });
   $('doUpdate').addEventListener('click', runUpdate);
   $('skipUpdate').addEventListener('click', () => { if (pending) goTo(pending.base); });
+  $('permsRecheck').addEventListener('click', async () => {
+    const missing = await renderPerms();
+    if (missing <= 0 && permBase) goTo(permBase); // wszystko włączone → wchodzimy
+  });
+  $('permsGo').addEventListener('click', () => { if (permBase) goTo(permBase); });
+  $('permsSkip').addEventListener('click', () => { localStorage.setItem('simplehome.permSkip', '1'); if (permBase) goTo(permBase); });
 
   (function init() {
     const a = getAddrs();
     $('local').value = a.local || '';
     $('zt').value = a.zt || '';
-    $('ver').textContent = 'SimpleHome mobile 0.5.2';
+    $('ver').textContent = 'SimpleHome mobile 0.5.3';
     autoConnect();
   })();
 </script>

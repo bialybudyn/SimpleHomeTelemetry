@@ -17,10 +17,6 @@ final class AlarmPrefs {
     static String token(Context ctx) { return prefs(ctx).getString("token", ""); }
     static boolean configured(Context ctx) { return !url(ctx).isEmpty() && !topic(ctx).isEmpty(); }
 
-    /** Czy pytaliśmy już o zgodę na pełnoekranowy alarm (żeby nie prosić przy każdym starcie). */
-    static boolean fsiAsked(Context ctx) { return prefs(ctx).getBoolean("fsi_asked", false); }
-    static void setFsiAsked(Context ctx) { prefs(ctx).edit().putBoolean("fsi_asked", true).apply(); }
-
     private static SharedPreferences prefs(Context ctx) {
         return ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }
