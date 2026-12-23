@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, inject, OnInit, signal } from '@ang
 import { HttpClient } from '@angular/common/http';
 import { Icon } from '../../utils/icon';
 import { PushClient } from '../../services/push';
-import { Hint } from '../../utils/hint';
+import { HelpIcon } from '../help-icon/help-icon';
 
 interface NotificationConfig {
   email_enabled: boolean;
@@ -29,7 +29,7 @@ interface NotificationConfig {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-notifications-config',
-  imports: [Hint, Icon],
+  imports: [Icon, HelpIcon],
   template: `
     <div class="space-y-6">
       <div class="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
@@ -38,8 +38,7 @@ interface NotificationConfig {
             <mat-icon>notifications_active</mat-icon>
           </div>
           <div>
-            <h3 class="text-lg font-bold text-white">Centrum Powiadomień i Alertów</h3>
-            <p appHint class="text-xs text-slate-400">Skonfiguruj integrację z serwerem pocztowym SMTP oraz botem komunikatora Telegram, aby otrzymywać alarmy bezpośrednio na telefon.</p>
+            <h3 class="text-lg font-bold text-white flex items-center gap-1.5">Centrum Powiadomień i Alertów<app-help-icon topic="notifications" /></h3>
           </div>
         </div>
 
@@ -49,7 +48,6 @@ interface NotificationConfig {
             <mat-icon class="text-fuchsia-400">notifications_active</mat-icon>
             <span class="font-bold text-white">Powiadomienia push na tym urządzeniu</span>
           </div>
-          <p appHint class="text-xs text-slate-400">Alarmy (krytyczne i ostrzeżenia) przychodzą na ten telefon jako powiadomienie systemowe z wibracją — także gdy apka jest zamknięta. Wymaga zainstalowania panelu jako aplikacji (PWA) i zgody na powiadomienia. Niestandardowego, zapętlonego dźwięku alarmu nie da się wymusić — głośny dźwięk ustaw w Androidzie dla kanału powiadomień tej apki.</p>
           @if (!push.supported()) {
             <div class="text-xs text-amber-400">To urządzenie/przeglądarka nie wspiera powiadomień push (albo panel nie działa jako bezpieczny PWA).</div>
           } @else {
@@ -257,7 +255,6 @@ interface NotificationConfig {
                   <input type="checkbox" class="accent-sky-500" [checked]="sensorPhotos()" (change)="sensorPhotos.set($any($event.target).checked)" />
                   Zdjęcia z czujników od razu jako push (aplikacja) i na Telegram
                 </label>
-                <p appHint class="text-[11px] text-slate-500">Te same zdjęcia, które pokazują się w okienku na Pulpicie, gdy czujnik ruchu albo otwarcia z przypisaną kamerą zadziała. Idą jednocześnie jako push do aplikacji (ntfy, z miniaturą) oraz na Telegram — każdy kanał osobno, wedle tego, co masz włączone wyżej i w sekcji Push/ntfy. Kamera obrotowa wysyła zdjęcie po dojechaniu na pozycję. Przy uzbrojonym domu zdjęcia z czujników alarmu przychodzą jako zdjęcia alarmowe, więc się nie dublują.</p>
                 <label class="flex items-center gap-2 text-slate-400">Z jednego czujnika najwyżej co
                   <input type="number" min="0" max="3600" class="w-20 px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 text-white" [value]="sensorCooldown()" (change)="sensorCooldown.set(+$any($event.target).value)" /> s
                 </label>
@@ -299,7 +296,6 @@ interface NotificationConfig {
           </div>
 
           <div class="space-y-3 text-xs">
-            <p appHint class="text-slate-400 leading-relaxed">Serwer publikuje alarmy i alerty na temat ntfy; telefon odbiera je jako powiadomienia (także przy zamkniętej apce). Zainstaluj apkę <span class="text-white font-mono">ntfy</span> (lub użyj własnego serwera), subskrybuj poniższy temat i podaj ten sam adres oraz temat. Dla tematu chronionego podaj token dostępu.</p>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div class="space-y-1">
@@ -337,7 +333,6 @@ interface NotificationConfig {
 
             <div class="p-3 rounded-lg bg-slate-900/60 border border-slate-800 space-y-3">
               <p class="font-bold text-slate-300 flex items-center gap-1.5"><mat-icon class="text-sm !w-4 !h-4 text-emerald-400">ads_click</mat-icon>Przyciski w powiadomieniu</p>
-              <p appHint class="text-[11px] text-slate-500 leading-relaxed">Adres panelu wstawia do powiadomienia przycisk <span class="text-slate-300">„Otwórz panel"</span> (przy alarmie od razu na kamery). Podaj adres osiągalny z telefonu — lokalny albo przez ZeroTier. Token akcji (z <span class="text-slate-300">Konta → Tokeny API</span>) dokłada przy alarmie przycisk <span class="text-slate-300">„Wycisz alarm"</span>. Gdy alarm ma ustawiony PIN, wyciszasz w panelu — PIN-u nie wysyłamy w powiadomieniu.</p>
               <div class="space-y-1">
                 <span class="text-slate-400 block font-medium">Adres panelu (do przycisków):</span>
                 <input
@@ -378,7 +373,6 @@ interface NotificationConfig {
             <mat-icon class="text-amber-500 text-base !w-4 !h-4">tune</mat-icon>
             <h4 class="text-sm font-bold text-white">Które powiadomienia wysyłać</h4>
           </div>
-          <p appHint class="text-[11px] text-slate-500 mb-3">Główny wyłącznik dla każdego rodzaju. Wyłączony = ten typ nie idzie żadnym kanałem zewnętrznym (push/ntfy, e-mail, Telegram); zdarzenie i tak zapisuje się na liście powiadomień w panelu. Włączone sterują też bardziej szczegółowe ustawienia (np. „Powiadamiaj" per monitor w Dostępności, „Alarm dźwiękowy" per czujnik).</p>
           <div class="grid gap-1.5 sm:grid-cols-2">
             @for (c of CATS; track c.key) {
               <label class="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 cursor-pointer" [class.opacity-60]="!catOn(c.key)">

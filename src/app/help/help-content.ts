@@ -40,8 +40,10 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     title: 'Powiadomienia',
     icon: 'notifications',
     body: [
-      'W Ustawieniach → Powiadomienia włączasz lub wyłączasz powiadomienia dla każdego rodzaju osobno (alarm, kamery, bateria, dostępność, falownik, piec, pogoda).',
-      'Powiadomienia docierają do aplikacji na telefon, a także e-mailem i na Telegram, jeśli je skonfigurujesz. Alarmy pokazują się głośno i na pełnym ekranie.',
+      'W Ustawieniach → Powiadomienia włączasz lub wyłączasz każdy rodzaj osobno (alarm, kamery, bateria, dostępność, falownik, piec, pogoda). Główny wyłącznik rodzaju działa na kanały zewnętrzne; zdarzenie i tak trafia na listę powiadomień w panelu.',
+      'Kanały: powiadomienia push w aplikacji przez ntfy (działają też przy zamkniętej apce), a także e-mail (SMTP) i Telegram, jeśli je skonfigurujesz. Alarmy pokazują się głośno i na pełnym ekranie; na telefonie wymagają zainstalowania panelu jako aplikacji i zgody na powiadomienia.',
+      'Po podaniu adresu panelu powiadomienie dostaje przycisk „Otwórz panel" (przy alarmie od razu na kamery). Token akcji z „Konta → Tokeny API" dokłada przycisk „Wycisz alarm"; PIN-u nigdy nie wysyłamy w powiadomieniu.',
+      'Zdjęcia ze zdarzenia czujnika z przypisaną kamerą mogą iść od razu jako push (z miniaturą) i na Telegram. Przy uzbrojonym domu przychodzą jako zdjęcia alarmowe, więc się nie dublują.',
     ],
   },
   heating: {
@@ -89,7 +91,8 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     icon: 'meeting_room',
     body: [
       'Lista pomieszczeń domu. Pomieszczenie przypiszesz urządzeniu w jego okienku (kliknij kafelek), a automatyzacjom i scenom — w ich edytorze.',
-      'Pomieszczenia pozwalają sterować głosem („włącz światło w salonie") i grupować urządzenia na pulpicie.',
+      'Pomieszczenia pozwalają sterować głosem („włącz światło w salonie") i grupować urządzenia na pulpicie. Zmiana nazwy przenosi przypisane urządzenia i automatyzacje.',
+      'Piętro pomieszczenia ustawisz na liście — głos rozumie też „góra/piętro", „dół/parter" i „strych/poddasze".',
     ],
   },
   accounts: {
@@ -97,7 +100,8 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     icon: 'manage_accounts',
     body: [
       'Możesz ustawić hasło administratora, zarządzać zalogowanymi urządzeniami i zakładać konta domownikom z ograniczonym dostępem (np. tylko wybrane pomieszczenia).',
-      'Token API służy do logowania aplikacji, widżetów i skryptów bez hasła — ma te same uprawnienia co konto, więc traktuj go jak hasło.',
+      'Token API służy do logowania aplikacji, widżetów i skryptów bez hasła (nagłówek „Authorization: Bearer <token>") — ma te same uprawnienia co konto i działa, aż go usuniesz, więc traktuj go jak hasło.',
+      'Konto ograniczone nie widzi automatyzacji, ustawień, sterowania głosem ani urządzeń bez przypisanego pomieszczenia. Może włączać i wyłączać swoje urządzenia, ale nie zmieni ich nazwy, pomieszczenia ani alarmów.',
     ],
   },
   backup: {

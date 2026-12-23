@@ -8,7 +8,7 @@ import {
 import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
 import { Device } from '../../models/telemetry.models';
-import { Hint } from '../../utils/hint';
+import { HelpIcon } from '../help-icon/help-icon';
 
 type FilterCategory = 'all' | 'active' | 'disconnected' | 'deleted';
 type SortField = 'added_at' | 'last_seen' | 'name' | 'ieee' | 'category';
@@ -17,7 +17,7 @@ type SortDirection = 'asc' | 'desc';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-devices-manager',
-  imports: [Hint, Icon],
+  imports: [Icon, HelpIcon],
   template: `
     <div class="space-y-6">
       <!-- Nagłówek i Statystyki Urządzeń -->
@@ -27,12 +27,9 @@ type SortDirection = 'asc' | 'desc';
             <mat-icon class="text-xs !w-3.5 !h-3.5">devices_other</mat-icon>
             <span>Zarządzanie Flotą Urządzeń</span>
           </div>
-          <h3 class="text-xl font-bold text-white tracking-tight">
-            Centrum Zarządzania Urządzeniami (Zigbee & Wi-Fi)
+          <h3 class="text-xl font-bold text-white tracking-tight flex items-center gap-1.5">
+            Centrum Zarządzania Urządzeniami (Zigbee & Wi-Fi)<app-help-icon topic="devices" />
           </h3>
-          <p appHint class="text-xs text-slate-400 mt-1 max-w-2xl">
-            Pełny rejestr urządzeń podzielony na 3 kategorie: <strong class="text-emerald-400">Aktywne</strong>, <strong class="text-amber-400">Niepołączone</strong> oraz <strong class="text-rose-400">Usunięte z pulpitu</strong>. Wszystkie operacje są natychmiast rejestrowane w logach backendu.
-          </p>
         </div>
 
         <div class="flex items-center gap-2 shrink-0">
@@ -653,9 +650,6 @@ type SortDirection = 'asc' | 'desc';
               </button>
             </div>
 
-            <p appHint class="text-xs text-slate-400">
-              Wszystkie akcje usunięcia z pulpitu, przywrócenia, trwałego kasowania oraz ponownego dołączenia urządzeń są rejestrowane na serwerze z dokładnym znacznikiem czasu.
-            </p>
 
             <div class="overflow-y-auto flex-1 space-y-2 pr-1 custom-scrollbar">
               @if (telemetry.deviceAuditLogs().length === 0) {

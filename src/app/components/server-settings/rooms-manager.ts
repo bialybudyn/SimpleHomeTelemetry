@@ -3,7 +3,7 @@ import { Icon } from '../../utils/icon';
 import { Rooms } from '../../services/rooms';
 import { Telemetry } from '../../services/telemetry';
 import { ConfirmDialog } from '../../services/confirm-dialog';
-import { Hint } from '../../utils/hint';
+import { HelpIcon } from '../help-icon/help-icon';
 
 interface Row {
   /** Nazwa przy wczytaniu (null = nowe pomieszczenie). */
@@ -17,18 +17,13 @@ interface Row {
 @Component({
   selector: 'app-rooms-manager',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Hint, Icon],
+  imports: [Icon, HelpIcon],
   template: `
     <section class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
       <div class="flex items-start gap-3">
         <mat-icon class="text-cyan-400 shrink-0">meeting_room</mat-icon>
         <div>
-          <h3 class="text-sm font-bold text-white">Pomieszczenia</h3>
-          <p appHint class="text-xs text-slate-400 mt-1 leading-relaxed">
-            Urządzenia przypiszesz w okienku urządzenia (kliknij kafelek), automatyzacje i sceny — w ich edytorze.
-            Pomieszczenie pokazuje się na kafelku i pozwala mówić „włącz światło w salonie”.
-            Zmiana nazwy przenosi przypisane urządzenia i automatyzacje.
-          </p>
+          <h3 class="text-sm font-bold text-white flex items-center gap-1.5">Pomieszczenia<app-help-icon topic="rooms" /></h3>
         </div>
       </div>
 
@@ -82,7 +77,6 @@ interface Row {
         <div class="flex items-center gap-2">
           <mat-icon class="text-cyan-400 !text-base !w-4 !h-4">layers</mat-icon>
           <h4 class="text-xs font-bold text-white">Piętra</h4>
-          <span class="text-[11px] text-slate-500">— grupowanie na Pulpicie, automatyzacje i głos dla całego piętra („wyłącz oświetlenie na górze”, „zgaś światło parter”)</span>
         </div>
         @for (f of floorRows(); track $index) {
           <div class="flex items-center gap-2">
@@ -99,9 +93,6 @@ interface Row {
             (keydown.enter)="addFloor(addF.value); addF.value = ''" />
           <button type="button" (click)="addFloor(addF.value); addF.value = ''" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-semibold cursor-pointer">Dodaj piętro</button>
         </div>
-        @if (floorRows().length) {
-          <div appHint class="text-[11px] text-slate-500">Piętro pomieszczenia wybierzesz na liście powyżej. Głos rozumie też „góra / piętro”, „dół / parter” i „strych / poddasze”.</div>
-        }
       </div>
 
       <div class="flex justify-end gap-2">

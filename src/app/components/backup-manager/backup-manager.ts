@@ -9,12 +9,12 @@ import { DatePipe } from '@angular/common';
 import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
 import { SystemBackupPackage, BackupImportResponse } from '../../models/telemetry.models';
-import { Hint } from '../../utils/hint';
+import { HelpIcon } from '../help-icon/help-icon';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-backup-manager',
-  imports: [Hint, Icon, DatePipe],
+  imports: [Icon, DatePipe, HelpIcon],
   template: `
     <div class="space-y-6">
       <!-- NAGŁÓWEK GŁÓWNY MODUŁU BACKUPU -->
@@ -26,11 +26,8 @@ import { Hint } from '../../utils/hint';
               <span>Centrum Kopii Zapasowych & Disaster Recovery</span>
             </div>
             <h2 class="text-xl sm:text-2xl font-bold text-white tracking-tight flex items-center gap-2.5">
-              <span>Kopia Zapasowa (Backup & Restore)</span>
+              <span>Kopia Zapasowa (Backup & Restore)</span><app-help-icon topic="backup" />
             </h2>
-            <p appHint class="text-xs text-slate-400 max-w-3xl leading-relaxed">
-              Zapisz i odtwórz urządzenia Zigbee i Wi-Fi, ich klucze (Tuya Local Key, Sonoff devicekey), adresy IP oraz ustawienia powiadomień. Historia pomiarów nie wchodzi do kopii. Plik zawiera klucze — przechowuj go bezpiecznie.
-            </p>
           </div>
 
           <!-- Szybkie przyciski akcji w nagłówku -->
@@ -149,8 +146,8 @@ import { Hint } from '../../utils/hint';
                 </span>
                 <span class="text-amber-400 font-bold">bez szyfrowania</span>
               </div>
-              <p appHint class="text-slate-500 text-[10px] leading-relaxed">
-                Klucze urządzeń, AppSecret eWeLink, hasło SMTP i token bota są w pliku zapisane jawnym tekstem. Plik nie ma sumy kontrolnej — przy imporcie sprawdzana jest tylko jego struktura.
+              <p class="text-slate-500 text-[10px] leading-relaxed">
+                Klucze i hasła zapisane jawnym tekstem — plik trzymaj bezpiecznie.
               </p>
             </div>
           </div>

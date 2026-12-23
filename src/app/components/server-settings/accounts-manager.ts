@@ -6,7 +6,7 @@ import { ConfirmDialog } from '../../services/confirm-dialog';
 import { formatEuropeanDateTime } from '../../utils/date-format';
 import { Rooms } from '../../services/rooms';
 import { ACCESS_SECTIONS, ACCESS_SECTION_LABELS, type AccessSection, type AccountAccess } from '../../models/access.models';
-import { Hint } from '../../utils/hint';
+import { HelpIcon } from '../help-icon/help-icon';
 
 /** Rola w formularzu: użytkownik z ograniczeniem to osobna pozycja („wybrane pomieszczenia”). */
 type NewRole = AccountRole | 'restricted';
@@ -15,7 +15,7 @@ type NewRole = AccountRole | 'restricted';
 @Component({
   selector: 'app-accounts-manager',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Hint, Icon],
+  imports: [Icon, HelpIcon],
   styles: [
     `
       .inp {
@@ -130,11 +130,7 @@ type NewRole = AccountRole | 'restricted';
           </div>
 
           <div class="border-t border-slate-800 pt-4">
-            <h4 class="text-xs font-bold text-slate-200 mb-1 flex items-center gap-1.5"><mat-icon class="!text-base !w-4 !h-4 text-cyan-400">key</mat-icon>Tokeny API</h4>
-            <p class="text-[11px] text-slate-500 mb-3 leading-relaxed">
-              Do aplikacji mobilnej, widżetów i skryptów. Zamiast logowania wysyłasz nagłówek
-              <code class="text-slate-300">Authorization: Bearer &lt;token&gt;</code>. Token ma te same uprawnienia co to konto i działa aż go usuniesz.
-            </p>
+            <h4 class="text-xs font-bold text-slate-200 mb-3 flex items-center gap-1.5"><mat-icon class="!text-base !w-4 !h-4 text-cyan-400">key</mat-icon>Tokeny API<app-help-icon topic="accounts" /></h4>
 
             @if (freshToken(); as t) {
               <div class="p-3 mb-3 rounded-xl bg-emerald-950/40 border border-emerald-700/50">
@@ -173,7 +169,7 @@ type NewRole = AccountRole | 'restricted';
         @if (auth.user()?.role === 'admin') {
           <!-- Konta (administrator) -->
           <section class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
-            <h3 class="text-sm font-bold text-white flex items-center gap-2"><mat-icon class="!text-base !w-5 !h-5 text-cyan-400">group</mat-icon>Konta panelu</h3>
+            <h3 class="text-sm font-bold text-white flex items-center gap-2"><mat-icon class="!text-base !w-5 !h-5 text-cyan-400">group</mat-icon>Konta panelu<app-help-icon topic="accounts" /></h3>
             <div class="space-y-2">
               @for (u of users(); track u.id) {
                 <div class="p-3 rounded-xl bg-slate-950/70 border border-slate-800 text-xs space-y-2">
@@ -244,10 +240,6 @@ type NewRole = AccountRole | 'restricted';
                             }
                           </div>
                         </div>
-                        <p appHint class="text-[10px] text-slate-500 leading-relaxed">
-                          Konto nie zobaczy automatyzacji, ustawień, sterowania głosem ani urządzeń bez przypisanego pomieszczenia. Może włączać i wyłączać
-                          swoje urządzenia, ale nie zmieni ich nazwy, pomieszczenia ani alarmów.
-                        </p>
                       }
                       <div class="flex gap-2">
                         <button (click)="saveAccess(u)" [disabled]="busy()" class="px-3 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">Zapisz dostęp</button>
