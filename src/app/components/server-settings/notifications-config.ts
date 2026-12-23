@@ -23,6 +23,7 @@ interface NotificationConfig {
   ntfy_token?: string;
   ntfy_panel_url?: string;
   ntfy_action_token?: string;
+  categories?: Record<string, boolean>;
 }
 
 @Component({
@@ -372,6 +373,22 @@ interface NotificationConfig {
           </div>
         </div>
 
+        <div class="pt-4 border-t border-slate-800">
+          <div class="flex items-center gap-2 mb-1">
+            <mat-icon class="text-amber-500 text-base !w-4 !h-4">tune</mat-icon>
+            <h4 class="text-sm font-bold text-white">Które powiadomienia wysyłać</h4>
+          </div>
+          <p appHint class="text-[11px] text-slate-500 mb-3">Główny wyłącznik dla każdego rodzaju. Wyłączony = ten typ nie idzie żadnym kanałem zewnętrznym (push/ntfy, e-mail, Telegram); zdarzenie i tak zapisuje się na liście powiadomień w panelu. Włączone sterują też bardziej szczegółowe ustawienia (np. „Powiadamiaj" per monitor w Dostępności, „Alarm dźwiękowy" per czujnik).</p>
+          <div class="grid gap-1.5 sm:grid-cols-2">
+            @for (c of CATS; track c.key) {
+              <label class="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 cursor-pointer" [class.opacity-60]="!catOn(c.key)">
+                <input type="checkbox" class="accent-amber-500" [checked]="catOn(c.key)" (change)="toggleCat(c.key, $any($event.target).checked)" />
+                <span>{{ c.label }}</span>
+              </label>
+            }
+          </div>
+        </div>
+
         <div class="pt-4 border-t border-slate-800 flex justify-end gap-3">
           <button
             (click)="saveConfig()"
@@ -413,6 +430,27 @@ export class NotificationsConfig implements OnInit {
   readonly ntfyPanelUrl = signal<string>('');
   readonly ntfyActionToken = signal<string>('');
 
+  readonly categories = signal<Record<string, boolean>>({});
+  readonly CATS: { key: string; label: string }[] = [
+    { key: 'alarm', label: 'Alarmy (włamanie, czujniki ruchu/otwarcia, dym, woda)' },
+    { key: 'camera', label: 'Kamery — zdjęcia z ruchu/otwarcia' },
+    { key: 'battery', label: 'Niski poziom baterii' },
+    { key: 'uptime', label: 'Dostępność usług (monitory)' },
+    { key: 'system', label: 'Urządzenia / Zigbee offline' },
+    { key: 'inverter', label: 'Falownik' },
+    { key: 'heating', label: 'Ogrzewanie / piec' },
+    { key: 'weather', label: 'Pogoda (ostrzeżenia, burze)' },
+    { key: 'arm', label: 'Uzbrojenie / rozbrojenie' },
+    { key: 'automation', label: 'Automatyzacje' },
+    { key: 'voice', label: 'Przypomnienia głosowe' },
+  ];
+  catOn(key: string): boolean {
+    return this.categories()[key] !== false;
+  }
+  toggleCat(key: string, on: boolean): void {
+    this.categories.update((c) => ({ ...c, [key]: on }));
+  }
+
   readonly isSaving = signal<boolean>(false);
   readonly isTestingEmail = signal<boolean>(false);
   readonly isTestingTelegram = signal<boolean>(false);
@@ -444,6 +482,7 @@ export class NotificationsConfig implements OnInit {
           this.ntfyToken.set(c.ntfy_token || '');
           this.ntfyPanelUrl.set(c.ntfy_panel_url || '');
           this.ntfyActionToken.set(c.ntfy_action_token || '');
+          this.categories.set(c.categories ?? {});
         }
       },
       error: () => {
@@ -475,6 +514,7 @@ export class NotificationsConfig implements OnInit {
       ntfy_token: this.ntfyToken(),
       ntfy_panel_url: this.ntfyPanelUrl(),
       ntfy_action_token: this.ntfyActionToken(),
+      categories: this.categories(),
     };
 
     this.http.post('/api/notifications/config', payload).subscribe({

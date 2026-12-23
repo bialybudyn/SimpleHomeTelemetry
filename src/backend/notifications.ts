@@ -32,6 +32,8 @@ export interface NotificationConfig {
   ntfy_panel_url: string;
   /** Token API panelu (Bearer) dla akcji sterujących w powiadomieniu (np. „Wycisz alarm"); pusty = tylko „Otwórz panel". */
   ntfy_action_token: string;
+  /** Główne wyłączniki per rodzaj powiadomienia (ekran „Które powiadomienia wysyłać"); brak klucza = włączone. Wyłączenie wstrzymuje WSZYSTKIE kanały zewnętrzne dla danego rodzaju (wpis w panelu zostaje). */
+  categories: Record<string, boolean>;
 }
 
 const DEFAULT_CONFIG: NotificationConfig = {
@@ -54,7 +56,29 @@ const DEFAULT_CONFIG: NotificationConfig = {
   ntfy_token: '',
   ntfy_panel_url: '',
   ntfy_action_token: '',
+  categories: {},
 };
+
+/** Kategorie powiadomień dla głównych wyłączników (ekran „Które powiadomienia wysyłać"). */
+export type NotifyCategory = 'alarm' | 'camera' | 'battery' | 'uptime' | 'system' | 'inverter' | 'heating' | 'weather' | 'arm' | 'automation' | 'voice';
+export const NOTIFY_CATEGORIES: NotifyCategory[] = ['alarm', 'camera', 'battery', 'uptime', 'system', 'inverter', 'heating', 'weather', 'arm', 'automation', 'voice'];
+
+/** Typ powiadomienia (np. z notifier.system) → kategoria wyłącznika. */
+export function categoryOf(type: string): NotifyCategory {
+  if (type === 'alarm') return 'alarm';
+  if (type === 'arm') return 'arm';
+  if (type === 'automation') return 'automation';
+  if (type === 'heating') return 'heating';
+  if (type === 'uptime') return 'uptime';
+  if (type === 'voice_reminder') return 'voice';
+  if (type === 'storm' || type === 'weather_warning') return 'weather';
+  if (type.startsWith('inverter')) return 'inverter';
+  if (type.startsWith('bridge') || type.startsWith('devices')) return 'system';
+  return 'system';
+}
+
+/** Opcje wysyłki zewnętrznej: marker pełnego ekranu w apce + kategoria dla głównego wyłącznika. */
+type ExternalOpts = { alarm?: boolean; category?: NotifyCategory };
 
 const SECRET_FIELDS: (keyof NotificationConfig)[] = ['smtp_pass', 'telegram_token', 'ntfy_token', 'ntfy_action_token'];
 export const SECRET_MASK = '********';
@@ -199,6 +223,13 @@ export class Notifier {
         next.telegram_sensor_photos = v === true;
         continue;
       }
+      if (key === 'categories') {
+        const inc = v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
+        const clean: Record<string, boolean> = { ...current.categories };
+        for (const [k, on] of Object.entries(inc)) clean[k] = on !== false;
+        next.categories = clean;
+        continue;
+      }
       (next as unknown as Record<string, unknown>)[key] = key === 'smtp_port' ? Number(v) || 587 : v;
     }
     this.db.setSetting('notifications', next);
@@ -255,7 +286,7 @@ export class Notifier {
       message,
       timestamp: new Date(now).toISOString(),
     });
-    void this.sendExternal(`${dev.friendly_name}: ${message}`, `Alarm: ${dev.friendly_name}`, 'critical', undefined, { alarm: true });
+    void this.sendExternal(`${dev.friendly_name}: ${message}`, `Alarm: ${dev.friendly_name}`, 'critical', undefined, { alarm: true, category: 'alarm' });
     for (const fn of this.alarmListeners) {
       try {
         fn(dev, type, message);
@@ -280,17 +311,17 @@ export class Notifier {
       message,
       timestamp: new Date(now).toISOString(),
     });
-    void this.sendExternal(message, `Bateria: ${dev.friendly_name}`, 'warning');
+    void this.sendExternal(message, `Bateria: ${dev.friendly_name}`, 'warning', undefined, { category: 'battery' });
   }
 
   /**
    * Powiadomienie systemowe (np. urządzenia przestały odpowiadać, Zigbee2MQTT nie działa):
    * wpis w panelu + zdarzenie na żywo + e-mail/Telegram. O powtórzeniach decyduje wywołujący.
    */
-  system(type: string, level: SystemNotification['level'], subject: string, message: string, photo?: NotificationPhoto, opts: { alarm?: boolean } = {}): void {
+  system(type: string, level: SystemNotification['level'], subject: string, message: string, photo?: NotificationPhoto, opts: ExternalOpts = {}): void {
     this.store(null, type, level, message, { device_name: subject, ...(photo ? { image: photo.url } : {}) });
     this.events.broadcast({ type: 'system_alert', alert_type: type, level, message, timestamp: new Date().toISOString() });
-    void this.sendExternal(message, subject, level, photo, opts);
+    void this.sendExternal(message, subject, level, photo, { ...opts, category: opts.category ?? categoryOf(type) });
   }
 
   private store(dev: Device | null, type: string, level: string, message: string, extra: Record<string, unknown> = {}): void {
@@ -301,8 +332,10 @@ export class Notifier {
     this.db.sql.exec('DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY id DESC LIMIT 1000)');
   }
 
-  async sendExternal(text: string, subject: string, level: SystemNotification['level'] = 'critical', photo?: NotificationPhoto, opts: { alarm?: boolean } = {}): Promise<void> {
+  async sendExternal(text: string, subject: string, level: SystemNotification['level'] = 'critical', photo?: NotificationPhoto, opts: ExternalOpts = {}): Promise<void> {
     const cfg = this.getConfig();
+    // Główny wyłącznik rodzaju (ekran „Które powiadomienia wysyłać") — wstrzymuje wszystkie kanały zewnętrzne.
+    if (opts.category && cfg.categories?.[opts.category] === false) return;
     // Push tylko dla poziomów krytyczny/ostrzeżenie (wybór użytkownika); e-mail/Telegram jak dotąd.
     const pushOn = cfg.push_enabled && (level === 'critical' || level === 'warning');
     const results = await Promise.allSettled([
@@ -398,6 +431,7 @@ export class Notifier {
    */
   async cameraPhoto(subject: string, text: string, jpeg: Buffer, level: SystemNotification['level'] = 'warning'): Promise<void> {
     const cfg = this.getConfig();
+    if (cfg.categories?.['camera'] === false) return;
     const jobs: Promise<void>[] = [];
     const channels: string[] = [];
     if (cfg.ntfy_enabled) {

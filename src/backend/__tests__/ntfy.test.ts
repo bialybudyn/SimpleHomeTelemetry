@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Db } from '../db';
 import { EventBus } from '../events';
-import { Notifier, buildNtfyActions, ntfyPrecheck, rfc2047 } from '../notifications';
+import { Notifier, buildNtfyActions, categoryOf, ntfyPrecheck, rfc2047 } from '../notifications';
 import { PushService } from '../push';
 
 function notifier(): Notifier {
@@ -39,6 +39,46 @@ describe('ntfy — konfiguracja', () => {
     n.updateConfig({ ntfy_enabled: true, ntfy_url: 'https://ntfy.sh', ntfy_topic: 'dom', ntfy_token: 'tk_secret' } as never);
     expect(n.getConfig()).toMatchObject({ ntfy_enabled: true, ntfy_token: 'tk_secret' });
     expect(n.getPublicConfig().ntfy_token).toBe('********');
+  });
+});
+
+describe('kategorie powiadomień (główne wyłączniki)', () => {
+  it('categoryOf mapuje typy na kategorie', () => {
+    expect(categoryOf('alarm')).toBe('alarm');
+    expect(categoryOf('uptime')).toBe('uptime');
+    expect(categoryOf('inverter_offline')).toBe('inverter');
+    expect(categoryOf('bridge_offline')).toBe('system');
+    expect(categoryOf('devices_online')).toBe('system');
+    expect(categoryOf('weather_warning')).toBe('weather');
+    expect(categoryOf('storm')).toBe('weather');
+    expect(categoryOf('voice_reminder')).toBe('voice');
+    expect(categoryOf('heating')).toBe('heating');
+    expect(categoryOf('cokolwiek')).toBe('system');
+  });
+
+  it('wyłączona kategoria wstrzymuje wysyłkę ntfy, włączona przepuszcza', async () => {
+    const { calls } = stubFetch();
+    const n = notifier();
+    n.updateConfig({ ntfy_enabled: true, ntfy_url: 'https://ntfy.sh', ntfy_topic: 'dom' } as never);
+
+    n.updateConfig({ categories: { uptime: false } } as never);
+    n.system('uptime', 'critical', 'Monitor', 'padł');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(calls.length).toBe(0);
+
+    n.updateConfig({ categories: { uptime: true } } as never);
+    n.system('uptime', 'critical', 'Monitor', 'padł');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(calls.length).toBe(1);
+  });
+
+  it('wyłączenie jednej kategorii nie rusza innych', async () => {
+    const { calls } = stubFetch();
+    const n = notifier();
+    n.updateConfig({ ntfy_enabled: true, ntfy_url: 'https://ntfy.sh', ntfy_topic: 'dom', categories: { uptime: false } } as never);
+    n.system('heating', 'warning', 'Piec', 'coś');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(calls.length).toBe(1);
   });
 });
 
