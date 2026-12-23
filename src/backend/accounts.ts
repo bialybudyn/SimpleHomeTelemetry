@@ -30,6 +30,18 @@ export interface SessionMeta {
   ip?: string | null;
 }
 
+/** Token API (dla aplikacji mobilnej, widżetów, skryptów) — logowanie nagłówkiem `Authorization: Bearer <token>`. */
+export interface ApiTokenInfo {
+  id: string; // skrót hasha (pierwsze znaki), do odwołania konkretnego tokenu
+  name: string;
+  prefix: string; // początek tokenu pokazany w UI, żeby rozpoznać który to
+  created_at: number;
+  last_used: number | null;
+}
+
+/** Każdy token zaczyna się tym prefiksem — łatwiej go rozpoznać (np. w logach) i odrzucić obce nagłówki bez dotykania bazy. */
+export const TOKEN_PREFIX = 'sht_';
+
 /** „Zapamiętaj mnie”: 90 dni, przedłużane przy używaniu. Bez — 12 h od ostatniej aktywności. */
 export const LONG_SESSION_MS = 90 * 24 * 3600 * 1000;
 export const SHORT_SESSION_MS = 12 * 3600 * 1000;
@@ -128,6 +140,15 @@ export class AccountStore {
         ip TEXT
       );
       CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
+      CREATE TABLE IF NOT EXISTS api_tokens (
+        token_hash TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        prefix TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        last_used INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS api_tokens_user ON api_tokens (user_id);
     `);
     const cols = db.sql.prepare('PRAGMA table_info(users)').all() as { name: string }[];
     if (!cols.some((c) => c.name === 'access')) db.sql.exec('ALTER TABLE users ADD COLUMN access TEXT');
@@ -206,6 +227,7 @@ export class AccountStore {
     if (!acc) throw new AccountError('Nie ma takiego konta.');
     if (acc.role === 'admin' && this.adminCount() <= 1) throw new AccountError('Nie można usunąć jedynego administratora.');
     this.db.sql.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    this.db.sql.prepare('DELETE FROM api_tokens WHERE user_id = ?').run(id);
     this.db.sql.prepare('DELETE FROM users WHERE id = ?').run(id);
   }
 
@@ -289,6 +311,47 @@ export class AccountStore {
 
   private pruneExpired(): void {
     this.db.sql.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(this.clock());
+  }
+
+  /** Tworzy token API dla konta. Pełny token zwracany jest tylko tu — w bazie zostaje wyłącznie jego skrót SHA-256. */
+  createToken(userId: number, name: string): { token: string; info: ApiTokenInfo } {
+    if (!this.get(userId)) throw new AccountError('Nie ma takiego konta.');
+    const label = (name ?? '').trim().slice(0, 64) || 'Token';
+    const token = TOKEN_PREFIX + randomBytes(32).toString('base64url');
+    const prefix = token.slice(0, 12);
+    const now = this.clock();
+    this.db.sql
+      .prepare('INSERT INTO api_tokens (token_hash, user_id, name, prefix, created_at, last_used) VALUES (?, ?, ?, ?, ?, NULL)')
+      .run(sha256(token), userId, label, prefix, now);
+    return { token, info: { id: sha256(token).slice(0, 16), name: label, prefix, created_at: now, last_used: null } };
+  }
+
+  listTokens(userId: number): ApiTokenInfo[] {
+    const rows = this.db.sql
+      .prepare('SELECT token_hash, name, prefix, created_at, last_used FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC')
+      .all(userId) as unknown as { token_hash: string; name: string; prefix: string; created_at: number; last_used: number | null }[];
+    return rows.map((r) => ({ id: r.token_hash.slice(0, 16), name: r.name, prefix: r.prefix, created_at: r.created_at, last_used: r.last_used }));
+  }
+
+  revokeToken(userId: number, id: string): boolean {
+    if (!/^[0-9a-f]{16}$/.test(id)) return false;
+    const info = this.db.sql.prepare('DELETE FROM api_tokens WHERE user_id = ? AND substr(token_hash, 1, 16) = ?').run(userId, id);
+    return Number(info.changes) > 0;
+  }
+
+  /** Konto dla tokenu Bearer; null gdy brak/niepoprawny. Odświeża „ostatnio użyty” najwyżej raz na minutę. */
+  tokenUser(token: string | undefined | null): Account | null {
+    if (!token || !token.startsWith(TOKEN_PREFIX)) return null;
+    const h = sha256(token);
+    const row = this.db.sql.prepare('SELECT user_id, last_used FROM api_tokens WHERE token_hash = ?').get(h) as { user_id: number; last_used: number | null } | undefined;
+    if (!row) return null;
+    const acc = this.get(row.user_id);
+    if (!acc) return null;
+    const now = this.clock();
+    if (!row.last_used || now - row.last_used > 60_000) {
+      this.db.sql.prepare('UPDATE api_tokens SET last_used = ? WHERE token_hash = ?').run(now, h);
+    }
+    return acc;
   }
 
   /**

@@ -98,6 +98,12 @@ export class PanelAuth {
     if (fromSession) return { account: fromSession, token };
 
     const header = req.headers.authorization;
+    // Token API (aplikacja mobilna, widżety, skrypty): nie jest wysyłany automatycznie jak ciasteczko,
+    // więc nie potrzebuje ochrony CSRF — zwracamy konto bez tokenu sesji.
+    if (header?.startsWith('Bearer ')) {
+      const acc = this.accounts.tokenUser(header.slice(7).trim());
+      return acc ? { account: acc } : null;
+    }
     if (header?.startsWith('Basic ')) {
       const key = createHash('sha256').update(header).digest('hex');
       const hit = this.basicCache.get(key);
@@ -393,6 +399,28 @@ export function accountsRouter(auth: PanelAuth): Router {
   r.delete('/api/auth/sessions/:id', (req, res) => {
     if (!req.account) return void res.status(404).json({ success: false });
     res.json({ success: a.revokeSessionById(req.account.id, req.params['id']) });
+  });
+
+  // --- tokeny API (dla zalogowanego konta): aplikacja mobilna, widżety, skrypty ---
+  r.get('/api/auth/tokens', (req, res) => {
+    if (!req.account) return void res.json({ tokens: [] });
+    res.json({ tokens: a.listTokens(req.account.id) });
+  });
+
+  r.post('/api/auth/tokens', (req, res) => {
+    if (!req.account) return void res.status(400).json({ success: false, message: 'Najpierw zaloguj się.' });
+    const { name } = (req.body ?? {}) as { name?: string };
+    try {
+      const { token, info } = a.createToken(req.account.id, name ?? '');
+      res.json({ success: true, token, info });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  r.delete('/api/auth/tokens/:id', (req, res) => {
+    if (!req.account) return void res.status(404).json({ success: false });
+    res.json({ success: a.revokeToken(req.account.id, req.params['id']) });
   });
 
   // --- zarządzanie kontami (middleware wpuszcza tu tylko administratora albo panel bez kont) ---

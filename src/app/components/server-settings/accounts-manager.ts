@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { Icon } from '../../utils/icon';
-import { Auth, type AccountRole, type PanelAccount, type PanelSession } from '../../services/auth';
+import { Auth, type AccountRole, type ApiToken, type PanelAccount, type PanelSession } from '../../services/auth';
 import { ConfirmDialog } from '../../services/confirm-dialog';
 import { formatEuropeanDateTime } from '../../utils/date-format';
 import { Rooms } from '../../services/rooms';
@@ -126,6 +126,46 @@ type NewRole = AccountRole | 'restricted';
               } @empty {
                 <div class="text-[11px] text-slate-500">Zalogowano nagłówkiem (skrypt) — brak sesji przeglądarki.</div>
               }
+            </div>
+          </div>
+
+          <div class="border-t border-slate-800 pt-4">
+            <h4 class="text-xs font-bold text-slate-200 mb-1 flex items-center gap-1.5"><mat-icon class="!text-base !w-4 !h-4 text-cyan-400">key</mat-icon>Tokeny API</h4>
+            <p class="text-[11px] text-slate-500 mb-3 leading-relaxed">
+              Do aplikacji mobilnej, widżetów i skryptów. Zamiast logowania wysyłasz nagłówek
+              <code class="text-slate-300">Authorization: Bearer &lt;token&gt;</code>. Token ma te same uprawnienia co to konto i działa aż go usuniesz.
+            </p>
+
+            @if (freshToken(); as t) {
+              <div class="p-3 mb-3 rounded-xl bg-emerald-950/40 border border-emerald-700/50">
+                <div class="text-[11px] text-emerald-300 font-semibold mb-1.5">Nowy token — skopiuj teraz, później już go nie zobaczysz:</div>
+                <div class="flex items-center gap-2">
+                  <code class="flex-1 min-w-0 px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-emerald-200 font-mono break-all">{{ t }}</code>
+                  <button (click)="copyToken(t)" class="shrink-0 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer flex items-center gap-1">
+                    <mat-icon class="!text-sm !w-3.5 !h-3.5">{{ copied() ? 'check' : 'content_copy' }}</mat-icon>{{ copied() ? 'Skopiowano' : 'Kopiuj' }}
+                  </button>
+                </div>
+              </div>
+            }
+
+            <div class="space-y-1.5 mb-3">
+              @for (t of tokens(); track t.id) {
+                <div class="flex items-center gap-3 p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 text-xs">
+                  <mat-icon class="!text-base !w-4 !h-4 text-slate-400 shrink-0">key</mat-icon>
+                  <div class="min-w-0 flex-1">
+                    <div class="text-slate-200 font-semibold truncate">{{ t.name }} <span class="text-slate-500 font-mono font-normal">{{ t.prefix }}…</span></div>
+                    <div class="text-[10px] text-slate-500 truncate">utworzony {{ fmt(t.created_at) }} · {{ t.last_used ? 'użyty ' + fmt(t.last_used) : 'jeszcze nieużyty' }}</div>
+                  </div>
+                  <button (click)="revokeToken(t)" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-rose-900/50 border border-slate-700 text-[11px] text-slate-300 cursor-pointer shrink-0">Usuń</button>
+                </div>
+              } @empty {
+                <div class="text-[11px] text-slate-500">Brak tokenów.</div>
+              }
+            </div>
+
+            <div class="flex items-end gap-2 flex-wrap">
+              <div class="flex-1 min-w-[12rem]"><span class="lbl">Nazwa (np. „Telefon Emila”)</span><input class="inp" [value]="newTokenName()" (input)="newTokenName.set($any($event.target).value)" (keydown.enter)="createToken()" /></div>
+              <button (click)="createToken()" [disabled]="busy()" class="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">Utwórz token</button>
             </div>
           </div>
         </section>
@@ -263,6 +303,10 @@ export class AccountsManager {
 
   readonly users = signal<PanelAccount[]>([]);
   readonly sessions = signal<PanelSession[]>([]);
+  readonly tokens = signal<ApiToken[]>([]);
+  readonly newTokenName = signal('');
+  readonly freshToken = signal<string | null>(null);
+  readonly copied = signal(false);
   readonly busy = signal(false);
   readonly msg = signal<{ ok: boolean; text: string } | null>(null);
 
@@ -291,6 +335,7 @@ export class AccountsManager {
     await this.auth.refresh();
     if (!this.auth.enabled()) return;
     this.sessions.set(await this.auth.sessions().catch(() => []));
+    this.tokens.set(await this.auth.tokens().catch(() => []));
     if (this.isAdmin()) this.users.set(await this.auth.users().catch(() => []));
   }
 
@@ -422,5 +467,45 @@ export class AccountsManager {
   async revoke(s: PanelSession): Promise<void> {
     await this.run(() => this.auth.revokeSession(s.id), 'Urządzenie wylogowane.');
     await this.reload();
+  }
+
+  async createToken(): Promise<void> {
+    this.busy.set(true);
+    try {
+      const res = await this.auth.createToken(this.newTokenName());
+      if (res.success && res.token) {
+        this.freshToken.set(res.token);
+        this.copied.set(false);
+        this.newTokenName.set('');
+        this.say(true, 'Token utworzony — skopiuj go teraz, bo później go nie zobaczysz.');
+        this.tokens.set(await this.auth.tokens().catch(() => []));
+      } else {
+        this.say(false, res.message || 'Nie udało się utworzyć tokenu.');
+      }
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async revokeToken(t: ApiToken): Promise<void> {
+    const sure = await this.confirm.ask({
+      title: `Usunąć token „${t.name}”?`,
+      message: 'Urządzenia używające tego tokenu natychmiast stracą dostęp.',
+      confirmLabel: 'Usuń token',
+      danger: true,
+    });
+    if (!sure) return;
+    this.freshToken.set(null);
+    await this.run(() => this.auth.revokeToken(t.id), `Token „${t.name}” usunięty.`);
+    this.tokens.set(await this.auth.tokens().catch(() => []));
+  }
+
+  async copyToken(token: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(token);
+      this.copied.set(true);
+    } catch {
+      this.say(false, 'Nie udało się skopiować — zaznacz token i skopiuj ręcznie.');
+    }
   }
 }

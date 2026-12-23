@@ -32,6 +32,14 @@ interface MeResponse {
   min_password: number;
 }
 
+export interface ApiToken {
+  id: string;
+  name: string;
+  prefix: string;
+  created_at: number;
+  last_used: number | null;
+}
+
 export interface ActionResult {
   success: boolean;
   message?: string;
@@ -109,6 +117,19 @@ export class Auth {
 
   revokeSession(id: string): Promise<ActionResult> {
     return this.call(this.http.delete<ActionResult>(`/api/auth/sessions/${encodeURIComponent(id)}`));
+  }
+
+  async tokens(): Promise<ApiToken[]> {
+    const res = await firstValueFrom(this.http.get<{ tokens: ApiToken[] }>('/api/auth/tokens'));
+    return res.tokens ?? [];
+  }
+
+  createToken(name: string): Promise<ActionResult & { token?: string; info?: ApiToken }> {
+    return this.call(this.http.post<ActionResult & { token?: string; info?: ApiToken }>('/api/auth/tokens', { name }));
+  }
+
+  revokeToken(id: string): Promise<ActionResult> {
+    return this.call(this.http.delete<ActionResult>(`/api/auth/tokens/${encodeURIComponent(id)}`));
   }
 
   async users(): Promise<PanelAccount[]> {

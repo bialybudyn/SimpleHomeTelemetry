@@ -63,6 +63,43 @@ describe('AccountStore', () => {
     expect(store.sessionUser('nieznany')).toBeNull();
   });
 
+  it('tokeny API: tworzy, rozpoznaje po Bearer, odświeża użycie i można je odwołać', async () => {
+    const u = await store.create('admin', 'tajnehaslo', 'admin');
+    const { token, info } = store.createToken(u.id, '  Telefon  ');
+    expect(token.startsWith('sht_')).toBe(true);
+    expect(info.name).toBe('Telefon'); // nazwa przycięta
+    expect(info.prefix).toBe(token.slice(0, 12));
+    expect(info.last_used).toBeNull();
+    // w bazie zostaje tylko skrót, nie sam token
+    const row = store['db'].sql.prepare('SELECT token_hash FROM api_tokens').get() as { token_hash: string };
+    expect(row.token_hash).not.toContain(token.slice(4));
+
+    expect(store.tokenUser(token)?.id).toBe(u.id);
+    expect(store.tokenUser('sht_obcy')).toBeNull(); // dobry prefiks, brak w bazie
+    expect(store.tokenUser('cos-bez-prefiksu')).toBeNull();
+    expect(store.tokenUser(undefined)).toBeNull();
+
+    const list = store.listTokens(u.id);
+    expect(list).toHaveLength(1);
+    expect(list[0].last_used).toBe(now); // użycie odświeżyło znacznik
+
+    expect(store.revokeToken(u.id, 'zle')).toBe(false);
+    expect(store.revokeToken(u.id, info.id)).toBe(true);
+    expect(store.tokenUser(token)).toBeNull();
+    expect(store.listTokens(u.id)).toHaveLength(0);
+  });
+
+  it('pusta nazwa tokenu dostaje wartość domyślną, a usunięcie konta kasuje jego tokeny', async () => {
+    const admin = await store.create('admin', 'tajnehaslo', 'admin');
+    const dom = await store.create('dom', 'haslodomu1', 'user');
+    expect(store.createToken(admin.id, '   ').info.name).toBe('Token');
+    const { token } = store.createToken(dom.id, 'jego');
+    expect(store.tokenUser(token)?.id).toBe(dom.id);
+    store.remove(dom.id);
+    expect(store.tokenUser(token)).toBeNull();
+    expect(store.listTokens(dom.id)).toHaveLength(0);
+  });
+
   it('zakłada konto z dawnego PANEL_PASSWORD tylko gdy nie ma kont', async () => {
     expect(await store.seedFromEnv('admin', '')).toBeNull();
     const acc = await store.seedFromEnv('admin', 'stare-haslo');
@@ -193,6 +230,30 @@ describe('logowanie HTTP', () => {
     expect(me).toMatchObject({ auth_enabled: true, user: { username: 'dom', role: 'user' } });
     const csrf = await fetch(`${base}/api/auth/logout`, { method: 'POST', headers: { cookie, origin: 'http://evil.example' } });
     expect(csrf.status).toBe(403);
+  });
+
+  it('token API (Bearer) loguje bez ciasteczka i bez ochrony CSRF; odwołanie odcina', async () => {
+    await store.create('admin', 'tajnehaslo', 'admin');
+    const cookie = cookieOf(await login('admin', 'tajnehaslo'));
+    const made = await fetch(`${base}/api/auth/tokens`, {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'CLI' }),
+    });
+    const { token, info } = (await made.json()) as { token: string; info: { id: string } };
+    expect(token).toMatch(/^sht_/);
+
+    const bearer = { authorization: `Bearer ${token}` };
+    // Bearer działa na chronionym API bez ciasteczka
+    expect(await (await fetch(`${base}/api/devices`, { headers: bearer })).json()).toEqual({ user: 'admin' });
+    // obce Origin nie blokuje tokenu (to nie ciasteczko, więc bez CSRF)
+    expect((await fetch(`${base}/api/auth/logout`, { method: 'POST', headers: { ...bearer, origin: 'http://evil.example' } })).status).toBe(200);
+    // zły token → 401
+    expect((await fetch(`${base}/api/devices`, { headers: { authorization: 'Bearer sht_zly' } })).status).toBe(401);
+
+    const del = await fetch(`${base}/api/auth/tokens/${info.id}`, { method: 'DELETE', headers: { cookie } });
+    expect((await del.json()).success).toBe(true);
+    expect((await fetch(`${base}/api/devices`, { headers: bearer })).status).toBe(401);
   });
 
   it('blokuje logowanie po serii błędnych haseł', async () => {

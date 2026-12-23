@@ -19,6 +19,9 @@ const RULES: Rule[] = [
   { method: 'POST', path: re('/api/auth/password') },
   { method: 'GET', path: re('/api/auth/sessions') },
   { method: 'DELETE', path: re(`/api/auth/sessions/${ID}`) },
+  { method: 'GET', path: re('/api/auth/tokens') },
+  { method: 'POST', path: re('/api/auth/tokens') },
+  { method: 'DELETE', path: re(`/api/auth/tokens/${ID}`) },
   // Stan panelu (bez szczegółów urządzeń)
   { method: 'GET', path: re('/api/health') },
   { method: 'GET', path: re('/api/system/version') },
