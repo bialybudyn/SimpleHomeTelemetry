@@ -2,19 +2,11 @@ package pl.simplehome.panel;
 
 import android.app.Activity;
 import android.app.KeyguardManager;
-import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
-import android.media.AudioAttributes;
-import android.media.AudioManager;
-import android.media.MediaPlayer;
-import android.media.RingtoneManager;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.VibrationEffect;
-import android.os.Vibrator;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
@@ -23,28 +15,24 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Pełnoekranowy, głośny alarm pokazywany nad ekranem blokady. Dźwięk alarmu zapętlony na strumieniu
- * ALARM (ustawiony na maksimum) + wibracja. „Wycisz” zatrzymuje dźwięk; „Otwórz panel” przechodzi do
- * panelu (tam rozbrojenie PIN-em).
+ * Pełnoekranowy alarm pokazywany nad ekranem blokady. Dźwięk i wibrację prowadzi AlarmService
+ * (żeby grały też bez pełnego ekranu). Ten ekran pokazuje treść alarmu i pozwala go wyciszyć
+ * (wysyła ACTION_SILENCE do usługi) lub przejść do panelu (rozbrojenie PIN-em w panelu).
  */
 public class AlarmActivity extends Activity {
-    private MediaPlayer player;
-    private Vibrator vibrator;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         showOverLockscreen();
         setContentView(buildUi());
-        startAlarmSound();
-        startVibration();
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        setContentView(buildUi()); // odśwież treść dla kolejnego alarmu
+        setContentView(buildUi());
     }
 
     private void showOverLockscreen() {
@@ -101,7 +89,7 @@ public class AlarmActivity extends Activity {
         silence.setText("Wycisz");
         silence.setTextSize(20);
         silence.setAllCaps(false);
-        silence.setOnClickListener(v -> dismiss());
+        silence.setOnClickListener(v -> { silence(); finish(); });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(260), LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(16);
         root.addView(silence, lp);
@@ -110,7 +98,12 @@ public class AlarmActivity extends Activity {
         panel.setText("Otwórz panel");
         panel.setTextSize(18);
         panel.setAllCaps(false);
-        panel.setOnClickListener(v -> openPanel());
+        panel.setOnClickListener(v -> {
+            silence();
+            startActivity(new Intent(this, MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP));
+            finish();
+        });
         LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(dp(260), LinearLayout.LayoutParams.WRAP_CONTENT);
         lp2.topMargin = dp(12);
         root.addView(panel, lp2);
@@ -118,64 +111,11 @@ public class AlarmActivity extends Activity {
         return root;
     }
 
-    private void startAlarmSound() {
+    /** Powiedz usłudze, żeby zatrzymała dźwięk/wibrację i zdjęła powiadomienie alarmu. */
+    private void silence() {
         try {
-            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-            if (am != null) {
-                int max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM);
-                am.setStreamVolume(AudioManager.STREAM_ALARM, max, 0);
-            }
-            Uri uri = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_ALARM);
-            if (uri == null) uri = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_RINGTONE);
-            if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-            player = new MediaPlayer();
-            player.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build());
-            player.setDataSource(this, uri);
-            player.setLooping(true);
-            player.prepare();
-            player.start();
+            startService(new Intent(this, AlarmService.class).setAction(AlarmService.ACTION_SILENCE));
         } catch (Exception ignored) {}
-    }
-
-    private void startVibration() {
-        vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-        if (vibrator == null || !vibrator.hasVibrator()) return;
-        long[] pattern = {0, 600, 400};
-        if (Build.VERSION.SDK_INT >= 26) {
-            vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0));
-        } else {
-            vibrator.vibrate(pattern, 0);
-        }
-    }
-
-    private void dismiss() {
-        stopAlarm();
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        if (nm != null) nm.cancel(2002);
-        finish();
-    }
-
-    private void openPanel() {
-        stopAlarm();
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        if (nm != null) nm.cancel(2002);
-        Intent i = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        startActivity(i);
-        finish();
-    }
-
-    private void stopAlarm() {
-        try { if (player != null) { player.stop(); player.release(); player = null; } } catch (Exception ignored) {}
-        try { if (vibrator != null) vibrator.cancel(); } catch (Exception ignored) {}
-    }
-
-    @Override
-    protected void onDestroy() {
-        stopAlarm();
-        super.onDestroy();
     }
 
     private int dp(int v) {
