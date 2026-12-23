@@ -123,6 +123,7 @@ export function systemRouter(b: Backend): Router {
     const merged = { ...stored, ...body } as NotificationConfig;
     if (body.smtp_pass === SECRET_MASK) merged.smtp_pass = stored.smtp_pass;
     if (body.telegram_token === SECRET_MASK) merged.telegram_token = stored.telegram_token;
+    if (body.ntfy_token === SECRET_MASK) merged.ntfy_token = stored.ntfy_token;
     return merged;
   };
 
@@ -141,6 +142,15 @@ export function systemRouter(b: Backend): Router {
       res.json({ success: true, message: 'Wysłano wiadomość testową.' });
     } catch (err) {
       res.json({ success: false, message: `Błąd Telegram: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  });
+
+  r.post('/api/notifications/test-ntfy', async (req, res) => {
+    try {
+      await b.notifier.sendNtfy(testConfig(req.body ?? {}), 'Powiadomienie testowe z panelu SimpleHome.', 'Test ntfy', 'warning');
+      res.json({ success: true, message: 'Wysłano powiadomienie testowe.' });
+    } catch (err) {
+      res.json({ success: false, message: `Błąd ntfy: ${err instanceof Error ? err.message : String(err)}` });
     }
   });
 

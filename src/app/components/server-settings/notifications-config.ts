@@ -17,6 +17,10 @@ interface NotificationConfig {
   telegram_chat_id: string;
   telegram_sensor_photos?: boolean;
   telegram_sensor_cooldown_sec?: number;
+  ntfy_enabled?: boolean;
+  ntfy_url?: string;
+  ntfy_topic?: string;
+  ntfy_token?: string;
 }
 
 @Component({
@@ -270,6 +274,77 @@ interface NotificationConfig {
           </div>
         </div>
 
+        <!-- Sekcja ntfy (self-hosted push dla aplikacji na telefonie) -->
+        <div class="space-y-4 p-5 rounded-xl bg-slate-950 border border-slate-800/60">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div class="flex items-center gap-2">
+              <mat-icon class="text-emerald-400">podcasts</mat-icon>
+              <span class="font-bold text-white text-sm">Powiadomienia ntfy (aplikacja mobilna)</span>
+            </div>
+            <button
+              (click)="ntfyEnabled.set(!ntfyEnabled())"
+              class="px-3 py-1 rounded-lg text-xs font-bold border transition-colors cursor-pointer"
+              [class.bg-emerald-600]="ntfyEnabled()"
+              [class.text-white]="ntfyEnabled()"
+              [class.border-emerald-500/30]="ntfyEnabled()"
+              [class.bg-slate-800]="!ntfyEnabled()"
+              [class.text-slate-400]="!ntfyEnabled()"
+              [class.border-slate-700]="!ntfyEnabled()"
+            >
+              {{ ntfyEnabled() ? 'WŁĄCZONE' : 'WYŁĄCZONE' }}
+            </button>
+          </div>
+
+          <div class="space-y-3 text-xs">
+            <p appHint class="text-slate-400 leading-relaxed">Serwer publikuje alarmy i alerty na temat ntfy; telefon odbiera je jako powiadomienia (także przy zamkniętej apce). Zainstaluj apkę <span class="text-white font-mono">ntfy</span> (lub użyj własnego serwera), subskrybuj poniższy temat i podaj ten sam adres oraz temat. Dla tematu chronionego podaj token dostępu.</p>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div class="space-y-1">
+                <span class="text-slate-400 block font-medium">Adres serwera ntfy:</span>
+                <input
+                  type="text"
+                  [value]="ntfyUrl()"
+                  (input)="ntfyUrl.set($any($event.target).value)"
+                  class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-white focus:outline-none focus:border-emerald-500 font-mono"
+                  placeholder="np. https://ntfy.sh"
+                />
+              </div>
+              <div class="space-y-1">
+                <span class="text-slate-400 block font-medium">Temat (topic):</span>
+                <input
+                  type="text"
+                  [value]="ntfyTopic()"
+                  (input)="ntfyTopic.set($any($event.target).value)"
+                  class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-white focus:outline-none focus:border-emerald-500 font-mono"
+                  placeholder="np. simplehome-mojdom-7f3a"
+                />
+              </div>
+            </div>
+
+            <div class="space-y-1">
+              <span class="text-slate-400 block font-medium">Token dostępu (opcjonalny, dla tematu chronionego):</span>
+              <input
+                type="password"
+                [value]="ntfyToken()"
+                (input)="ntfyToken.set($any($event.target).value)"
+                class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-white focus:outline-none focus:border-emerald-500 font-mono"
+                placeholder="tk_..."
+              />
+            </div>
+
+            <div class="pt-2">
+              <button
+                (click)="testNtfy()"
+                [disabled]="isTestingNtfy()"
+                class="w-full py-2 px-4 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <mat-icon class="text-sm !w-4 !h-4">send</mat-icon>
+                <span>{{ isTestingNtfy() ? 'Wysyłanie testu...' : 'Wyślij powiadomienie testowe' }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
         <div class="pt-4 border-t border-slate-800 flex justify-end gap-3">
           <button
             (click)="saveConfig()"
@@ -304,9 +379,15 @@ export class NotificationsConfig implements OnInit {
   readonly telegramToken = signal<string>('');
   readonly telegramChatId = signal<string>('');
 
+  readonly ntfyEnabled = signal<boolean>(false);
+  readonly ntfyUrl = signal<string>('');
+  readonly ntfyTopic = signal<string>('');
+  readonly ntfyToken = signal<string>('');
+
   readonly isSaving = signal<boolean>(false);
   readonly isTestingEmail = signal<boolean>(false);
   readonly isTestingTelegram = signal<boolean>(false);
+  readonly isTestingNtfy = signal<boolean>(false);
 
   readonly statusMessage = signal<string | null>(null);
   readonly statusType = signal<'success' | 'error'>('success');
@@ -328,6 +409,10 @@ export class NotificationsConfig implements OnInit {
           this.telegramChatId.set(c.telegram_chat_id || '');
           this.sensorPhotos.set(c.telegram_sensor_photos === true);
           this.sensorCooldown.set(c.telegram_sensor_cooldown_sec ?? 60);
+          this.ntfyEnabled.set(c.ntfy_enabled === true);
+          this.ntfyUrl.set(c.ntfy_url || '');
+          this.ntfyTopic.set(c.ntfy_topic || '');
+          this.ntfyToken.set(c.ntfy_token || '');
         }
       },
       error: () => {
@@ -353,6 +438,10 @@ export class NotificationsConfig implements OnInit {
       telegram_chat_id: this.telegramChatId(),
       telegram_sensor_photos: this.sensorPhotos(),
       telegram_sensor_cooldown_sec: this.sensorCooldown(),
+      ntfy_enabled: this.ntfyEnabled(),
+      ntfy_url: this.ntfyUrl(),
+      ntfy_topic: this.ntfyTopic(),
+      ntfy_token: this.ntfyToken(),
     };
 
     this.http.post('/api/notifications/config', payload).subscribe({
@@ -448,6 +537,28 @@ export class NotificationsConfig implements OnInit {
         this.statusMessage.set(err.error?.message || 'Błąd wysyłki Telegram.');
         this.statusType.set('error');
         this.isTestingTelegram.set(false);
+      },
+    });
+  }
+
+  testNtfy(): void {
+    this.isTestingNtfy.set(true);
+    this.statusMessage.set(null);
+    const payload = {
+      ntfy_url: this.ntfyUrl(),
+      ntfy_topic: this.ntfyTopic(),
+      ntfy_token: this.ntfyToken(),
+    };
+    this.http.post<{ success: boolean; message: string }>('/api/notifications/test-ntfy', payload).subscribe({
+      next: (res) => {
+        this.statusMessage.set(res.message || 'Powiadomienie testowe ntfy zostało wysłane!');
+        this.statusType.set(res.success ? 'success' : 'error');
+        this.isTestingNtfy.set(false);
+      },
+      error: (err) => {
+        this.statusMessage.set(err.error?.message || 'Błąd wysyłki ntfy.');
+        this.statusType.set('error');
+        this.isTestingNtfy.set(false);
       },
     });
   }

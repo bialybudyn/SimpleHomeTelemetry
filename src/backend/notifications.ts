@@ -20,6 +20,14 @@ export interface NotificationConfig {
   /** Najwyżej jedno zdjęcie z tego samego czujnika na tyle sekund (bez zalewania przy ciągłym ruchu). */
   telegram_sensor_cooldown_sec: number;
   push_enabled: boolean;
+  /** Powiadomienia przez ntfy (self-hosted lub ntfy.sh) — kanał push dla aplikacji na telefonie. */
+  ntfy_enabled: boolean;
+  /** Adres serwera ntfy, np. https://ntfy.mojdom.pl (bez tematu na końcu). */
+  ntfy_url: string;
+  /** Temat ntfy, na który publikujemy (subskrybowany w aplikacji). */
+  ntfy_topic: string;
+  /** Token dostępu ntfy (dla tematów chronionych); pusty = temat publiczny. */
+  ntfy_token: string;
 }
 
 const DEFAULT_CONFIG: NotificationConfig = {
@@ -36,9 +44,13 @@ const DEFAULT_CONFIG: NotificationConfig = {
   telegram_sensor_photos: false,
   telegram_sensor_cooldown_sec: 60,
   push_enabled: false,
+  ntfy_enabled: false,
+  ntfy_url: '',
+  ntfy_topic: '',
+  ntfy_token: '',
 };
 
-const SECRET_FIELDS: (keyof NotificationConfig)[] = ['smtp_pass', 'telegram_token'];
+const SECRET_FIELDS: (keyof NotificationConfig)[] = ['smtp_pass', 'telegram_token', 'ntfy_token'];
 export const SECRET_MASK = '********';
 
 /** Minimalny odstęp między powtórzeniami tego samego alarmu (powiadomienie w panelu i e-mail/Telegram). */
@@ -78,6 +90,24 @@ export function telegramError(status: number, body: string): string {
   ];
   const hint = hints.find(([re]) => re.test(desc))?.[1];
   return `${hint ? `${hint}. ` : ''}Telegram HTTP ${status}: ${desc}`;
+}
+
+/** Sprawdzenie konfiguracji ntfy przed wysłaniem (z polską podpowiedzią). */
+export function ntfyPrecheck(cfg: Pick<NotificationConfig, 'ntfy_url' | 'ntfy_topic'>): void {
+  const url = (cfg.ntfy_url ?? '').trim();
+  const topic = (cfg.ntfy_topic ?? '').trim();
+  if (!url || !topic) throw new Error('Brak adresu serwera ntfy lub tematu.');
+  if (!/^https?:\/\//i.test(url)) throw new Error('Adres ntfy musi zaczynać się od http:// lub https://.');
+}
+
+/** Priorytet ntfy (1–5) wg poziomu powiadomienia. */
+function ntfyPriority(level: SystemNotification['level']): number {
+  return level === 'critical' ? 5 : level === 'warning' ? 4 : 3;
+}
+
+/** Tag (emoji) ntfy wg poziomu powiadomienia. */
+function ntfyTag(level: SystemNotification['level']): string {
+  return level === 'critical' ? 'rotating_light' : level === 'warning' ? 'warning' : 'information_source';
 }
 
 /** Zdjęcie dołączone do powiadomienia: adres w panelu (push) i obraz (Telegram / e-mail). */
@@ -235,9 +265,10 @@ export class Notifier {
       cfg.email_enabled ? this.sendEmail(cfg, subject, text, photo?.jpeg) : Promise.resolve(),
       cfg.telegram_enabled ? (photo ? this.sendTelegramPhoto(cfg, text, photo.jpeg) : this.sendTelegram(cfg, text)) : Promise.resolve(),
       pushOn ? this.push.send({ title: subject, body: text, level, tag: subject, ...(photo ? { image: photo.url, url: '/' } : {}) }) : Promise.resolve(),
+      cfg.ntfy_enabled ? this.sendNtfy(cfg, text, subject, level) : Promise.resolve(),
     ]);
     // Nieudana wysyłka nie może przepaść bez śladu — trafia do dziennika usługi (journalctl -u simplehome)
-    const channels = ['e-mail', 'Telegram', 'push'];
+    const channels = ['e-mail', 'Telegram', 'push', 'ntfy'];
     results.forEach((r, i) => {
       if (r.status === 'rejected') {
         const reason = r.reason instanceof Error ? r.reason.message : String(r.reason);
@@ -255,6 +286,27 @@ export class Notifier {
     } catch (err) {
       console.warn(`[POWIADOMIENIA] Nie wysłano zdjęcia (Telegram): ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  /** Publikacja powiadomienia na temat ntfy (JSON — poprawnie obsługuje polskie znaki). */
+  async sendNtfy(cfg: NotificationConfig, text: string, subject: string, level: SystemNotification['level'] = 'critical'): Promise<void> {
+    ntfyPrecheck(cfg);
+    const base = cfg.ntfy_url.trim().replace(/\/+$/, '');
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (cfg.ntfy_token.trim()) headers['Authorization'] = `Bearer ${cfg.ntfy_token.trim()}`;
+    const res = await fetch(base, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        topic: cfg.ntfy_topic.trim(),
+        title: subject,
+        message: text,
+        priority: ntfyPriority(level),
+        tags: [ntfyTag(level)],
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) throw new Error(`ntfy HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
   }
 
   async sendEmail(cfg: NotificationConfig, subject: string, text: string, jpeg?: Buffer): Promise<void> {
