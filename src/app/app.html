@@ -1360,10 +1360,17 @@
 
 <!-- MODAL ANALITYCZNY ZE SZCZEGÓŁOWYM WYKRESEM CHART.JS -->
 @if (selectedDeviceForModal()) {
-  <app-analytics-modal
-    [device]="selectedDeviceForModal()"
-    (closed)="closeAnalytics()"
-  />
+  @defer (on immediate) {
+    <app-analytics-modal
+      [device]="selectedDeviceForModal()"
+      (closed)="closeAnalytics()"
+    />
+  } @placeholder {
+    <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm text-slate-400 gap-3">
+      <mat-icon class="animate-spin">sync</mat-icon>
+      <span class="text-sm">Ładowanie wykresu…</span>
+    </div>
+  }
 }
 
 <!-- MODAL ZMIANY NAZWY CZUJNIKA -->
