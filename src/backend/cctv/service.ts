@@ -23,7 +23,7 @@ import { sanitizeSchedule, scheduleActive, scheduleLocation, scheduleState } fro
  */
 
 export const MAX_CAMERAS = 9;
-export type Quality = 'sub' | 'main';
+export type Quality = 'sub' | 'main' | 'full';
 
 export interface CameraConfig {
   id: string;
@@ -111,6 +111,9 @@ export { CctvValidationError };
 const QUALITY: Record<Quality, { fps: number; width: number; q: number }> = {
   sub: { fps: 15, width: 640, q: 8 },
   main: { fps: 30, width: 1920, q: 6 },
+  // Pełna jakość dla pojedynczych zdjęć (Telegram/alarm): natywna rozdzielczość kamery
+  // (min(10000,iw) = iw) i mała kompresja JPEG. Nie dla podglądu na żywo — zbyt duże klatki.
+  full: { fps: 30, width: 10000, q: 3 },
 };
 
 /** Ile procesów ffmpeg może działać naraz (9 kafelków + powiększenia z kilku ekranów). */
@@ -935,16 +938,17 @@ export class CctvService {
     if (!cam) return { error: 'Nie ma takiej kamery.' };
     const off = this.offReason(id);
     if (off) return { error: off };
-    for (const q of ['main', 'sub'] as Quality[]) {
-      const frame = this.streams.get(this.key(id, q))?.freshFrame(1500);
-      if (frame) return { frame, source: 'live' };
-    }
-    const res = await this.grabOne(cam.url);
+    // Reużywamy świeżej klatki tylko ze strumienia głównego (1920 px) — nigdy z podglądu „sub”
+    // (640 px), żeby zdjęcie nie było rozmyte. Gdy główny nie leci, pobieramy świeżą klatkę
+    // w pełnej (natywnej) rozdzielczości kamery.
+    const live = this.streams.get(this.key(id, 'main'))?.freshFrame(1500);
+    if (live) return { frame: live, source: 'live' };
+    const res = await this.grabOne(cam.url, 15_000, 'full');
     return 'frame' in res ? { frame: res.frame, source: 'grab' } : res;
   }
 
   /** Jedna klatka JPEG z adresu RTSP (ffmpeg pisze tylko na stdout). */
-  private grabOne(url: string, timeoutMs = 15_000): Promise<{ frame: Buffer } | { error: string }> {
+  private grabOne(url: string, timeoutMs = 15_000, quality: Quality = 'main'): Promise<{ frame: Buffer } | { error: string }> {
     return new Promise((resolve) => {
       const splitter = new JpegSplitter();
       let stderr = '';
@@ -958,7 +962,7 @@ export class CctvService {
         resolve(r);
       };
       try {
-        proc = this.spawnFfmpeg(ffmpegArgs(url, 'main', 1));
+        proc = this.spawnFfmpeg(ffmpegArgs(url, quality, 1));
       } catch (err) {
         resolve({ error: explainFfmpegError(String(err)) });
         return;
