@@ -4,12 +4,13 @@ import type { Server } from 'node:http';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appUpdateRouter } from '../routes/app-update';
+import { appUpdateRouter, type NotifyConfigSource } from '../routes/app-update';
+import type { NotificationConfig } from '../notifications';
 
 /** Uruchamia router na katalogu `dir` i zwraca adres bazowy + funkcję zamykającą. */
-function serve(dir: string): Promise<{ base: string; close: () => Promise<void> }> {
+function serve(dir: string, notifier?: NotifyConfigSource): Promise<{ base: string; close: () => Promise<void> }> {
   const app = express();
-  app.use(appUpdateRouter(dir));
+  app.use(appUpdateRouter(dir, notifier));
   return new Promise((resolve) => {
     const server: Server = app.listen(0, '127.0.0.1', () => {
       const port = (server.address() as { port: number }).port;
@@ -58,5 +59,31 @@ describe('samo-aktualizacja aplikacji', () => {
   it('bez opublikowanego APK: available=false i 404 na pobieranie', async () => {
     expect(await (await fetch(`${empty.base}/api/app/latest`)).json()).toEqual({ available: false });
     expect((await fetch(`${empty.base}/api/app/download`)).status).toBe(404);
+  });
+});
+
+describe('push-config (dane ntfy dla aplikacji)', () => {
+  const fakeNotifier = (over: Partial<NotificationConfig>): NotifyConfigSource => ({
+    getConfig: () => ({ ntfy_enabled: true, ntfy_url: 'http://127.0.0.1:8090', ntfy_topic: 'alarm', ntfy_token: 'tk_test', ...over }) as NotificationConfig,
+  });
+
+  it('zwraca URL ntfy z hosta żądania + port z configu, temat i token', async () => {
+    const s = await serve(mkdtempSync(join(tmpdir(), 'shm-pc-')), fakeNotifier({}));
+    const res = await fetch(`${s.base}/api/app/push-config`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ enabled: true, url: 'http://127.0.0.1:8090', topic: 'alarm', token: 'tk_test' });
+    await s.close();
+  });
+
+  it('ntfy wyłączone → enabled:false (bez tokenu)', async () => {
+    const s = await serve(mkdtempSync(join(tmpdir(), 'shm-pc-')), fakeNotifier({ ntfy_enabled: false }));
+    expect(await (await fetch(`${s.base}/api/app/push-config`)).json()).toEqual({ enabled: false });
+    await s.close();
+  });
+
+  it('bez źródła konfiguracji → 503', async () => {
+    const s = await serve(mkdtempSync(join(tmpdir(), 'shm-pc-')));
+    expect((await fetch(`${s.base}/api/app/push-config`)).status).toBe(503);
+    await s.close();
   });
 });

@@ -343,7 +343,9 @@ export class Notifier {
         title: subject,
         message: text,
         priority: ntfyPriority(level),
-        tags: [ntfyTag(level)],
+        // Marker 'alarm' TYLKO dla prawdziwego alarmu (uzbrojony dom) — apka odpala na niego pełny
+        // ekran. Zwykłe krytyczne (piec, falownik) też mają priorytet 5, ale bez tego markera.
+        tags: opts.alarm ? [ntfyTag(level), 'alarm'] : [ntfyTag(level)],
         ...(actions.length ? { actions } : {}),
       }),
       signal: AbortSignal.timeout(10_000),

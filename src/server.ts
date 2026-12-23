@@ -80,7 +80,7 @@ if (backend) {
   app.use(heatingRouter(backend));
   app.use(pushRouter(backend));
   app.use(updateRouter(backend));
-  app.use(appUpdateRouter());
+  app.use(appUpdateRouter(undefined, backend.notifier));
   app.use(voiceRouter(backend));
   app.use(uptimeRouter(backend));
 }

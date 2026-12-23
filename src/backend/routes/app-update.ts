@@ -2,6 +2,12 @@ import { Router } from 'express';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from '../config';
+import type { NotificationConfig } from '../notifications';
+
+/** Minimalne źródło konfiguracji powiadomień (dla push-config) — pełny Notifier go spełnia. */
+export interface NotifyConfigSource {
+  getConfig(): NotificationConfig;
+}
 
 /**
  * Samo-aktualizacja aplikacji mobilnej: panel serwuje najnowszy APK zbudowany na serwerze,
@@ -30,8 +36,28 @@ function readRelease(dir: string): (AppRelease & { size: number }) | null {
   }
 }
 
-export function appUpdateRouter(dir: string = join(config.dataDir, 'app')): Router {
+export function appUpdateRouter(dir: string = join(config.dataDir, 'app'), notifier?: NotifyConfigSource): Router {
   const r = Router();
+
+  /**
+   * Dane do połączenia z ntfy dla aplikacji (push/alarmy). Za logowaniem — zwraca token,
+   * więc tylko domownik go dostaje. Adres ntfy wyliczamy z hosta, pod którym apka trafiła do
+   * panelu (ten sam host, port ntfy), żeby działało i w LAN, i przez ZeroTier.
+   */
+  r.get('/api/app/push-config', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!notifier) return void res.status(503).json({ detail: 'Powiadomienia niedostępne.' });
+    const cfg = notifier.getConfig();
+    if (!cfg.ntfy_enabled || !cfg.ntfy_topic.trim()) return void res.json({ enabled: false });
+    let port = '8090';
+    try {
+      const u = new URL(cfg.ntfy_url);
+      port = u.port || (u.protocol === 'https:' ? '443' : '80');
+    } catch {
+      /* brak/niepoprawny ntfy_url — zostaje domyślny 8090 */
+    }
+    res.json({ enabled: true, url: `http://${req.hostname}:${port}`, topic: cfg.ntfy_topic.trim(), token: cfg.ntfy_token.trim() });
+  });
 
   r.get('/api/app/latest', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
