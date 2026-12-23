@@ -143,6 +143,26 @@
   let cancelled = false;
   let pending = null; // { base, info }
 
+  // Uruchamia natywny nasłuch alarmów. Robimy to ZE SKORUPY (tu most Capacitora działa zawsze),
+  // a natywna wtyczka sama pobierze dane ntfy z /api/app/push-config, czytając sesję z ciasteczek
+  // WebView — dlatego nie zależymy od mostu na stronie panelu (tam most bywa niedostępny).
+  function startAlarmWatch(base) {
+    try {
+      const cap = window.Capacitor;
+      const ap = (cap && cap.Plugins && cap.Plugins.AlarmPush) || (cap && cap.registerPlugin && cap.registerPlugin('AlarmPush')) || null;
+      if (ap && ap.watchLogin) ap.watchLogin({ base });
+    } catch (_) {}
+  }
+
+  // Wejście do panelu: najpierw uruchom nasłuch alarmów, potem ewentualna aktualizacja, na końcu panel.
+  async function enter(base) {
+    startAlarmWatch(base);
+    const info = await updateFor(base);
+    if (cancelled) return;
+    if (info) { pending = { base, info }; showUpdate(info); return; }
+    goTo(base);
+  }
+
   async function autoConnect() {
     const list = candidates();
     if (list.length === 0) { showConfig(); return; }
@@ -153,10 +173,7 @@
       if (await reachable(base)) {
         if (cancelled) return;
         $('connSub').textContent = 'Sprawdzam aktualizacje…';
-        const info = await updateFor(base);
-        if (cancelled) return;
-        if (info) { pending = { base, info }; showUpdate(info); return; }
-        goTo(base);
+        await enter(base);
         return;
       }
     }
@@ -199,7 +216,7 @@
       if (ok && !good) good = base;
     }
     $('check').disabled = false;
-    if (good) { cancelled = false; goTo(good); }
+    if (good) { cancelled = false; await enter(good); }
   }
 
   $('check').addEventListener('click', manualCheck);
@@ -211,7 +228,7 @@
     const a = getAddrs();
     $('local').value = a.local || '';
     $('zt').value = a.zt || '';
-    $('ver').textContent = 'SimpleHome mobile 0.5.0';
+    $('ver').textContent = 'SimpleHome mobile 0.5.1';
     autoConnect();
   })();
 </script>
