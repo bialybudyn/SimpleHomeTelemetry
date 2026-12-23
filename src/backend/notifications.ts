@@ -149,6 +149,11 @@ function ntfyTag(level: SystemNotification['level']): string {
   return level === 'critical' ? 'rotating_light' : level === 'warning' ? 'warning' : 'information_source';
 }
 
+/** Nagłówki HTTP muszą być ASCII — tytuł/treść ntfy z polskimi znakami kodujemy RFC 2047 (ntfy to dekoduje). */
+export function rfc2047(s: string): string {
+  return /^[\x20-\x7E]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s, 'utf8').toString('base64')}?=`;
+}
+
 /** Zdjęcie dołączone do powiadomienia: adres w panelu (push) i obraz (Telegram / e-mail). */
 export interface NotificationPhoto {
   url: string;
@@ -304,7 +309,7 @@ export class Notifier {
       cfg.email_enabled ? this.sendEmail(cfg, subject, text, photo?.jpeg) : Promise.resolve(),
       cfg.telegram_enabled ? (photo ? this.sendTelegramPhoto(cfg, text, photo.jpeg) : this.sendTelegram(cfg, text)) : Promise.resolve(),
       pushOn ? this.push.send({ title: subject, body: text, level, tag: subject, ...(photo ? { image: photo.url, url: '/' } : {}) }) : Promise.resolve(),
-      cfg.ntfy_enabled ? this.sendNtfy(cfg, text, subject, level, opts) : Promise.resolve(),
+      cfg.ntfy_enabled ? (photo ? this.sendNtfyPhoto(cfg, subject, text, level, photo.jpeg, opts) : this.sendNtfy(cfg, text, subject, level, opts)) : Promise.resolve(),
     ]);
     // Nieudana wysyłka nie może przepaść bez śladu — trafia do dziennika usługi (journalctl -u simplehome)
     const channels = ['e-mail', 'Telegram', 'push', 'ntfy'];
@@ -351,6 +356,65 @@ export class Notifier {
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) throw new Error(`ntfy HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  }
+
+  /**
+   * Publikacja zdjęcia z kamery jako załącznika ntfy: obraz w ciele żądania, metadane w nagłówkach
+   * (Title/Message w RFC 2047 dla polskich znaków). Apka pobiera `attachment.url` i pokazuje miniaturę.
+   */
+  async sendNtfyPhoto(
+    cfg: NotificationConfig,
+    subject: string,
+    text: string,
+    level: SystemNotification['level'],
+    jpeg: Buffer,
+    opts: { alarm?: boolean } = {},
+  ): Promise<void> {
+    ntfyPrecheck(cfg);
+    const base = cfg.ntfy_url.trim().replace(/\/+$/, '');
+    const topic = cfg.ntfy_topic.trim();
+    const tags = opts.alarm ? ['rotating_light', 'alarm', 'camera'] : ['camera'];
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/octet-stream',
+      Filename: 'kamera.jpg',
+      Title: rfc2047(subject),
+      Message: rfc2047(text),
+      Priority: String(ntfyPriority(level)),
+      Tags: tags.join(','),
+    };
+    if (cfg.ntfy_token.trim()) headers['Authorization'] = `Bearer ${cfg.ntfy_token.trim()}`;
+    const res = await fetch(`${base}/${encodeURIComponent(topic)}`, {
+      method: 'POST',
+      headers,
+      body: new Uint8Array(jpeg),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) throw new Error(`ntfy HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  }
+
+  /**
+   * Zdjęcie z kamery przy ruchu/otwarciu czujnika: push do aplikacji (ntfy z miniaturą) ORAZ Telegram —
+   * oba kanały niezależnie (user wybrał „zawsze oba"). Błąd jednego kanału nie blokuje drugiego; trafia do dziennika.
+   */
+  async cameraPhoto(subject: string, text: string, jpeg: Buffer, level: SystemNotification['level'] = 'warning'): Promise<void> {
+    const cfg = this.getConfig();
+    const jobs: Promise<void>[] = [];
+    const channels: string[] = [];
+    if (cfg.ntfy_enabled) {
+      jobs.push(this.sendNtfyPhoto(cfg, subject, text, level, jpeg));
+      channels.push('ntfy');
+    }
+    if (cfg.telegram_enabled) {
+      jobs.push(this.sendTelegramPhoto(cfg, text, jpeg));
+      channels.push('Telegram');
+    }
+    const results = await Promise.allSettled(jobs);
+    results.forEach((r, i) => {
+      if (r.status === 'rejected') {
+        const reason = r.reason instanceof Error ? r.reason.message : String(r.reason);
+        console.warn(`[POWIADOMIENIA] Zdjęcie z kamery (${channels[i]}): ${reason}`);
+      }
+    });
   }
 
   async sendEmail(cfg: NotificationConfig, subject: string, text: string, jpeg?: Buffer): Promise<void> {

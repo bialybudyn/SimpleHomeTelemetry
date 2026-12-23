@@ -254,9 +254,9 @@ interface NotificationConfig {
               <div class="space-y-1 p-3 rounded-lg bg-slate-900/60 border border-slate-800">
                 <label class="flex items-center gap-2 text-slate-200 font-medium cursor-pointer">
                   <input type="checkbox" class="accent-sky-500" [checked]="sensorPhotos()" (change)="sensorPhotos.set($any($event.target).checked)" />
-                  Zdjęcia z czujników od razu na Telegram
+                  Zdjęcia z czujników od razu jako push (aplikacja) i na Telegram
                 </label>
-                <p appHint class="text-[11px] text-slate-500">Te same zdjęcia, które pokazują się w okienku na Pulpicie, gdy czujnik ruchu albo otwarcia z przypisaną kamerą zadziała. Kamera obrotowa wysyła zdjęcie po dojechaniu na pozycję. Przy uzbrojonym domu zdjęcia z czujników alarmu przychodzą jako zdjęcia alarmowe, więc się nie dublują.</p>
+                <p appHint class="text-[11px] text-slate-500">Te same zdjęcia, które pokazują się w okienku na Pulpicie, gdy czujnik ruchu albo otwarcia z przypisaną kamerą zadziała. Idą jednocześnie jako push do aplikacji (ntfy, z miniaturą) oraz na Telegram — każdy kanał osobno, wedle tego, co masz włączone wyżej i w sekcji Push/ntfy. Kamera obrotowa wysyła zdjęcie po dojechaniu na pozycję. Przy uzbrojonym domu zdjęcia z czujników alarmu przychodzą jako zdjęcia alarmowe, więc się nie dublują.</p>
                 <label class="flex items-center gap-2 text-slate-400">Z jednego czujnika najwyżej co
                   <input type="number" min="0" max="3600" class="w-20 px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 text-white" [value]="sensorCooldown()" (change)="sensorCooldown.set(+$any($event.target).value)" /> s
                 </label>

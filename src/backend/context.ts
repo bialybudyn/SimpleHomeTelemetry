@@ -406,7 +406,8 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   const sensorPhotoAt = new Map<string, number>();
   motionSnapshots.onShot = (shot) => {
     const cfg = notifier.getConfig();
-    if (!cfg.telegram_enabled || !cfg.telegram_sensor_photos) return;
+    // Zdjęcia z czujników: master-przełącznik + co najmniej jeden kanał (push do apki / Telegram).
+    if (!cfg.telegram_sensor_photos || (!cfg.telegram_enabled && !cfg.ntfy_enabled)) return;
     const dev = shot.sensorIeee ? registry.get(shot.sensorIeee) : undefined;
     const cam = cctv.cameras().find((c) => c.id === shot.cameraId);
     if (shot.kind === 'motion' && dev?.motion_camera_preset && cam?.ptz) return;
@@ -417,7 +418,8 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     if (shot.at - last < cfg.telegram_sensor_cooldown_sec * 1000) return;
     sensorPhotoAt.set(key, shot.at);
     const time = new Date(shot.at).toLocaleTimeString('pl-PL', { timeZone: 'Europe/Warsaw', hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    void notifier.telegramPhoto(`${label}\n${cam?.name ?? 'kamera'} · ${time}`, shot.jpeg);
+    const camName = cam?.name ?? 'kamera';
+    void notifier.cameraPhoto(`📷 ${camName}`, `${label}\n${camName} · ${time}`, shot.jpeg);
   };
 
   // Kamera pod nowym adresem IP (DHCP po zaniku prądu): szukanie po zapamiętanym MAC

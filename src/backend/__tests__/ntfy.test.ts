@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Db } from '../db';
 import { EventBus } from '../events';
-import { Notifier, buildNtfyActions, ntfyPrecheck } from '../notifications';
+import { Notifier, buildNtfyActions, ntfyPrecheck, rfc2047 } from '../notifications';
 import { PushService } from '../push';
 
 function notifier(): Notifier {
@@ -124,5 +124,67 @@ describe('ntfy — wysyłka', () => {
     const { calls } = stubFetch();
     await n.sendExternal('x', 'y', 'critical');
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('ntfy — nagłówki RFC 2047', () => {
+  it('czysty ASCII bez zmian, polskie znaki kodowane base64 (ntfy to zdekoduje)', () => {
+    expect(rfc2047('Salon')).toBe('Salon');
+    expect(rfc2047('Łóżko · ruch')).toBe(`=?UTF-8?B?${Buffer.from('Łóżko · ruch', 'utf8').toString('base64')}?=`);
+  });
+});
+
+describe('ntfy — zdjęcie z kamery', () => {
+  it('sendNtfyPhoto publikuje załącznik na temat w URL, metadane w nagłówkach, obraz w ciele', async () => {
+    const n = notifier();
+    n.updateConfig({ ntfy_enabled: true, ntfy_url: 'https://ntfy.sh/', ntfy_topic: 'dom', ntfy_token: 'tk_secret' } as never);
+    const { calls } = stubFetch();
+    await n.sendNtfyPhoto(n.getConfig(), 'Salon', 'Ruch · 20:00', 'warning', Buffer.from('JPEGDATA'));
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe('https://ntfy.sh/dom');
+    const h = calls[0].init.headers as Record<string, string>;
+    expect(h['Filename']).toBe('kamera.jpg');
+    expect(h['Title']).toBe('Salon');
+    expect(h['Priority']).toBe('4');
+    expect(h['Tags']).toBe('camera');
+    expect(h['Authorization']).toBe('Bearer tk_secret');
+    expect(Buffer.from(calls[0].init.body as Uint8Array).toString()).toBe('JPEGDATA');
+  });
+
+  it('alarm=true dokłada tagi alarmu; polski tytuł kodowany, priorytet 5', async () => {
+    const n = notifier();
+    n.updateConfig({ ntfy_enabled: true, ntfy_url: 'https://ntfy.sh', ntfy_topic: 'dom' } as never);
+    const { calls } = stubFetch();
+    await n.sendNtfyPhoto(n.getConfig(), 'Łazienka', 'x', 'critical', Buffer.from('J'), { alarm: true });
+    const h = calls[0].init.headers as Record<string, string>;
+    expect(h['Tags']).toBe('rotating_light,alarm,camera');
+    expect(h['Title']).toBe(`=?UTF-8?B?${Buffer.from('Łazienka', 'utf8').toString('base64')}?=`);
+    expect(h['Priority']).toBe('5');
+    expect(h['Authorization']).toBeUndefined();
+  });
+
+  it('sendExternal ze zdjęciem publikuje na ntfy jako załącznik, bez wersji tekstowej JSON', async () => {
+    const n = notifier();
+    n.updateConfig({ ntfy_enabled: true, ntfy_url: 'https://ntfy.sh', ntfy_topic: 'dom' } as never);
+    const { calls } = stubFetch();
+    await n.sendExternal('Zdjęcie alarmowe', 'ALARM — Salon', 'critical', { url: '/api/x', jpeg: Buffer.from('J') });
+    expect(calls.some((c) => c.url === 'https://ntfy.sh/dom')).toBe(true);
+    expect(calls.some((c) => c.url === 'https://ntfy.sh')).toBe(false);
+  });
+
+  it('cameraPhoto wysyła na oba kanały, gdy ntfy i Telegram włączone', async () => {
+    const n = notifier();
+    n.updateConfig({
+      ntfy_enabled: true,
+      ntfy_url: 'https://ntfy.sh',
+      ntfy_topic: 'dom',
+      telegram_enabled: true,
+      telegram_token: '1:AA',
+      telegram_chat_id: '42',
+    } as never);
+    const { calls } = stubFetch();
+    await n.cameraPhoto('Salon', 'Ruch', Buffer.from('J'));
+    expect(calls.some((c) => c.url === 'https://ntfy.sh/dom')).toBe(true);
+    expect(calls.some((c) => String(c.url).includes('api.telegram.org') && String(c.url).includes('sendDocument'))).toBe(true);
   });
 });
