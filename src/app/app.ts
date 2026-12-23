@@ -15,6 +15,7 @@ import { Telemetry } from './services/telemetry';
 import { Rooms } from './services/rooms';
 import { AppRefresh } from './services/app-refresh';
 import { AlarmPush } from './services/alarm-push';
+import { Help } from './services/help';
 import { Weather } from './services/weather';
 import { Device, DeviceCategory } from './models/telemetry.models';
 import { DeviceCard } from './components/device-card/device-card';
@@ -134,6 +135,12 @@ export class App {
     // W aplikacji mobilnej: po zalogowaniu skonfiguruj push/alarmy (ntfy) dla usługi w tle
     inject(AlarmPush).start();
     void this.roomsSvc.load();
+    // Ikona „i" przy kafelku → Ustawienia → Instrukcja obsługi (serwis Help nie zna zakładek panelu)
+    inject(Help).registerNav(() => {
+      this.settingsSubTab.set(undefined);
+      this.setTab('settings');
+      setTimeout(() => this.settingsSubTab.set('help'));
+    });
     // Konto ograniczone nie zostaje na zakładce, do której nie ma dostępu (np. zapamiętanej z adresu)
     effect(() => {
       this.auth.user();

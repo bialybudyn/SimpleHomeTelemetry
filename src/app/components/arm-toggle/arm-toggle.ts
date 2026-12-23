@@ -5,6 +5,7 @@ import { formatEuropeanDateTime } from '../../utils/date-format';
 import { AlarmSettings } from './alarm-settings';
 import { PinPad } from './pin-pad';
 import { AlarmPhotos } from './alarm-photos';
+import { HelpIcon } from '../help-icon/help-icon';
 import { effectiveAlarmSensors } from '../../models/arm.models';
 
 /**
@@ -14,7 +15,7 @@ import { effectiveAlarmSensors } from '../../models/arm.models';
 @Component({
   selector: 'app-arm-toggle',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, AlarmSettings, PinPad, AlarmPhotos],
+  imports: [Icon, AlarmSettings, PinPad, AlarmPhotos, HelpIcon],
   template: `
     @if (state(); as s) {
       <div class="p-4 rounded-2xl border flex flex-wrap items-center gap-3 shadow-xl"
@@ -24,13 +25,13 @@ import { effectiveAlarmSensors } from '../../models/arm.models';
           <mat-icon class="text-xl !w-6 !h-6">{{ s.armed ? 'shield' : 'remove_moderator' }}</mat-icon>
         </div>
         <div class="min-w-0 flex-1">
-          <div class="font-bold" [class.text-rose-200]="s.armed" [class.text-white]="!s.armed">{{ s.armed ? 'Dom uzbrojony' : 'Alarm rozbrojony' }}</div>
+          <div class="font-bold flex items-center gap-1" [class.text-rose-200]="s.armed" [class.text-white]="!s.armed">{{ s.armed ? 'Dom uzbrojony' : 'Alarm rozbrojony' }}<app-help-icon topic="arm" /></div>
+          @if (s.since) {
+            <div class="text-[11px]" [class.text-rose-300]="s.armed" [class.text-slate-500]="!s.armed">od {{ when(s.since) }}@if (s.by) { · {{ s.by }} }</div>
+          }
           <div class="text-[11px]" [class.text-rose-300]="s.armed" [class.text-slate-500]="!s.armed">
-            @if (s.since) { od {{ when(s.since) }}@if (s.by) { · {{ s.by }} } } @else { Uzbrojenie włącza alarm i automatyzacje „tylko gdy dom uzbrojony”. }
-          </div>
-          <div class="text-[11px]" [class.text-rose-300]="s.armed" [class.text-slate-500]="!s.armed">
-            @if (sensorCount(); as n) { Czujniki alarmu: {{ n }} } @else { <span class="text-amber-300">Alarm nie ma czujników — wybierz je w ustawieniach (⚙).</span> }
-            · {{ alarm()?.pin ? 'rozbrajanie PIN-em' : 'bez PIN-u' }}
+            @if (sensorCount(); as n) { Czujniki: {{ n }} } @else { <span class="text-amber-300">Brak czujników (⚙)</span> }
+            · {{ alarm()?.pin ? 'PIN' : 'bez PIN-u' }}
             @if (alarm()?.lastAlarm; as la) { · ostatni alarm {{ when(la.at) }} ({{ la.sensor }}) }
           </div>
           @if (error(); as e) { <div class="text-[11px] text-amber-300">{{ e }}</div> }

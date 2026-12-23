@@ -1,0 +1,151 @@
+/** Treść instrukcji obsługi. Jedno źródło dla modułu „Instrukcja obsługi" i ikon „i" przy kafelkach. */
+
+export interface HelpTopic {
+  title: string;
+  icon: string;
+  /** Akapity — krótkie, pisane do użytkownika domu (nie do administratora). */
+  body: string[];
+}
+
+export const HELP_TOPICS: Record<string, HelpTopic> = {
+  arm: {
+    title: 'Uzbrojenie i alarm',
+    icon: 'shield',
+    body: [
+      'Uzbrojenie domu włącza alarm oraz automatyzacje oznaczone „tylko gdy dom uzbrojony" (np. syrena w kamerze).',
+      'Przy uzbrojonym domu otwarcie wybranego okna lub drzwi albo ruch na czujniku alarmu wywołuje alarm: głośne, pełnoekranowe powiadomienie na telefonie i powiadomienia zewnętrzne.',
+      'Rozbrojenie wymaga PIN-u, jeśli został ustawiony. Czujniki alarmu i PIN wybierzesz ikoną ⚙ na kafelku alarmu (dom musi być rozbrojony).',
+      'Głosem: powiedz „uzbrój alarm" lub „rozbrój alarm".',
+    ],
+  },
+  alarmSensors: {
+    title: 'Czujniki alarmu i zdjęcia',
+    icon: 'sensors',
+    body: [
+      'Zaznacz, które czujniki (okna, drzwi, ruch, zalanie) mają wyzwalać alarm po uzbrojeniu. Dla każdego możesz włączyć osobno alarm pełnoekranowy.',
+      'Możesz też włączyć „Alarm dźwiękowy" na pojedynczym urządzeniu — wtedy alarm pełnoekranowy zadziała niezależnie od uzbrojenia (np. gdy zostanie otwarta bramka).',
+      'Przy uzbrojonym domu ruch lub otwarcie na czujniku i wykrycie przez kamerę robi serię zdjęć, które zobaczysz na kafelku alarmu i w powiadomieniach.',
+    ],
+  },
+  hotword: {
+    title: 'Sterowanie głosem „hej dom"',
+    icon: 'mic',
+    body: [
+      'W aplikacji na telefon włącz „Nasłuch „hej dom" w tle": zakładka „Głos" (mikrofon) → „Otwórz ustawienia aplikacji". Powiedz „hej dom", a po sygnale wydaj polecenie — np. „włącz światło w salonie".',
+      'Rozpoznawaniem mowy zajmuje się serwer w domu (offline), telefon tylko przesyła dźwięk. Działa też, gdy aplikacja jest w tle. Wymaga zgody na mikrofon i zużywa trochę baterii.',
+      'W panelu w przeglądarce sterowanie głosem działa przyciskiem mikrofonu i tym samym słowem „hej dom".',
+    ],
+  },
+  notifications: {
+    title: 'Powiadomienia',
+    icon: 'notifications',
+    body: [
+      'W Ustawieniach → Powiadomienia włączasz lub wyłączasz powiadomienia dla każdego rodzaju osobno (alarm, kamery, bateria, dostępność, falownik, piec, pogoda).',
+      'Powiadomienia docierają do aplikacji na telefon, a także e-mailem i na Telegram, jeśli je skonfigurujesz. Alarmy pokazują się głośno i na pełnym ekranie.',
+    ],
+  },
+  heating: {
+    title: 'Ogrzewanie',
+    icon: 'thermostat',
+    body: [
+      'Ogrzewaniem steruje harmonogram i tryby ustawione w panelu. Głowice (TRV) w pokojach utrzymują swoją temperaturę niezależnie.',
+      'Głosem możesz włączyć lub wyłączyć „boost". Tryb i temperaturę ogrzewania zmienisz w panelu.',
+    ],
+  },
+  uptime: {
+    title: 'Dostępność',
+    icon: 'lan',
+    body: [
+      'Zakładka Dostępność pilnuje, czy ważne urządzenia i usługi w sieci odpowiadają.',
+      'Dla każdego monitora możesz włączyć „Powiadamiaj" — dostaniesz powiadomienie, gdy coś przestanie odpowiadać i gdy wróci.',
+    ],
+  },
+  inverter: {
+    title: 'Falownik i energia',
+    icon: 'solar_power',
+    body: [
+      'Panel pokazuje na żywo produkcję z paneli, stan baterii oraz pobór i oddawanie do sieci.',
+      'Dostaniesz powiadomienie, gdy falownik przestanie odpowiadać, a także gdy zgłosi nieprawidłową pracę (stan Alarm lub Błąd) mimo łączności.',
+    ],
+  },
+  app: {
+    title: 'Aplikacja na telefon',
+    icon: 'smartphone',
+    body: [
+      'Aplikacja łączy się z domem lokalnie lub przez ZeroTier — podaj oba adresy z portem (zwykle :3000), a sama wybierze działający.',
+      'Nowe wersje instalują się z panelu jednym kliknięciem. Dla niezawodnych alarmów zezwól na powiadomienia, alarmy pełnoekranowe i brak ograniczeń baterii (aplikacja podpowie).',
+    ],
+  },
+  devices: {
+    title: 'Urządzenia',
+    icon: 'devices_other',
+    body: [
+      'Pełny rejestr urządzeń domu w trzech grupach: Aktywne (na pulpicie), Niepołączone (zgłoszone jako niedostępne lub dawno bez danych) oraz Usunięte z pulpitu (ukryte, ale z zachowaną historią pomiarów).',
+      'Kliknięcie kafelka otwiera ustawienia urządzenia: pomieszczenie, nazwę, harmonogramy i opcje zapisywane wprost w urządzeniu. Wszystkie zmiany są zapisywane na serwerze ze znacznikiem czasu.',
+    ],
+  },
+  rooms: {
+    title: 'Pomieszczenia',
+    icon: 'meeting_room',
+    body: [
+      'Lista pomieszczeń domu. Pomieszczenie przypiszesz urządzeniu w jego okienku (kliknij kafelek), a automatyzacjom i scenom — w ich edytorze.',
+      'Pomieszczenia pozwalają sterować głosem („włącz światło w salonie") i grupować urządzenia na pulpicie.',
+    ],
+  },
+  accounts: {
+    title: 'Konta i logowanie',
+    icon: 'manage_accounts',
+    body: [
+      'Możesz ustawić hasło administratora, zarządzać zalogowanymi urządzeniami i zakładać konta domownikom z ograniczonym dostępem (np. tylko wybrane pomieszczenia).',
+      'Token API służy do logowania aplikacji, widżetów i skryptów bez hasła — ma te same uprawnienia co konto, więc traktuj go jak hasło.',
+    ],
+  },
+  backup: {
+    title: 'Kopia zapasowa',
+    icon: 'settings_backup_restore',
+    body: [
+      'Zapisuje i odtwarza urządzenia Zigbee i Wi-Fi, ich klucze, adresy IP oraz ustawienia powiadomień. Historia pomiarów nie jest częścią kopii.',
+      'Uwaga: w pliku kopii klucze urządzeń i hasła są zapisane jawnym tekstem — przechowuj go w bezpiecznym miejscu.',
+    ],
+  },
+  weather: {
+    title: 'Pogoda i ostrzeżenia',
+    icon: 'cloud',
+    body: [
+      'Dane pochodzą z IMGW-PIB: pomiary, stan rzek, prognoza i oficjalne ostrzeżenia. Wybierz swój powiat, aby panel pilnował ostrzeżeń (burze, upał, mróz, wiatr, opady).',
+      'Ostrzeżenia mogą być czytane na telewizorze i głosem (Automatyzacje → Komunikaty głosowe). Wyładowania burzowe pochodzą z systemu PERUN — alarm jest jeden na burzę.',
+    ],
+  },
+  cctv: {
+    title: 'Kamery (CCTV)',
+    icon: 'videocam',
+    body: [
+      'Podgląd na żywo idzie z serwera do przeglądarki tylko wtedy, gdy ktoś ogląda. Nagrania (wg harmonogramu kamery) i zdjęcia ze zdarzeń z ostatnich 48 h trzyma serwer.',
+      'Najstarsze nagrania są kasowane automatycznie po przekroczeniu limitu miejsca lub wieku. Kamery PTZ można obracać i ustawiać ich pozycje oraz trasy wg harmonogramu.',
+    ],
+  },
+  analytics: {
+    title: 'Rejestr i wykresy',
+    icon: 'analytics',
+    body: [
+      'Chronologiczna oś zdarzeń z wybranych czujników (ruch, drzwi, zalanie) oraz wykresy z czujników temperatury. Dane pochodzą wprost z bazy — nic nie jest sztucznie dogenerowane.',
+      'Gdy w wybranym zakresie czasu nie było zmian, lista bywa pusta — to znaczy, że czujnik nic nie zarejestrował, a nie że dane zginęły.',
+    ],
+  },
+  topology: {
+    title: 'Mapa sieci',
+    icon: 'hub',
+    body: [
+      'Pokazuje urządzenia wokół koordynatora Zigbee, z podziałem na strefę Zigbee 3.0 oraz Wi-Fi w sieci lokalnej.',
+      'Linie pokazują przynależność, a nie rzeczywiste trasy w sieci mesh.',
+    ],
+  },
+  tv: {
+    title: 'Telewizor i komunikaty',
+    icon: 'tv',
+    body: [
+      'Komunikat głosowy przerywa to, co gra na telewizorze, pokazuje treść na ekranie i czyta ją na głos, a potem zamyka odtwarzacz. Wyłączony telewizor panel najpierw budzi (Wake-on-LAN).',
+      'Taki komunikat można też dodać jako akcję w Automatyzacjach. Obsługiwane są LG webOS, Philips oraz Android TV / Google TV.',
+    ],
+  },
+};

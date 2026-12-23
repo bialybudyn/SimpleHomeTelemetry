@@ -15,6 +15,7 @@ import { DevicesManager } from './devices-manager';
 import { BackupManager } from '../backup-manager/backup-manager';
 import { UpdateManager } from './update-manager';
 import { AccountsManager } from './accounts-manager';
+import { HelpManual } from './help-manual';
 import { Auth } from '../../services/auth';
 import { Telemetry } from '../../services/telemetry';
 
@@ -24,7 +25,8 @@ export type ServerSubTab =
   | 'backup'
   | 'notifications'
   | 'accounts'
-  | 'update';
+  | 'update'
+  | 'help';
 
 interface SubTabItem {
   id: ServerSubTab;
@@ -46,6 +48,7 @@ interface SubTabItem {
     UpdateManager,
     AccountsManager,
     RoomsManager,
+    HelpManual,
   ],
   template: `
     <div class="space-y-6">
@@ -171,6 +174,9 @@ interface SubTabItem {
                 <div class="p-5 text-sm text-slate-400">Wczytywanie…</div>
               }
             }
+            @case ('help') {
+              <app-help-manual></app-help-manual>
+            }
           }
         </div>
       </div>
@@ -203,7 +209,7 @@ export class ServerSettings {
       {
         id: 'devices',
         title: 'Urządzenia (Rejestr Floty)',
-        subtitle: 'Aktywne, Niepołączone, Usunięte z pulpitu & Trwałe kasowanie',
+        subtitle: 'Rejestr floty urządzeń',
         icon: 'devices_other',
         badge: deletedCount > 0 ? `${allCount} (${deletedCount} usun.)` : `${allCount}`,
         badgeClass: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40',
@@ -211,7 +217,7 @@ export class ServerSettings {
       {
         id: 'rooms',
         title: 'Pomieszczenia',
-        subtitle: 'Lista pomieszczeń domu dla urządzeń, automatyzacji, scen i sterowania głosem',
+        subtitle: 'Dla urządzeń, scen i głosu',
         icon: 'meeting_room',
         badge: this.rooms.list().length ? `${this.rooms.list().length}` : undefined,
         badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
@@ -219,7 +225,7 @@ export class ServerSettings {
       {
         id: 'backup',
         title: 'Kopia Zapasowa (Backup & Restore)',
-        subtitle: 'Zapis i odtwarzanie urządzeń, kluczy i ustawień',
+        subtitle: 'Zapis i odtwarzanie ustawień',
         icon: 'settings_backup_restore',
         badge: 'Eksport/Import',
         badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40',
@@ -227,13 +233,13 @@ export class ServerSettings {
       {
         id: 'notifications',
         title: 'Powiadomienia (SMTP & Telegram)',
-        subtitle: 'E-mail i Telegram przy alarmach czujników (temperatura, ruch, otwarcie, zalanie, dym) i słabej baterii',
+        subtitle: 'E-mail i Telegram przy alarmach',
         icon: 'notifications',
       },
       {
         id: 'accounts',
         title: 'Konta i logowanie',
-        subtitle: this.auth.enabled() ? 'Hasło, zalogowane urządzenia i konta domowników' : 'Logowanie wyłączone — utwórz konto administratora',
+        subtitle: this.auth.enabled() ? 'Hasło, konta i logowanie' : 'Logowanie wyłączone — utwórz konto',
         icon: 'manage_accounts',
         badge: this.auth.enabled() ? (this.auth.user()?.username ?? undefined) : 'otwarty',
         badgeClass: this.auth.enabled() ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40' : 'bg-amber-500/20 text-amber-300 border-amber-500/40',
@@ -241,8 +247,14 @@ export class ServerSettings {
       {
         id: 'update',
         title: 'Aktualizacja',
-        subtitle: 'Wersja panelu, nowe zmiany na GitHubie i aktualizacja jednym kliknięciem',
+        subtitle: 'Wersja i aktualizacja panelu',
         icon: 'system_update',
+      },
+      {
+        id: 'help',
+        title: 'Instrukcja obsługi',
+        subtitle: 'Jak działają funkcje domu',
+        icon: 'menu_book',
       },
     ];
   });
