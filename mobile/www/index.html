@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>SimpleHome</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;min-height:100%;background:#020617;color:#e2e8f0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  body{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;
+    background:radial-gradient(circle at 20% 10%,rgba(8,145,178,.18),transparent 45%),radial-gradient(circle at 80% 90%,rgba(99,102,241,.12),transparent 45%),#020617}
+  .card{width:100%;max-width:420px;padding:28px 24px;border-radius:20px;background:rgba(15,23,42,.92);border:1px solid #1e293b;box-shadow:0 20px 50px rgba(0,0,0,.45)}
+  .brand{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+  .brand .logo{width:44px;height:44px;border-radius:12px;background:linear-gradient(135deg,#0891b2,#6366f1);display:flex;align-items:center;justify-content:center;font-size:22px}
+  .brand b{display:block;font-size:17px;color:#fff;letter-spacing:-.01em}
+  .brand span{font-size:12px;color:#94a3b8}
+  p.lead{font-size:12px;color:#94a3b8;line-height:1.5;margin:14px 0 18px}
+  label{display:block;font-size:12px;font-weight:600;color:#94a3b8;margin:14px 0 6px}
+  input{width:100%;padding:12px 14px;border-radius:12px;border:1px solid #334155;background:#020617;color:#fff;font-size:16px;outline:none}
+  input:focus{border-color:#06b6d4;box-shadow:0 0 0 3px rgba(6,182,212,.2)}
+  .status{font-size:12px;margin-top:6px;min-height:16px}
+  .ok{color:#6ee7b7}.bad{color:#fca5a5}.wait{color:#93c5fd}
+  button{width:100%;padding:13px;border:0;border-radius:12px;font-size:15px;font-weight:700;cursor:pointer;margin-top:18px}
+  .primary{background:#0891b2;color:#fff}.primary:hover{background:#06b6d4}
+  .ghost{background:#1e293b;color:#cbd5e1}.ghost:hover{background:#334155}
+  button:disabled{opacity:.5}
+  .hint{margin-top:16px;font-size:11px;color:#64748b;line-height:1.5}
+  .ver{margin-top:14px;text-align:center;font-size:10px;color:#475569}
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="brand">
+    <div class="logo">🏠</div>
+    <div><b>SimpleHome</b><span>Połączenie z serwerem domu</span></div>
+  </div>
+  <p class="lead">Podaj adres panelu. Możesz wpisać dwa — lokalny (gdy jesteś w domu) i przez ZeroTier (spoza domu). Aplikacja wybierze ten, który odpowiada.</p>
+
+  <label for="local">Adres lokalny</label>
+  <input id="local" type="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="np. https://192.168.1.50">
+  <div id="localStatus" class="status"></div>
+
+  <label for="zt">Adres przez ZeroTier</label>
+  <input id="zt" type="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="np. https://10.147.17.1">
+  <div id="ztStatus" class="status"></div>
+
+  <button id="check" class="primary" type="button">Sprawdź połączenie</button>
+  <button id="open" class="ghost" type="button" disabled>Otwórz panel</button>
+
+  <p class="hint">Adresy zapisują się na tym urządzeniu. „Sprawdź połączenie" pinguje serwer; „Otwórz panel" wczyta panel z adresu, który działa.</p>
+  <div class="ver" id="ver"></div>
+</main>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const KEY = 'simplehome.addresses';
+  const norm = (v) => (v || '').trim().replace(/\/+$/, '');
+
+  function load() {
+    try {
+      const s = JSON.parse(localStorage.getItem(KEY) || '{}');
+      $('local').value = s.local || '';
+      $('zt').value = s.zt || '';
+    } catch (_) {}
+  }
+  function save() {
+    localStorage.setItem(KEY, JSON.stringify({ local: norm($('local').value), zt: norm($('zt').value) }));
+  }
+
+  // Health-check: /api/health odpowiada bez logowania. no-cors => nie odczytamy treści,
+  // ale sam brak błędu sieci oznacza, że serwer odpowiada pod tym adresem.
+  async function reachable(base) {
+    if (!base) return false;
+    try {
+      await fetch(base + '/api/health', { method: 'GET', mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(6000) });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  let firstGood = null;
+
+  async function check() {
+    save();
+    firstGood = null;
+    $('open').disabled = true;
+    $('check').disabled = true;
+    const targets = [['local', norm($('local').value)], ['zt', norm($('zt').value)]];
+    for (const [id, base] of targets) {
+      const el = $(id + 'Status');
+      if (!base) { el.textContent = ''; continue; }
+      el.className = 'status wait'; el.textContent = 'Sprawdzam…';
+      const ok = await reachable(base);
+      el.className = 'status ' + (ok ? 'ok' : 'bad');
+      el.textContent = ok ? '✓ serwer odpowiada' : '✗ brak odpowiedzi';
+      if (ok && !firstGood) firstGood = base;
+    }
+    $('check').disabled = false;
+    if (firstGood) { $('open').disabled = false; }
+  }
+
+  function openPanel() {
+    if (firstGood) window.location.href = firstGood + '/';
+  }
+
+  $('check').addEventListener('click', check);
+  $('open').addEventListener('click', openPanel);
+  load();
+  $('ver').textContent = 'SimpleHome mobile 0.1.0 · skorupa konfiguracyjna';
+</script>
+</body>
+</html>

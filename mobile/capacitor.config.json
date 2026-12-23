@@ -1,0 +1,12 @@
+{
+  "appId": "pl.simplehome.panel",
+  "appName": "SimpleHome",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https",
+    "allowNavigation": ["*"]
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

@@ -57,3 +57,17 @@ weather_favorites.json
 *.db-journal
 *.db-wal
 *.db-shm
+
+# Aplikacja mobilna (Capacitor): zależności i wyniki buildów (APK budujemy na serwerze)
+/mobile/node_modules/
+/mobile/android/.gradle/
+/mobile/android/build/
+/mobile/android/app/build/
+/mobile/android/local.properties
+/mobile/android/app/release/
+/mobile/android/capacitor-cordova-android-plugins/
+# Android SDK na serwerze (nie część źródeł)
+/android-sdk/
+# Gotowe APK (budowane na serwerze, nie wersjonowane)
+/mobile/*.apk
+/mobile/build.log

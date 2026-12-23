@@ -1,0 +1,14 @@
+{
+  "name": "simplehome-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Aplikacja mobilna (Capacitor) dla SimpleHomeTelemetry — skorupa natywna wokół panelu",
+  "devDependencies": {
+    "@capacitor/cli": "^7.0.0"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/preferences": "^7.0.0"
+  }
+}
