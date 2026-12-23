@@ -124,6 +124,7 @@ export function systemRouter(b: Backend): Router {
     if (body.smtp_pass === SECRET_MASK) merged.smtp_pass = stored.smtp_pass;
     if (body.telegram_token === SECRET_MASK) merged.telegram_token = stored.telegram_token;
     if (body.ntfy_token === SECRET_MASK) merged.ntfy_token = stored.ntfy_token;
+    if (body.ntfy_action_token === SECRET_MASK) merged.ntfy_action_token = stored.ntfy_action_token;
     return merged;
   };
 

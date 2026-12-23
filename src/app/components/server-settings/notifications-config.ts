@@ -21,6 +21,8 @@ interface NotificationConfig {
   ntfy_url?: string;
   ntfy_topic?: string;
   ntfy_token?: string;
+  ntfy_panel_url?: string;
+  ntfy_action_token?: string;
 }
 
 @Component({
@@ -332,6 +334,31 @@ interface NotificationConfig {
               />
             </div>
 
+            <div class="p-3 rounded-lg bg-slate-900/60 border border-slate-800 space-y-3">
+              <p class="font-bold text-slate-300 flex items-center gap-1.5"><mat-icon class="text-sm !w-4 !h-4 text-emerald-400">ads_click</mat-icon>Przyciski w powiadomieniu</p>
+              <p appHint class="text-[11px] text-slate-500 leading-relaxed">Adres panelu wstawia do powiadomienia przycisk <span class="text-slate-300">„Otwórz panel"</span> (przy alarmie od razu na kamery). Podaj adres osiągalny z telefonu — lokalny albo przez ZeroTier. Token akcji (z <span class="text-slate-300">Konta → Tokeny API</span>) dokłada przy alarmie przycisk <span class="text-slate-300">„Wycisz alarm"</span>. Gdy alarm ma ustawiony PIN, wyciszasz w panelu — PIN-u nie wysyłamy w powiadomieniu.</p>
+              <div class="space-y-1">
+                <span class="text-slate-400 block font-medium">Adres panelu (do przycisków):</span>
+                <input
+                  type="text"
+                  [value]="ntfyPanelUrl()"
+                  (input)="ntfyPanelUrl.set($any($event.target).value)"
+                  class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-white focus:outline-none focus:border-emerald-500 font-mono"
+                  placeholder="np. https://10.147.17.1 lub https://dom.local"
+                />
+              </div>
+              <div class="space-y-1">
+                <span class="text-slate-400 block font-medium">Token akcji (Bearer, dla „Wycisz alarm"):</span>
+                <input
+                  type="password"
+                  [value]="ntfyActionToken()"
+                  (input)="ntfyActionToken.set($any($event.target).value)"
+                  class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-white focus:outline-none focus:border-emerald-500 font-mono"
+                  placeholder="sht_..."
+                />
+              </div>
+            </div>
+
             <div class="pt-2">
               <button
                 (click)="testNtfy()"
@@ -383,6 +410,8 @@ export class NotificationsConfig implements OnInit {
   readonly ntfyUrl = signal<string>('');
   readonly ntfyTopic = signal<string>('');
   readonly ntfyToken = signal<string>('');
+  readonly ntfyPanelUrl = signal<string>('');
+  readonly ntfyActionToken = signal<string>('');
 
   readonly isSaving = signal<boolean>(false);
   readonly isTestingEmail = signal<boolean>(false);
@@ -413,6 +442,8 @@ export class NotificationsConfig implements OnInit {
           this.ntfyUrl.set(c.ntfy_url || '');
           this.ntfyTopic.set(c.ntfy_topic || '');
           this.ntfyToken.set(c.ntfy_token || '');
+          this.ntfyPanelUrl.set(c.ntfy_panel_url || '');
+          this.ntfyActionToken.set(c.ntfy_action_token || '');
         }
       },
       error: () => {
@@ -442,6 +473,8 @@ export class NotificationsConfig implements OnInit {
       ntfy_url: this.ntfyUrl(),
       ntfy_topic: this.ntfyTopic(),
       ntfy_token: this.ntfyToken(),
+      ntfy_panel_url: this.ntfyPanelUrl(),
+      ntfy_action_token: this.ntfyActionToken(),
     };
 
     this.http.post('/api/notifications/config', payload).subscribe({
@@ -548,6 +581,7 @@ export class NotificationsConfig implements OnInit {
       ntfy_url: this.ntfyUrl(),
       ntfy_topic: this.ntfyTopic(),
       ntfy_token: this.ntfyToken(),
+      ntfy_panel_url: this.ntfyPanelUrl(),
     };
     this.http.post<{ success: boolean; message: string }>('/api/notifications/test-ntfy', payload).subscribe({
       next: (res) => {

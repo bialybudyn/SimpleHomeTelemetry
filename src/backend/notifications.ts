@@ -28,6 +28,10 @@ export interface NotificationConfig {
   ntfy_topic: string;
   /** Token dostępu ntfy (dla tematów chronionych); pusty = temat publiczny. */
   ntfy_token: string;
+  /** Adres panelu (lokalny lub ZeroTier) wstawiany w przyciski akcji powiadomienia; pusty = bez przycisków. */
+  ntfy_panel_url: string;
+  /** Token API panelu (Bearer) dla akcji sterujących w powiadomieniu (np. „Wycisz alarm"); pusty = tylko „Otwórz panel". */
+  ntfy_action_token: string;
 }
 
 const DEFAULT_CONFIG: NotificationConfig = {
@@ -48,10 +52,45 @@ const DEFAULT_CONFIG: NotificationConfig = {
   ntfy_url: '',
   ntfy_topic: '',
   ntfy_token: '',
+  ntfy_panel_url: '',
+  ntfy_action_token: '',
 };
 
-const SECRET_FIELDS: (keyof NotificationConfig)[] = ['smtp_pass', 'telegram_token', 'ntfy_token'];
+const SECRET_FIELDS: (keyof NotificationConfig)[] = ['smtp_pass', 'telegram_token', 'ntfy_token', 'ntfy_action_token'];
 export const SECRET_MASK = '********';
+
+/** Klucz PIN-u alarmu w ustawieniach (odbicie stałej z alarm.ts) — wyciszenie z PIN-em robi się w panelu, nie z powiadomienia. */
+const ALARM_PIN_KEY = 'alarm.pin';
+
+/** Przycisk akcji w powiadomieniu ntfy: „view" otwiera adres, „http" woła API panelu. */
+export interface NtfyAction {
+  action: 'view' | 'http';
+  label: string;
+  url: string;
+  clear?: boolean;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
+/**
+ * Przyciski akcji dołączane do powiadomienia ntfy. „Otwórz panel" (view) zawsze, gdy podano adres panelu;
+ * „Wycisz alarm" (http z tokenem Bearer) tylko dla alarmu i tylko bez ustawionego PIN-u — z PIN-em
+ * wyciszenie i tak zwróciłoby 403, a PIN-u nie wysyłamy w powiadomieniu.
+ */
+export function buildNtfyActions(
+  cfg: Pick<NotificationConfig, 'ntfy_panel_url' | 'ntfy_action_token'>,
+  opts: { alarm: boolean; pinSet: boolean },
+): NtfyAction[] {
+  const panel = (cfg.ntfy_panel_url ?? '').trim().replace(/\/+$/, '');
+  if (!panel || !/^https?:\/\//i.test(panel)) return [];
+  const actions: NtfyAction[] = [{ action: 'view', label: 'Otwórz panel', url: opts.alarm ? `${panel}/?tab=cctv` : `${panel}/`, clear: false }];
+  const token = (cfg.ntfy_action_token ?? '').trim();
+  if (opts.alarm && token && !opts.pinSet) {
+    actions.push({ action: 'http', label: 'Wycisz alarm', method: 'POST', url: `${panel}/api/alarm/silence`, headers: { Authorization: `Bearer ${token}` }, body: '{}', clear: true });
+  }
+  return actions;
+}
 
 /** Minimalny odstęp między powtórzeniami tego samego alarmu (powiadomienie w panelu i e-mail/Telegram). */
 const ALARM_COOLDOWN_MS = 10 * 60_000;
@@ -211,7 +250,7 @@ export class Notifier {
       message,
       timestamp: new Date(now).toISOString(),
     });
-    void this.sendExternal(`${dev.friendly_name}: ${message}`, `Alarm: ${dev.friendly_name}`, 'critical');
+    void this.sendExternal(`${dev.friendly_name}: ${message}`, `Alarm: ${dev.friendly_name}`, 'critical', undefined, { alarm: true });
     for (const fn of this.alarmListeners) {
       try {
         fn(dev, type, message);
@@ -257,7 +296,7 @@ export class Notifier {
     this.db.sql.exec('DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY id DESC LIMIT 1000)');
   }
 
-  async sendExternal(text: string, subject: string, level: SystemNotification['level'] = 'critical', photo?: NotificationPhoto): Promise<void> {
+  async sendExternal(text: string, subject: string, level: SystemNotification['level'] = 'critical', photo?: NotificationPhoto, opts: { alarm?: boolean } = {}): Promise<void> {
     const cfg = this.getConfig();
     // Push tylko dla poziomów krytyczny/ostrzeżenie (wybór użytkownika); e-mail/Telegram jak dotąd.
     const pushOn = cfg.push_enabled && (level === 'critical' || level === 'warning');
@@ -265,7 +304,7 @@ export class Notifier {
       cfg.email_enabled ? this.sendEmail(cfg, subject, text, photo?.jpeg) : Promise.resolve(),
       cfg.telegram_enabled ? (photo ? this.sendTelegramPhoto(cfg, text, photo.jpeg) : this.sendTelegram(cfg, text)) : Promise.resolve(),
       pushOn ? this.push.send({ title: subject, body: text, level, tag: subject, ...(photo ? { image: photo.url, url: '/' } : {}) }) : Promise.resolve(),
-      cfg.ntfy_enabled ? this.sendNtfy(cfg, text, subject, level) : Promise.resolve(),
+      cfg.ntfy_enabled ? this.sendNtfy(cfg, text, subject, level, opts) : Promise.resolve(),
     ]);
     // Nieudana wysyłka nie może przepaść bez śladu — trafia do dziennika usługi (journalctl -u simplehome)
     const channels = ['e-mail', 'Telegram', 'push', 'ntfy'];
@@ -289,11 +328,13 @@ export class Notifier {
   }
 
   /** Publikacja powiadomienia na temat ntfy (JSON — poprawnie obsługuje polskie znaki). */
-  async sendNtfy(cfg: NotificationConfig, text: string, subject: string, level: SystemNotification['level'] = 'critical'): Promise<void> {
+  async sendNtfy(cfg: NotificationConfig, text: string, subject: string, level: SystemNotification['level'] = 'critical', opts: { alarm?: boolean } = {}): Promise<void> {
     ntfyPrecheck(cfg);
     const base = cfg.ntfy_url.trim().replace(/\/+$/, '');
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (cfg.ntfy_token.trim()) headers['Authorization'] = `Bearer ${cfg.ntfy_token.trim()}`;
+    const pinSet = !!this.db.getSetting<string | null>(ALARM_PIN_KEY, null);
+    const actions = buildNtfyActions(cfg, { alarm: opts.alarm === true, pinSet });
     const res = await fetch(base, {
       method: 'POST',
       headers,
@@ -303,6 +344,7 @@ export class Notifier {
         message: text,
         priority: ntfyPriority(level),
         tags: [ntfyTag(level)],
+        ...(actions.length ? { actions } : {}),
       }),
       signal: AbortSignal.timeout(10_000),
     });

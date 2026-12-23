@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Db } from '../db';
 import { EventBus } from '../events';
-import { Notifier, ntfyPrecheck } from '../notifications';
+import { Notifier, buildNtfyActions, ntfyPrecheck } from '../notifications';
 import { PushService } from '../push';
 
 function notifier(): Notifier {
@@ -39,6 +39,50 @@ describe('ntfy — konfiguracja', () => {
     n.updateConfig({ ntfy_enabled: true, ntfy_url: 'https://ntfy.sh', ntfy_topic: 'dom', ntfy_token: 'tk_secret' } as never);
     expect(n.getConfig()).toMatchObject({ ntfy_enabled: true, ntfy_token: 'tk_secret' });
     expect(n.getPublicConfig().ntfy_token).toBe('********');
+  });
+});
+
+describe('ntfy — przyciski akcji', () => {
+  const panel = { ntfy_panel_url: 'https://dom.local/', ntfy_action_token: 'sht_tok' };
+
+  it('bez adresu panelu (lub z niepoprawnym) brak przycisków', () => {
+    expect(buildNtfyActions({ ntfy_panel_url: '', ntfy_action_token: 'sht_tok' }, { alarm: true, pinSet: false })).toEqual([]);
+    expect(buildNtfyActions({ ntfy_panel_url: 'dom.local', ntfy_action_token: '' }, { alarm: true, pinSet: false })).toEqual([]);
+  });
+
+  it('„Otwórz panel" zawsze; przy alarmie prosto na kamery, ukośnik na końcu obcięty', () => {
+    const normal = buildNtfyActions(panel, { alarm: false, pinSet: false });
+    expect(normal).toEqual([{ action: 'view', label: 'Otwórz panel', url: 'https://dom.local/', clear: false }]);
+    const alarm = buildNtfyActions({ ...panel, ntfy_action_token: '' }, { alarm: true, pinSet: false });
+    expect(alarm).toEqual([{ action: 'view', label: 'Otwórz panel', url: 'https://dom.local/?tab=cctv', clear: false }]);
+  });
+
+  it('„Wycisz alarm" tylko dla alarmu, z tokenem i bez PIN-u', () => {
+    const full = buildNtfyActions(panel, { alarm: true, pinSet: false });
+    expect(full).toHaveLength(2);
+    expect(full[1]).toEqual({
+      action: 'http',
+      label: 'Wycisz alarm',
+      method: 'POST',
+      url: 'https://dom.local/api/alarm/silence',
+      headers: { Authorization: 'Bearer sht_tok' },
+      body: '{}',
+      clear: true,
+    });
+    // PIN ustawiony → tylko „Otwórz panel" (wyciszenie z PIN-em robi się w panelu)
+    expect(buildNtfyActions(panel, { alarm: true, pinSet: true })).toHaveLength(1);
+    // nie-alarm → bez przycisku sterującego, nawet z tokenem
+    expect(buildNtfyActions(panel, { alarm: false, pinSet: false })).toHaveLength(1);
+  });
+
+  it('sendNtfy dokłada przyciski do treści; token akcji maskowany w konfiguracji publicznej', async () => {
+    const n = notifier();
+    n.updateConfig({ ntfy_enabled: true, ntfy_url: 'https://ntfy.sh', ntfy_topic: 'dom', ntfy_panel_url: 'https://dom.local', ntfy_action_token: 'sht_tok' } as never);
+    expect(n.getPublicConfig().ntfy_action_token).toBe('********');
+    const { calls } = stubFetch();
+    await n.sendNtfy(n.getConfig(), 'Ruch w salonie', 'Alarm', 'critical', { alarm: true });
+    const body = JSON.parse(String(calls[0].init.body)) as { actions: { label: string }[] };
+    expect(body.actions.map((a) => a.label)).toEqual(['Otwórz panel', 'Wycisz alarm']);
   });
 });
 
