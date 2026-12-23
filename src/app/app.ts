@@ -14,6 +14,7 @@ import { CdkDragDrop, CdkDropList, CdkDrag, CdkDragHandle, moveItemInArray } fro
 import { Telemetry } from './services/telemetry';
 import { Rooms } from './services/rooms';
 import { AppRefresh } from './services/app-refresh';
+import { AlarmPush } from './services/alarm-push';
 import { Weather } from './services/weather';
 import { Device, DeviceCategory } from './models/telemetry.models';
 import { DeviceCard } from './components/device-card/device-card';
@@ -121,6 +122,8 @@ export class App {
   constructor() {
     // Ekrany na ścianie same przeładują się po aktualizacji serwera
     inject(AppRefresh).start();
+    // W aplikacji mobilnej: po zalogowaniu skonfiguruj push/alarmy (ntfy) dla usługi w tle
+    inject(AlarmPush).start();
     void this.roomsSvc.load();
     // Konto ograniczone nie zostaje na zakładce, do której nie ma dostępu (np. zapamiętanej z adresu)
     effect(() => {
