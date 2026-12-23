@@ -1200,34 +1200,83 @@
 
   <!-- ZAKŁADKA 3: ANALITYKA (CHART.JS) -->
   @if (activeTab() === 'analytics') {
-    <app-analytics-view />
+    @defer (on immediate) {
+      <app-analytics-view />
+    } @placeholder {
+      <div class="flex items-center justify-center py-24 text-slate-400 gap-3">
+        <mat-icon class="animate-spin">sync</mat-icon>
+        <span class="text-sm">Ładowanie widoku…</span>
+      </div>
+    }
   }
 
   <!-- ZAKŁADKA 4: POGODA IMGW-PIB -->
   @if (activeTab() === 'energy') {
-    <app-energy-monitor-view />
+    @defer (on immediate) {
+      <app-energy-monitor-view />
+    } @placeholder {
+      <div class="flex items-center justify-center py-24 text-slate-400 gap-3">
+        <mat-icon class="animate-spin">sync</mat-icon>
+        <span class="text-sm">Ładowanie widoku…</span>
+      </div>
+    }
   }
 
   @if (activeTab() === 'automations') {
-    <app-automations-view />
+    @defer (on immediate) {
+      <app-automations-view />
+    } @placeholder {
+      <div class="flex items-center justify-center py-24 text-slate-400 gap-3">
+        <mat-icon class="animate-spin">sync</mat-icon>
+        <span class="text-sm">Ładowanie widoku…</span>
+      </div>
+    }
   }
 
   @if (activeTab() === 'cctv') {
-    <app-cctv-view />
+    @defer (on immediate) {
+      <app-cctv-view />
+    } @placeholder {
+      <div class="flex items-center justify-center py-24 text-slate-400 gap-3">
+        <mat-icon class="animate-spin">sync</mat-icon>
+        <span class="text-sm">Ładowanie widoku…</span>
+      </div>
+    }
   }
 
   @if (activeTab() === 'uptime') {
-    <app-uptime-view />
+    @defer (on immediate) {
+      <app-uptime-view />
+    } @placeholder {
+      <div class="flex items-center justify-center py-24 text-slate-400 gap-3">
+        <mat-icon class="animate-spin">sync</mat-icon>
+        <span class="text-sm">Ładowanie widoku…</span>
+      </div>
+    }
   }
 
   @if (activeTab() === 'weather') {
-    <app-weather-view />
+    @defer (on immediate) {
+      <app-weather-view />
+    } @placeholder {
+      <div class="flex items-center justify-center py-24 text-slate-400 gap-3">
+        <mat-icon class="animate-spin">sync</mat-icon>
+        <span class="text-sm">Ładowanie widoku…</span>
+      </div>
+    }
   }
 
   <!-- ZAKŁADKA 5: USTAWIENIA SERWERA (ZBIORCZE) -->
   @if (activeTab() === 'settings') {
     @if (restricted()) {
-      <app-accounts-manager />
+      @defer (on immediate) {
+        <app-accounts-manager />
+      } @placeholder {
+        <div class="flex items-center justify-center py-24 text-slate-400 gap-3">
+          <mat-icon class="animate-spin">sync</mat-icon>
+          <span class="text-sm">Ładowanie widoku…</span>
+        </div>
+      }
     } @else {
     <!-- PASEK STANU USŁUG (Mosquitto + Zigbee2MQTT) -->
     <div class="mb-6 p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs font-mono">
@@ -1296,7 +1345,14 @@
       </div>
     </div>
 
-    <app-server-settings [subTab]="settingsSubTab()" />
+    @defer (on immediate) {
+      <app-server-settings [subTab]="settingsSubTab()" />
+    } @placeholder {
+      <div class="flex items-center justify-center py-24 text-slate-400 gap-3">
+        <mat-icon class="animate-spin">sync</mat-icon>
+        <span class="text-sm">Ładowanie widoku…</span>
+      </div>
+    }
     }
   }
 
