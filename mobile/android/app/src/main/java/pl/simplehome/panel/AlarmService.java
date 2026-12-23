@@ -8,6 +8,8 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
@@ -27,10 +29,12 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Usługa pierwszoplanowa (foreground) nasłuchująca alarmów z ntfy, nawet gdy apka jest zamknięta
@@ -45,6 +49,7 @@ public class AlarmService extends Service {
     private static final String TAG = "AlarmService";
     static final String CH_SERVICE = "simplehome_service";
     static final String CH_ALARM = "simplehome_alarm";
+    static final String CH_INFO = "simplehome_info";
     static final String ACTION_SILENCE = "pl.simplehome.panel.SILENCE";
     private static final int NOTIF_SERVICE = 1001;
     private static final int NOTIF_ALARM = 2002;
@@ -55,6 +60,7 @@ public class AlarmService extends Service {
     private MediaPlayer player;
     private Vibrator vibrator;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final AtomicInteger infoId = new AtomicInteger(3000); // rolujące ID zwykłych powiadomień (3000–3999)
 
     static void start(Context ctx) {
         Intent i = new Intent(ctx, AlarmService.class);
@@ -138,10 +144,71 @@ public class AlarmService extends Service {
         try {
             JSONObject o = new JSONObject(line);
             if (!"message".equals(o.optString("event", ""))) return;
-            if (!hasAlarmTag(o.optJSONArray("tags"))) return; // tylko prawdziwy alarm
-            fireAlarm(o.optString("title", "Alarm"), o.optString("message", ""));
+            String title = o.optString("title", "");
+            String message = o.optString("message", "");
+            if (hasAlarmTag(o.optJSONArray("tags"))) {
+                fireAlarm(title.isEmpty() ? "Alarm" : title, message); // pełny ekran + głośno
+                return;
+            }
+            // Zwykłe powiadomienie (np. zdjęcie z kamery) — pokaż z ewentualną miniaturą.
+            JSONObject att = o.optJSONObject("attachment");
+            String attachUrl = att != null ? att.optString("url", "") : "";
+            showInfoNotification(title.isEmpty() ? "SimpleHome" : title, message, attachUrl);
         } catch (Exception e) {
             Log.w(TAG, "parsowanie: " + e.getMessage());
+        }
+    }
+
+    /** Zwykłe powiadomienie z domu (kamery itp.): nagłówek + treść + miniatura, dotknięcie otwiera panel. */
+    private void showInfoNotification(String title, String message, String attachUrl) {
+        Bitmap pic = (attachUrl != null && !attachUrl.isEmpty()) ? downloadBitmap(attachUrl) : null;
+        Intent open = new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pi = PendingIntent.getActivity(this, 2, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder b = new Notification.Builder(this, CH_INFO)
+                .setContentTitle(title)
+                .setContentText(message)
+                .setSmallIcon(getApplicationInfo().icon)
+                .setContentIntent(pi)
+                .setAutoCancel(true);
+        if (pic != null) {
+            b.setLargeIcon(pic);
+            b.setStyle(new Notification.BigPictureStyle().bigPicture(pic).bigLargeIcon((Bitmap) null));
+        } else if (message.length() > 40) {
+            b.setStyle(new Notification.BigTextStyle().bigText(message));
+        }
+        int id = infoId.incrementAndGet();
+        if (id > 3999) { infoId.set(3000); id = 3000; }
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) nm.notify(id, b.build());
+    }
+
+    /**
+     * Pobiera miniaturę załącznika z ntfy. Host bierzemy z adresu subskrypcji (AlarmPrefs.url) — ten sam
+     * serwer ntfy, ale działa i w LAN, i przez ZeroTier (attachment.url ma na sztywno adres bazowy serwera).
+     */
+    private Bitmap downloadBitmap(String attachUrl) {
+        HttpURLConnection conn = null;
+        try {
+            String path;
+            try { path = new URL(attachUrl).getPath(); } catch (Exception e) { path = attachUrl; }
+            String base = AlarmPrefs.url(this);
+            String full = base.isEmpty() ? attachUrl : base + path;
+            conn = (HttpURLConnection) new URL(full).openConnection();
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(12000);
+            String token = AlarmPrefs.token(this);
+            if (!token.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + token);
+            if (conn.getResponseCode() != 200) return null;
+            try (InputStream in = conn.getInputStream()) {
+                return BitmapFactory.decodeStream(in);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "miniatura: " + e.getMessage());
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
         }
     }
 
@@ -246,6 +313,11 @@ public class AlarmService extends Service {
         alarm.enableVibration(false); // wibrację prowadzi usługa (zapętloną)
         alarm.setSound(null, null);   // dźwięk prowadzi usługa (zapętlony, strumień ALARM)
         nm.createNotificationChannel(alarm);
+
+        NotificationChannel info = new NotificationChannel(CH_INFO, "Powiadomienia z domu", NotificationManager.IMPORTANCE_HIGH);
+        info.setDescription("Zdjęcia z kamer i inne powiadomienia z panelu (bez pełnego ekranu).");
+        info.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+        nm.createNotificationChannel(info);
     }
 
     private void sleep(long ms) {
