@@ -68,16 +68,16 @@
   <p class="lead">Podaj adres panelu. Możesz wpisać dwa — lokalny (gdy jesteś w domu) i przez ZeroTier (spoza domu). Aplikacja przy starcie sama wybierze ten, który odpowiada.</p>
 
   <label for="local">Adres lokalny</label>
-  <input id="local" type="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="np. https://10.0.0.21">
+  <input id="local" type="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="np. https://10.0.0.21:3000">
   <div id="localStatus" class="status"></div>
 
   <label for="zt">Adres przez ZeroTier</label>
-  <input id="zt" type="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="np. https://10.10.8.74">
+  <input id="zt" type="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="np. https://10.10.8.74:3000">
   <div id="ztStatus" class="status"></div>
 
   <button id="check" class="primary" type="button">Sprawdź i połącz</button>
 
-  <p class="hint">Adres musi zgadzać się z certyfikatem panelu (ten sam, pod którym otwierasz panel w przeglądarce). Adresy zapisują się na tym urządzeniu.</p>
+  <p class="hint">Podaj adres z portem panelu (zwykle <b>:3000</b>), np. https://10.0.0.21:3000. Musi zgadzać się z certyfikatem panelu (ten sam, pod którym otwierasz panel w przeglądarce). Adresy zapisują się na tym urządzeniu.</p>
   <div class="ver" id="ver"></div>
 </main>
 
@@ -211,7 +211,7 @@
     const a = getAddrs();
     $('local').value = a.local || '';
     $('zt').value = a.zt || '';
-    $('ver').textContent = 'SimpleHome mobile 0.4.1';
+    $('ver').textContent = 'SimpleHome mobile 0.4.2';
     autoConnect();
   })();
 </script>

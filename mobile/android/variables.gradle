@@ -1,7 +1,10 @@
 ext {
     minSdkVersion = 23
     compileSdkVersion = 35
-    targetSdkVersion = 35
+    // targetSdk 34 celowo: Android 15 (SDK 35) wymusza edge-to-edge i WebView rysuje się
+    // pod paskiem statusu (górny pasek panelu znikał pod zegarem). Apka jest sideload (nie Play),
+    // więc 34 w zupełności wystarcza i pasek statusu wraca jako nieprzezroczysty.
+    targetSdkVersion = 34
     androidxActivityVersion = '1.9.2'
     androidxAppCompatVersion = '1.7.0'
     androidxCoordinatorLayoutVersion = '1.2.0'

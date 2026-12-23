@@ -13,6 +13,11 @@
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>
+        <!-- Pasek statusu i nawigacji w kolorze tła panelu, jasne ikony (ciemne tło). -->
+        <item name="android:statusBarColor">#FF020617</item>
+        <item name="android:navigationBarColor">#FF020617</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
     </style>
 
 
