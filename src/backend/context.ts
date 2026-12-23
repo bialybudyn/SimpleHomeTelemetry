@@ -411,12 +411,13 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     const cam = cctv.cameras().find((c) => c.id === shot.cameraId);
     if (shot.kind === 'motion' && dev?.motion_camera_preset && cam?.ptz) return;
     if (arm.armed() && dev && alarm.activeSensors().some((a) => a.id === dev.ieee_address)) return;
-    const key = shot.sensorIeee || shot.label.replace(/ \(po obrocie\)$/, '');
+    const label = shot.label.replace(/ \(po obrocie\)$/, '');
+    const key = shot.sensorIeee || label;
     const last = sensorPhotoAt.get(key) ?? 0;
     if (shot.at - last < cfg.telegram_sensor_cooldown_sec * 1000) return;
     sensorPhotoAt.set(key, shot.at);
     const time = new Date(shot.at).toLocaleTimeString('pl-PL', { timeZone: 'Europe/Warsaw', hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    void notifier.telegramPhoto(`${shot.label}\n${cam?.name ?? 'kamera'} · ${time}`, shot.jpeg);
+    void notifier.telegramPhoto(`${label}\n${cam?.name ?? 'kamera'} · ${time}`, shot.jpeg);
   };
 
   // Kamera pod nowym adresem IP (DHCP po zaniku prądu): szukanie po zapamiętanym MAC

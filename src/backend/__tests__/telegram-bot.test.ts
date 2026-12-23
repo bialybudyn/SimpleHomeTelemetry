@@ -55,8 +55,8 @@ describe('bot Telegram', () => {
   it('/foto z nazwą (bez polskich znaków i wielkości liter) wysyła jedno zdjęcie', async () => {
     const { bot, calls } = setup();
     await bot.handle({ chat: { id: 42, type: 'private' }, text: '/foto@sht_bot schody' });
-    expect(calls.filter((c) => c.method === 'sendPhoto')).toHaveLength(1);
-    expect((calls.find((c) => c.method === 'sendPhoto')!.body as Record<string, string>)['caption']).toBe('PTZ Schody · 19:30');
+    expect(calls.filter((c) => c.method === 'sendDocument')).toHaveLength(1);
+    expect((calls.find((c) => c.method === 'sendDocument')!.body as Record<string, string>)['caption']).toBe('PTZ Schody · 19:30');
   });
 
   it('obcy czat jest ignorowany, ale zapamiętany do wyboru Chat ID', async () => {
@@ -70,7 +70,7 @@ describe('bot Telegram', () => {
     const { bot, calls } = setup(true);
     const r = await bot.sendCameras(['a', 'b'], 'Ktoś przy bramie');
     expect(r).toBe('zdjęcia na Telegram: 1, nieudane: 1');
-    expect((calls.find((c) => c.method === 'sendPhoto')!.body as Record<string, string>)['caption']).toBe('Ktoś przy bramie\nTaras · 19:30');
+    expect((calls.find((c) => c.method === 'sendDocument')!.body as Record<string, string>)['caption']).toBe('Ktoś przy bramie\nTaras · 19:30');
     expect(String((calls.find((c) => c.method === 'sendMessage')!.body as { text: string }).text)).toContain('PTZ Schody: brak obrazu');
   });
 

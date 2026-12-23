@@ -474,8 +474,9 @@ export class TelegramBot {
     const form = new FormData();
     form.append('chat_id', cfg.telegram_chat_id.trim());
     form.append('caption', caption);
-    form.append('photo', new Blob([new Uint8Array(jpeg)], { type: 'image/jpeg' }), 'kamera.jpg');
-    const res = await this.f(`https://api.telegram.org/bot${cfg.telegram_token}/sendPhoto`, { method: 'POST', body: form, signal: AbortSignal.timeout(30_000) });
+    // Jako dokument: Telegram nie rekompresuje ani nie zmniejsza — pełna jakość zdjęcia z kamery.
+    form.append('document', new Blob([new Uint8Array(jpeg)], { type: 'image/jpeg' }), 'kamera.jpg');
+    const res = await this.f(`https://api.telegram.org/bot${cfg.telegram_token}/sendDocument`, { method: 'POST', body: form, signal: AbortSignal.timeout(30_000) });
     if (!res.ok) throw new Error(telegramError(res.status, await res.text()));
   }
 
@@ -491,7 +492,8 @@ export class TelegramBot {
   private async album(cfg: NotificationConfig, items: { jpeg: Buffer; caption: string }[]): Promise<void> {
     const form = new FormData();
     form.append('chat_id', cfg.telegram_chat_id.trim());
-    form.append('media', JSON.stringify(items.map((it, i) => ({ type: 'photo', media: `attach://p${i}`, caption: it.caption }))));
+    // Dokumenty, nie „photo”: Telegram nie rekompresuje — pełna jakość każdej klatki.
+    form.append('media', JSON.stringify(items.map((it, i) => ({ type: 'document', media: `attach://p${i}`, caption: it.caption }))));
     items.forEach((it, i) => form.append(`p${i}`, new Blob([new Uint8Array(it.jpeg)], { type: 'image/jpeg' }), `kamera${i}.jpg`));
     const res = await this.f(`https://api.telegram.org/bot${cfg.telegram_token}/sendMediaGroup`, { method: 'POST', body: form, signal: AbortSignal.timeout(60_000) });
     if (!res.ok) throw new Error(telegramError(res.status, await res.text()));

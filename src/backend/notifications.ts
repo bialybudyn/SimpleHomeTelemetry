@@ -307,8 +307,9 @@ export class Notifier {
     const form = new FormData();
     form.append('chat_id', cfg.telegram_chat_id.trim());
     form.append('caption', `SimpleHome\n\n${text}`.slice(0, 1024));
-    form.append('photo', new Blob([new Uint8Array(jpeg)], { type: 'image/jpeg' }), 'zdjecie.jpg');
-    const res = await fetch(`https://api.telegram.org/bot${cfg.telegram_token}/sendPhoto`, { method: 'POST', body: form, signal: AbortSignal.timeout(20_000) });
+    // Jako dokument, nie „photo”: Telegram nie rekompresuje i nie zmniejsza pliku — pełna jakość klatki.
+    form.append('document', new Blob([new Uint8Array(jpeg)], { type: 'image/jpeg' }), 'zdjecie.jpg');
+    const res = await fetch(`https://api.telegram.org/bot${cfg.telegram_token}/sendDocument`, { method: 'POST', body: form, signal: AbortSignal.timeout(30_000) });
     if (!res.ok) throw new Error(telegramError(res.status, await res.text()));
   }
 }
