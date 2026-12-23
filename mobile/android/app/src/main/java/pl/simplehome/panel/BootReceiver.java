@@ -16,6 +16,7 @@ public class BootReceiver extends BroadcastReceiver {
             if (AlarmPrefs.configured(context)) {
                 AlarmService.start(context);
             }
+            HotwordService.start(context); // sam sprawdza, czy nasłuch „hej dom" jest włączony
         }
     }
 }

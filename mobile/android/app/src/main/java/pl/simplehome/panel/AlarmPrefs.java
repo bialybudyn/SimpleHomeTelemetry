@@ -21,6 +21,13 @@ final class AlarmPrefs {
     static boolean connWatch(Context ctx) { return prefs(ctx).getBoolean("connWatch", true); }
     static void setConnWatch(Context ctx, boolean on) { prefs(ctx).edit().putBoolean("connWatch", on).apply(); }
 
+    /** Nasłuch słowa-klucza „hej dom" w tle (domyślnie wył. — wymaga świadomej zgody na mikrofon). */
+    static boolean hotword(Context ctx) { return prefs(ctx).getBoolean("hotword", false); }
+    static void setHotword(Context ctx, boolean on) { prefs(ctx).edit().putBoolean("hotword", on).apply(); }
+    /** Adres panelu (base) używany przez nasłuch do WebSocketu /ws/voice. */
+    static String hotwordBase(Context ctx) { return prefs(ctx).getString("hotwordBase", ""); }
+    static void setHotwordBase(Context ctx, String base) { prefs(ctx).edit().putString("hotwordBase", base == null ? "" : base).apply(); }
+
     private static SharedPreferences prefs(Context ctx) {
         return ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }

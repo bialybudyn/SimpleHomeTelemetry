@@ -16,6 +16,7 @@ public class MainActivity extends BridgeActivity {
         // Rejestracja lokalnych wtyczek przed startem mostka Capacitora.
         registerPlugin(AppUpdatePlugin.class);
         registerPlugin(AlarmPushPlugin.class);
+        registerPlugin(HotwordPlugin.class);
         super.onCreate(savedInstanceState);
         requestNotificationsPermission();
     }
@@ -25,6 +26,16 @@ public class MainActivity extends BridgeActivity {
         if (Build.VERSION.SDK_INT >= 33
                 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, 101);
+        }
+    }
+
+    /** Po przyznaniu zgody na mikrofon uruchamiamy nasłuch „hej dom" (jeśli użytkownik go włączył). */
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == HotwordPlugin.REQ_MIC && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED && AlarmPrefs.hotword(this)) {
+            HotwordService.start(this);
         }
     }
 
