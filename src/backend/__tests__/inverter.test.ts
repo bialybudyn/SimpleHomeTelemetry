@@ -221,6 +221,29 @@ describe('falownik: usługa (odczyt, wyszukiwanie, sterowanie, historia)', () =>
     ]);
   });
 
+  it('alarmuje o nieprawidłowej pracy (stan Błąd) raz na epizod i o powrocie do normy', async () => {
+    const regs = sampleRegisters();
+    regs.set(500, 4); // 4 = Błąd
+    const logger = await fakeLogger(regs);
+    server = logger.server;
+    b = createBackend(':memory:');
+    b.inverter.updateConfig({ host: '127.0.0.1', port: logger.port, logger_serial: String(LOGGER_SN) });
+
+    await b.inverter.poll();
+    const faults = () => b.notifier.list().filter((n) => n.type === 'inverter_fault');
+    expect(faults()).toHaveLength(1);
+    expect(faults()[0].level).toBe('critical');
+
+    // kolejny odczyt nadal w stanie Błąd nie dubluje powiadomienia
+    await b.inverter.poll();
+    expect(faults()).toHaveLength(1);
+
+    // powrót do normalnej pracy → powiadomienie o powrocie
+    regs.set(500, 2); // 2 = Praca
+    await b.inverter.poll();
+    expect(b.notifier.list().filter((n) => n.type === 'inverter_recovered')).toHaveLength(1);
+  });
+
   it('znajduje logger pod nowym adresem po zmianie IP', async () => {
     const logger = await fakeLogger(sampleRegisters());
     server = logger.server;

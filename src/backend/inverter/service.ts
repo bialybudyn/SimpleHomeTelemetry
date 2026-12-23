@@ -63,6 +63,7 @@ export class InverterService {
   private lastDiscovery = 0;
   private offlineSince: number | null = null;
   private offlineAlerted = false;
+  private faultAlerted = false;
 
   live: InverterLive | null = null;
   settings: InverterSettings | null = null;
@@ -178,6 +179,7 @@ export class InverterService {
       this.status.last_ok = new Date(now).toISOString();
       this.status.last_error = null;
       this.onRecovered();
+      if (this.live) this.checkFault(this.live);
     } catch (err) {
       this.fails++;
       this.status.connected = false;
@@ -294,6 +296,26 @@ export class InverterService {
     }
     this.offlineSince = null;
     this.offlineAlerted = false;
+  }
+
+  /**
+   * Nieprawidłowa praca falownika MIMO łączności: stan 3 (Alarm) lub 4 (Błąd) z rejestru statusu.
+   * Jedno powiadomienie na epizod (flaga), a po powrocie do stanu normalnego (Czuwanie/Autotest/Praca) — info o powrocie.
+   */
+  private checkFault(live: InverterLive): void {
+    const fault = live.status === 3 || live.status === 4; // 0 Czuwanie, 1 Autotest, 2 Praca, 3 Alarm, 4 Błąd
+    if (fault && !this.faultAlerted) {
+      this.faultAlerted = true;
+      this.notifier.system(
+        'inverter_fault',
+        live.status === 4 ? 'critical' : 'warning',
+        `Falownik: ${live.status_label}`,
+        `Falownik zgłasza stan „${live.status_label}". PV ${Math.round(live.pv_power)} W, bateria ${live.battery_soc}%, sieć ${Math.round(live.grid_power)} W. Sprawdź instalację.`,
+      );
+    } else if (!fault && this.faultAlerted) {
+      this.faultAlerted = false;
+      this.notifier.system('inverter_recovered', 'info', 'Falownik: praca wróciła do normy', `Falownik znów pracuje normalnie (${live.status_label}).`);
+    }
   }
 
   private syncStatus(): void {
