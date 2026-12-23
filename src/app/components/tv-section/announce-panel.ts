@@ -5,7 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import { Icon } from '../../utils/icon';
 import type { AnnounceInfo, AnnounceSettings } from '../../models/announce.models';
 import { StormSettingsPanel } from '../weather-view/storm-settings';
-import { Hint } from '../../utils/hint';
+import { HelpIcon } from '../help-icon/help-icon';
 
 /**
  * Komunikaty głosowe na telewizorach z Chromecastem: wpisz tekst → odsłuchaj w przeglądarce
@@ -14,7 +14,7 @@ import { Hint } from '../../utils/hint';
 @Component({
   selector: 'app-announce-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Hint, Icon, StormSettingsPanel],
+  imports: [Icon, HelpIcon, StormSettingsPanel],
   template: `
     <details class="mt-5 rounded-2xl border border-violet-900/40 bg-slate-900/40 p-4 text-sm" (toggle)="onToggle($any($event.target).open)">
       <summary class="cursor-pointer flex items-center gap-2 font-bold text-white text-sm">
@@ -43,7 +43,7 @@ import { Hint } from '../../utils/hint';
               </button>
             </div>
           </div>
-          <p appHint class="text-[11px] text-slate-500">Telewizor przerywa to, co gra, pokazuje treść na ekranie i czyta ją, a potem zamyka odtwarzacz. Wyłączony telewizor panel najpierw budzi (Wake-on-LAN).</p>
+          <app-help-icon topic="tv" />
 
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
             <div class="space-y-1.5">

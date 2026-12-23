@@ -12,7 +12,7 @@ import type {
   RecordingTimeline,
   RecordingUsage,
 } from '../../models/cctv-recording.models';
-import { Hint } from '../../utils/hint';
+import { HelpIcon } from '../help-icon/help-icon';
 
 type Mode = 'off' | 'continuous' | 'events';
 
@@ -58,7 +58,7 @@ interface Ev extends Omit<RecordingEvent, 'at'> {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-recordings-panel',
-  imports: [Hint, Icon, ScheduleEditor],
+  imports: [Icon, HelpIcon, ScheduleEditor],
   template: `
     <div class="fixed inset-0 z-[70] bg-black/80 flex items-center justify-center p-2 sm:p-3" (click)="closed.emit()" (pointerdown)="$event.stopPropagation()">
       <div class="w-full max-w-4xl max-h-[96vh] overflow-hidden flex flex-col rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl text-slate-200" (click)="$event.stopPropagation()">
@@ -94,7 +94,7 @@ interface Ev extends Omit<RecordingEvent, 'at'> {
               </summary>
               <div class="mt-2">
                 <app-schedule-editor [value]="sched()" [sun]="sun()" [state]="scheduleState()" verb="nagrywa" [disabled]="busy()" (changed)="setSchedule($event)" />
-                <p appHint class="mt-1.5 text-[11px] text-slate-500">Poza harmonogramem kamera nie nagrywa i nic nie trafia na dysk. Podgląd na żywo działa zawsze.</p>
+                <app-help-icon topic="cctv" />
               </div>
             </details>
           }
@@ -212,7 +212,7 @@ interface Ev extends Omit<RecordingEvent, 'at'> {
                     <span class="flex items-center gap-1 mt-1"><input type="number" min="0" max="600" [value]="form().eventPadSec" (input)="setForm({ eventPadSec: +$any($event.target).value })" class="w-24 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-white" /> s</span>
                   </label>
                 </div>
-                <p appHint class="text-[11px] text-slate-500">Gdy nagrania przekroczą limit miejsca albo wiek, najstarsze minuty są usuwane automatycznie (co 5 minut). Alarmy i zdarzenia na osi czasu znikają razem z nimi.</p>
+                
                 <div class="flex items-center gap-2">
                   <button (click)="saveSettings()" [disabled]="busy()" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white cursor-pointer disabled:opacity-50">Zapisz rotację</button>
                   @for (c of u.cameras; track c.id) {

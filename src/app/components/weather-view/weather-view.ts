@@ -28,11 +28,11 @@ import { CollapsibleSection } from '../collapsible-section/collapsible-section';
 import { WeatherExtras } from './weather-extras';
 
 import { HomeAlerts } from './home-alerts';
-import { Hint } from '../../utils/hint';
+import { HelpIcon } from '../help-icon/help-icon';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-weather-view',
-  imports: [Hint, Icon, CollapsibleSection, WeatherExtras, HomeAlerts],
+  imports: [Icon, HelpIcon, CollapsibleSection, WeatherExtras, HomeAlerts],
   template: `
     <div class="flex flex-col gap-6">
 
@@ -49,10 +49,7 @@ import { Hint } from '../../utils/hint';
           <mat-icon class="text-sm !w-4 !h-4 text-cyan-400" [class.animate-spin]="weather.isLoadingLocations() || weather.isLoadingDetails()">refresh</mat-icon>
           <span class="hidden sm:inline">Odśwież dane</span>
         </button>
-        <p appHint class="text-xs text-slate-400 max-w-3xl leading-relaxed">
-          Oficjalne dane IMGW-PIB dla ponad 850 miast i stacji pomiarowych: pomiary synoptyczne i meteorologiczne, stan rzek,
-          ostrzeżenia, prognoza modelu COSMO, radar opadów i normy klimatyczne — zestawione z czujnikami Twojego domu.
-        </p>
+        <app-help-icon topic="weather" />
       </app-collapsible-section>
 
       <!-- 1b. OSTRZEŻENIA IMGW DLA POWIATU DOMU -->

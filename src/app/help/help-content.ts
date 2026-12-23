@@ -34,6 +34,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
       'W aplikacji na telefon włącz „Nasłuch „hej dom" w tle": zakładka „Głos" (mikrofon) → „Otwórz ustawienia aplikacji". Powiedz „hej dom", a po sygnale wydaj polecenie — np. „włącz światło w salonie".',
       'Rozpoznawaniem mowy zajmuje się serwer w domu (offline), telefon tylko przesyła dźwięk. Działa też, gdy aplikacja jest w tle. Wymaga zgody na mikrofon i zużywa trochę baterii.',
       'W panelu w przeglądarce sterowanie głosem działa przyciskiem mikrofonu i tym samym słowem „hej dom".',
+      'Głosem nie przełączysz przekaźników na szynie DIN ani pieca (poza „boost"). Gdy dwie kamery usłyszą to samo polecenie, wykonujemy je tylko raz.',
     ],
   },
   notifications: {
@@ -60,6 +61,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     body: [
       'Zakładka Dostępność pilnuje, czy ważne urządzenia i usługi w sieci odpowiadają.',
       'Dla każdego monitora możesz włączyć „Powiadamiaj" — dostaniesz powiadomienie, gdy coś przestanie odpowiadać i gdy wróci.',
+      'Powiadomienia idą tymi samymi kanałami co reszta panelu (lista, push, e-mail, Telegram). Przy braku internetu e-mail i Telegram przychodzą po powrocie łącza — z długością przerwy.',
     ],
   },
   inverter: {
@@ -68,6 +70,8 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     body: [
       'Panel pokazuje na żywo produkcję z paneli, stan baterii oraz pobór i oddawanie do sieci.',
       'Dostaniesz powiadomienie, gdy falownik przestanie odpowiadać, a także gdy zgłosi nieprawidłową pracę (stan Alarm lub Błąd) mimo łączności.',
+      'Sterowanie falownikiem zapisuje zmienione pola wprost do rejestrów (Modbus, bez hasła) i odczytuje je z powrotem do dziennika. Ustawienia baterii są tylko do odczytu.',
+      'Logger ma adres z DHCP; gdy przestanie odpowiadać, panel sam odnajduje go w sieci po numerze seryjnym. Wygodna jest rezerwacja adresu na routerze.',
     ],
   },
   app: {

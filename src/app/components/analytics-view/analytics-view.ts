@@ -19,6 +19,7 @@ import { forkJoin, of } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import { formatEuropeanDateTime, formatChartTimeLabel } from '../../utils/date-format';
 import { Hint } from '../../utils/hint';
+import { HelpIcon } from '../help-icon/help-icon';
 
 export interface DeviceHistoryData {
   device: Device;
@@ -44,7 +45,7 @@ const SELECTION_KEY = 'analytics.selectedSensors';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-analytics-view',
-  imports: [Hint, Icon],
+  imports: [Hint, Icon, HelpIcon],
   template: `
     <div class="space-y-6">
       <!-- Pasek nagłówka sekcji analityki -->
@@ -57,13 +58,7 @@ const SELECTION_KEY = 'analytics.selectedSensors';
           <h2 class="text-xl font-bold text-white tracking-tight">
             {{ hasBinarySensors() ? 'Chronologiczny dziennik zdarzeń sensorów (detekcja, otwarcie, zalanie)' : 'Wielozakresowa analityka trendów środowiskowych' }}
           </h2>
-          <p appHint class="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-            @if (hasBinarySensors()) {
-              Zunifikowany, chronologiczny rejestr zdarzeń z wielu wybranych czujników (ruch, kontaktrony, zalanie) z precyzyjnym timestampem. Brak syntetycznych danych.
-            } @else {
-              Przebiegi parametrów z bazy SQLite z automatyczną agregacją dla długich okresów (6h, 24h, 7 dni, 30 dni, 90 dni, 360 dni, 720 dni). Możesz porównywać wiele czujników na jednym wykresie.
-            }
-          </p>
+          <app-help-icon topic="analytics" />
         </div>
 
         <div class="flex items-center gap-2">

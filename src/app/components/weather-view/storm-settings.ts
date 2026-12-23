@@ -4,7 +4,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { Icon } from '../../utils/icon';
 import { STORM_RADII, type StormSettings, type StormStatus } from '../../models/storm.models';
-import { Hint } from '../../utils/hint';
+import { HelpIcon } from '../help-icon/help-icon';
 
 /**
  * Alarm burzowy: wyładowania PERUN w promieniu od domu → jeden alarm na burzę (TV, powiadomienie).
@@ -13,7 +13,7 @@ import { Hint } from '../../utils/hint';
 @Component({
   selector: 'app-storm-settings',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Hint, Icon],
+  imports: [Icon, HelpIcon],
   template: `
     @if (st(); as s) {
       <div class="space-y-2 text-xs">
@@ -57,7 +57,7 @@ import { Hint } from '../../utils/hint';
               <mat-icon class="text-sm !w-4 !h-4">my_location</mat-icon>Ustaw z tego urządzenia
             </button>
           </div>
-          <p appHint class="text-[11px] text-slate-500">Dane: system wykrywania wyładowań PERUN (IMGW-PIB), co 5 min, opóźnienie ok. 5 min. Alarm jest jeden na burzę — kolejne wyładowania nic nie mówią; następna burza wywoła alarm po godzinie bez wyładowań w promieniu. W ciszy nocnej telewizor milczy, powiadomienie przychodzi.</p>
+          <app-help-icon topic="weather" />
         }
         @if (msg()) { <p class="text-[11px]" [class]="msgErr() ? 'text-rose-300' : 'text-emerald-300'">{{ msg() }}</p> }
       </div>

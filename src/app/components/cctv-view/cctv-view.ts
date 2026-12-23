@@ -27,6 +27,7 @@ import { ScheduleEditor } from './schedule-editor';
 import { CameraAudio } from './camera-audio';
 import type { CameraSchedule, ScheduleState, SunInfo } from '../../models/cctv-schedule.models';
 import { Hint } from '../../utils/hint';
+import { HelpIcon } from '../help-icon/help-icon';
 
 interface Draft {
   id: string | null;
@@ -71,7 +72,7 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-cctv-view',
-  imports: [Hint, Icon, CctvStreamCanvas, PtzPad, SonoffPanel, VendorPanel, RecordingsPanel, ScheduleEditor, CameraAudio, SnapshotGallery],
+  imports: [Hint, Icon, HelpIcon, CctvStreamCanvas, PtzPad, SonoffPanel, VendorPanel, RecordingsPanel, ScheduleEditor, CameraAudio, SnapshotGallery],
   providers: [CctvPlayers],
   template: `
     <div class="space-y-4">
@@ -82,7 +83,7 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
             <span>RTSP · podgląd na żywo</span>
           </div>
           <h2 class="text-xl font-bold text-white tracking-tight">Kamery CCTV</h2>
-          <p appHint class="text-xs text-slate-400 mt-1">Podgląd idzie z serwera do przeglądarki tylko wtedy, gdy ktoś ogląda. Nagrania (wg ustawień kamery) i zdjęcia ze zdarzeń z 48 h trzyma serwer.</p>
+          <app-help-icon topic="cctv" />
         </div>
         <div class="flex items-center gap-2">
           <span class="text-xs font-mono px-2 py-1 rounded-lg border"

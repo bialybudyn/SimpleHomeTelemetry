@@ -16,7 +16,7 @@ import { Icon } from '../../utils/icon';
 import * as d3 from 'd3';
 import { Telemetry } from '../../services/telemetry';
 import { Device, DeviceCategory } from '../../models/telemetry.models';
-import { Hint } from '../../utils/hint';
+import { HelpIcon } from '../help-icon/help-icon';
 
 interface TopologyNode extends d3.SimulationNodeDatum {
   id: string;
@@ -53,7 +53,7 @@ const COLLAPSE_KEY = 'topologyGraphCollapsed';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-topology-graph',
-  imports: [Hint, Icon],
+  imports: [Icon, HelpIcon],
   template: `
     <div class="rounded-2xl bg-slate-900/90 border border-slate-800 space-y-4 relative overflow-hidden shadow-2xl" [class]="collapsed() ? 'p-4 md:px-6' : 'p-6'">
       <!-- Nagłówek Sekcji Topologii -->
@@ -70,9 +70,7 @@ const COLLAPSE_KEY = 'topologyGraphCollapsed';
             <mat-icon class="text-slate-400 group-hover:text-white transition-transform" [class.rotate-180]="!collapsed()">expand_more</mat-icon>
           </h3>
           @if (!collapsed()) {
-            <p appHint class="text-xs text-slate-400">
-              Centralny punkt: <strong class="text-cyan-300 font-mono">koordynator Zigbee</strong> • Podział na strefę Zigbee 3.0 oraz Wi-Fi LAN • Linie nie pokazują rzeczywistych tras w sieci mesh, tylko przynależność do koordynatora
-            </p>
+            <app-help-icon topic="topology" />
           }
         </button>
 

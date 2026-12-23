@@ -21,6 +21,7 @@ import {
   type UptimeSettings,
 } from '../../models/uptime.models';
 import { Hint } from '../../utils/hint';
+import { HelpIcon } from '../help-icon/help-icon';
 
 const W = 600;
 const H = 120;
@@ -29,7 +30,7 @@ const H = 120;
 @Component({
   selector: 'app-uptime-view',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Hint, Icon],
+  imports: [Hint, Icon, HelpIcon],
   template: `
     <div class="space-y-4">
       <!-- Nagłówek -->
@@ -90,7 +91,7 @@ const H = 120;
                 <input type="number" min="1" max="365" class="w-16 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700" [value]="s.retentionDays" (change)="setS('retentionDays', +$any($event.target).value)" /> dni</label>
             </div>
           </div>
-          <p appHint class="text-[11px] text-slate-500">Powiadomienia idą tymi samymi kanałami co reszta panelu (lista powiadomień, push, e-mail i Telegram z Ustawień serwera). Przy braku internetu e-mail i Telegram nie dojdą od razu — po powrocie łącza przychodzi podsumowanie z długością przerwy.</p>
+          <app-help-icon topic="uptime" />
           <div class="flex gap-2">
             <button (click)="saveSettings()" [disabled]="busy()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold disabled:opacity-50 cursor-pointer">Zapisz</button>
             <button (click)="showSettings.set(false)" class="px-3 py-1.5 rounded-lg border border-slate-700 text-slate-300 text-sm cursor-pointer">Zamknij</button>

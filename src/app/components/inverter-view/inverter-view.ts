@@ -26,6 +26,7 @@ import type {
   TouSlot,
 } from '../../models/inverter.models';
 import { Hint } from '../../utils/hint';
+import { HelpIcon } from '../help-icon/help-icon';
 
 interface InverterState {
   status: InverterStatus;
@@ -68,7 +69,7 @@ const COLORS = {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-inverter-view',
-  imports: [Hint, Icon],
+  imports: [Hint, Icon, HelpIcon],
   template: `
     <div class="space-y-6">
       <!-- Nagłówek -->
@@ -257,10 +258,7 @@ const COLORS = {
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div class="text-sm font-semibold text-white flex items-center gap-2"><mat-icon class="text-sm !w-4 !h-4 text-amber-400">tune</mat-icon> Sterowanie falownikiem</div>
-                <p appHint class="text-[11px] text-slate-400 mt-1 max-w-2xl">
-                  Zmiany trafiają bezpośrednio do rejestrów falownika (Modbus, bez hasła). Panel zapisuje tylko zmienione pola, w dozwolonych zakresach,
-                  a potem odczytuje je z powrotem i zapisuje w dzienniku zdarzeń. Ustawienia baterii (napięcia, typ, progi wyłączenia) są tylko do odczytu.
-                </p>
+                <app-help-icon topic="inverter" />
               </div>
               <button type="button" (click)="toggleControl()"
                 class="px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer"
@@ -369,10 +367,7 @@ const COLORS = {
         <!-- Połączenie -->
         <div class="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
           <div class="text-sm font-semibold text-white flex items-center gap-2"><mat-icon class="text-sm !w-4 !h-4 text-slate-400">settings_ethernet</mat-icon> Połączenie z loggerem</div>
-          <p appHint class="text-[11px] text-slate-400">
-            Logger dostaje adres z DHCP. Gdy przestanie odpowiadać, panel sam przeszukuje podsieć (port {{ s.config.port }}) i rozpoznaje go po numerze seryjnym —
-            adres poniżej zaktualizuje się automatycznie. Rezerwacja DHCP na routerze i tak jest wygodniejsza.
-          </p>
+          <app-help-icon topic="inverter" />
           <div class="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
             <label class="space-y-1"><span class="text-slate-400 block">Adres IP (ostatni znany)</span>
               <input #cfgHost [value]="s.config.host" placeholder="szukaj automatycznie" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white" /></label>
