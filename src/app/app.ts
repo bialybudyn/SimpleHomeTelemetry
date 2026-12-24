@@ -31,6 +31,7 @@ import { WeatherWidget } from './components/weather-widget/weather-widget';
 import { VoiceControl } from './components/voice-control/voice-control';
 import { HeatingTiles } from './components/heating-modal/heating-tiles';
 import { ArmToggle } from './components/arm-toggle/arm-toggle';
+import { PresenceCard } from './components/presence-card/presence-card';
 import { AlarmOverlay } from './components/arm-toggle/alarm-overlay';
 import { DeviceSearch, normalizeSearch } from './services/device-search';
 import { DeviceConfigModal } from './components/device-config-modal/device-config-modal';
@@ -86,6 +87,7 @@ interface DashGroup {
     EnergyMonitorView,
     CctvView,
     WeatherWidget,
+    PresenceCard,
     HeatingTiles,
     ArmToggle,
     AlarmOverlay,

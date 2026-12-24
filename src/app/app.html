@@ -622,6 +622,9 @@
       <app-arm-toggle class="block mb-6" />
     }
 
+    <!-- OBECNOŚĆ: kto jest w domu (widoczne, gdy skonfigurowano podsieć domową) -->
+    <app-presence-card class="block mb-6 empty:hidden" />
+
     <!-- WIDŻET POGODY IMGW DLA WYBRANEJ ULUBIONEJ LOKALIZACJI -->
     @if (can('weather')) {
       <div class="mb-6">

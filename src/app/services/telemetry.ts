@@ -1,5 +1,6 @@
 import { Injectable, signal, computed, inject, PLATFORM_ID, DestroyRef } from '@angular/core';
 import type { AlarmConfig, AlarmPhoto, AlarmStatus, ArmState } from '../models/arm.models';
+import type { PresenceSnapshot } from '../models/presence.models';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
@@ -172,6 +173,9 @@ export class Telemetry {
   /** Zdjęcia z kamer przy uzbrojonym domu z tej sesji panelu (najnowsze pierwsze). */
   readonly alarmPhotos = signal<AlarmPhoto[]>([]);
 
+  /** Obecność domowników (geofencing): kto jest w domu. */
+  readonly presence = signal<PresenceSnapshot | null>(null);
+
   fetchArmState(): void {
     this.http.get<{ arm: ArmState; status: AlarmStatus; config: AlarmConfig }>('/api/alarm/status').subscribe({
       next: (r) => {
@@ -179,6 +183,14 @@ export class Telemetry {
         this.alarmStatus.set(r.status);
         this.alarmConfig.set(r.config);
       },
+      error: () => undefined,
+    });
+  }
+
+  /** Obecność domowników (geofencing) — kto jest w domu. */
+  fetchPresence(): void {
+    this.http.get<PresenceSnapshot>('/api/presence').subscribe({
+      next: (s) => this.presence.set(s),
       error: () => undefined,
     });
   }
@@ -287,6 +299,7 @@ export class Telemetry {
     this.fetchMqttStatus();
     this.fetchNotifications();
     this.fetchArmState();
+    this.fetchPresence();
     this.initRealtime();
 
     // Stan na żywo przychodzi przez WebSocket; okresowo odświeżamy tylko status systemu
@@ -700,6 +713,7 @@ export class Telemetry {
       this.connectionStatus.set('connected');
       // Po ponownym połączeniu dociągamy stan, który mógł się zmienić w trakcie przerwy
       this.fetchDevices();
+      this.fetchPresence();
     };
     this.ws.onmessage = (evt) => {
       try {
@@ -843,6 +857,10 @@ export class Telemetry {
       case 'data_reset':
         this.notifications.set([]);
         this.batteryAlertToast.set(null);
+        break;
+      case 'presence':
+        // pojedyncza zmiana obecności (ktoś wszedł/wyszedł) — odśwież pełny stan „kto w domu”
+        this.fetchPresence();
         break;
     }
   }
