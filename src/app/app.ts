@@ -131,6 +131,8 @@ export class App {
   readonly calendar = inject(Calendar);
   /** Popup czatu otwierany okrągłym przyciskiem obok mikrofonu. */
   readonly chatOpen = signal<boolean>(false);
+  /** Zakładka, do której wracamy po „Pomniejsz do okna" z pełnoekranowego czatu. */
+  readonly chatReturnTab = signal<'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations' | 'uptime' | 'chat'>('dashboard');
 
   constructor() {
     // Skorupa aplikacji przekazuje swój adres w ?apphome — zapamiętujemy, by wrócić do ustawień aplikacji (nasłuch „hej dom" w tle).

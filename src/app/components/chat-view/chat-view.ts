@@ -21,14 +21,15 @@ import type { ChatMessage, ChatThread } from '../../models/chat.models';
         <p class="text-sm">Czat rodzinny wymaga zalogowanego konta.</p>
       </div>
     } @else {
-      <div class="flex flex-col md:flex-row gap-3 h-full min-h-0">
+      <div class="@container/chat h-full min-h-0">
+      <div class="flex flex-col @2xl:flex-row gap-3 h-full min-h-0">
         <!-- Lista rozmów -->
-        <div class="md:w-64 shrink-0 flex md:flex-col gap-2 overflow-x-auto md:overflow-y-auto pb-1 md:pb-0 md:pr-1">
+        <div class="@2xl:w-64 shrink-0 flex @2xl:flex-col gap-2 overflow-x-auto @2xl:overflow-y-auto pb-1 @2xl:pb-0 @2xl:pr-1">
           @for (t of threads(); track t.thread) {
             <button
               type="button"
               (click)="open(t.thread)"
-              class="shrink-0 md:w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-left transition-colors cursor-pointer"
+              class="shrink-0 @2xl:w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-left transition-colors cursor-pointer"
               [class.bg-slate-800]="selected() === t.thread"
               [class.border-slate-600]="selected() === t.thread"
               [class.border-transparent]="selected() !== t.thread"
@@ -42,7 +43,7 @@ import type { ChatMessage, ChatThread } from '../../models/chat.models';
               >
                 <mat-icon class="text-base !w-[18px] !h-[18px] text-white">{{ t.kind === 'group' ? 'groups' : 'person' }}</mat-icon>
               </span>
-              <span class="min-w-0 flex-1 hidden md:block">
+              <span class="min-w-0 flex-1 hidden @2xl:block">
                 <span class="flex items-center gap-1">
                   <span class="font-semibold text-sm text-slate-100 truncate">{{ t.title }}</span>
                   @if (t.unread > 0) {
@@ -51,8 +52,8 @@ import type { ChatMessage, ChatThread } from '../../models/chat.models';
                 </span>
                 <span class="block text-[11px] text-slate-400 truncate">{{ t.lastBody ? (t.lastFromName + ': ' + t.lastBody) : 'Brak wiadomości' }}</span>
               </span>
-              <!-- wąski ekran: tylko tytuł + odznaka -->
-              <span class="md:hidden flex items-center gap-1 pr-1">
+              <!-- wąski kontener: tylko tytuł + odznaka -->
+              <span class="@2xl:hidden flex items-center gap-1 pr-1">
                 <span class="font-semibold text-sm text-slate-100 whitespace-nowrap">{{ t.title }}</span>
                 @if (t.unread > 0) {
                   <span class="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">{{ t.unread }}</span>
@@ -116,6 +117,7 @@ import type { ChatMessage, ChatThread } from '../../models/chat.models';
             </button>
           </div>
         </div>
+      </div>
       </div>
     }
   `,
