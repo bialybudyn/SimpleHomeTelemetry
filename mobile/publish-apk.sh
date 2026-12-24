@@ -23,6 +23,7 @@ VCODE=$(sed -nE 's/.*versionCode ([0-9]+).*/\1/p' android/app/build.gradle)
 
 sudo mkdir -p "$DIST"
 sudo cp "$APK" "$DIST/simplehome.apk"
-printf '{"versionCode":%s,"versionName":"%s","notes":"%s"}\n' "$VCODE" "$VNAME" "${NOTES:-}" | sudo tee "$DIST/latest.json" >/dev/null
+# NOTES może zawierać cudzysłowy/ukośniki — kodujemy przez JSON.stringify, inaczej psujemy latest.json.
+node -e 'const [vc,vn,notes]=process.argv.slice(1);process.stdout.write(JSON.stringify({versionCode:Number(vc),versionName:vn,notes})+"\n")' "$VCODE" "$VNAME" "${NOTES:-}" | sudo tee "$DIST/latest.json" >/dev/null
 sudo chmod -R a+rX "$DIST"
 echo "Opublikowano $VNAME (code $VCODE) -> $DIST/simplehome.apk"
