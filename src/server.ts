@@ -28,6 +28,7 @@ import { appUpdateRouter } from './backend/routes/app-update';
 import { voiceRouter } from './backend/routes/voice';
 import { uptimeRouter } from './backend/routes/uptime';
 import { presenceRouter } from './backend/routes/presence';
+import { chatRouter } from './backend/routes/chat';
 
 const browserDistFolder = join(import.meta.dirname, '../browser');
 
@@ -90,6 +91,7 @@ if (backend) {
   app.use(voiceRouter(backend));
   app.use(uptimeRouter(backend));
   app.use(presenceRouter(backend));
+  app.use(chatRouter(backend));
 }
 app.use('/api', (_req, res) => {
   res.status(404).json({ detail: 'Nieznany endpoint API.' });
