@@ -20,6 +20,8 @@ import { CctvCameras } from '../../services/cctv-cameras';
 import { ConfirmDialog } from '../../services/confirm-dialog';
 import { flattenExposes } from '../../../backend/state-mapper';
 import { ZigbeeSettings } from '../zigbee-settings/zigbee-settings';
+import { ScheduleEditor } from '../cctv-view/schedule-editor';
+import type { CameraSchedule } from '../../models/cctv-schedule.models';
 import {
   ComfortLevel,
   DISPLAY_TH_SENSOR_SETTINGS,
@@ -32,7 +34,7 @@ import {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-device-card',
-  imports: [Icon, ZigbeeSettings, SensorFeedPicker],
+  imports: [Icon, ZigbeeSettings, SensorFeedPicker, ScheduleEditor],
   template: `
     <div
       tabindex="0"
@@ -1585,6 +1587,14 @@ import {
             <div class="text-[10px] text-slate-500 leading-snug">{{ alarmHint() }}</div>
           }
 
+          <!-- Harmonogram alarmu ruchu/otwarcia: kiedy czujnik ma alarmować, niezależnie od uzbrojenia -->
+          @if ((category() === 'occupancy' && device().motion_alarm_enabled) || (category() === 'contact' && device().contact_alarm_enabled)) {
+            <div class="pt-1.5 space-y-1 border-t border-slate-800/40">
+              <div class="text-[10px] text-slate-500 leading-snug">Harmonogram — kiedy ten czujnik ma alarmować (niezależnie od uzbrojenia domu). Poza oknem: bez alarmu.</div>
+              <app-schedule-editor [value]="device().alarm_schedule" [state]="device().alarm_state ?? undefined" verb="czuwa" (changed)="setAlarmSchedule($event)" />
+            </div>
+          }
+
           <!-- Dodatkowe progi dla alarmu temperatury -->
           @if ((category() === 'sensor' || category() === 'climate') && device().temp_alarm_enabled) {
             <div class="grid grid-cols-2 gap-2 text-[10px] font-mono pt-1.5">
@@ -1914,6 +1924,11 @@ export class DeviceCard {
       device: this.device(),
       command: { [feature]: !currentVal },
     });
+  }
+
+  /** Harmonogram alarmu czujnika ruchu/otwarcia: null = całą dobę. */
+  setAlarmSchedule(schedule: CameraSchedule | null): void {
+    this.commandRequested.emit({ device: this.device(), command: { alarm_schedule: schedule } });
   }
 
   readonly daysOfWeek = [

@@ -6,6 +6,7 @@ import { applyFlatFields, numericSamples } from './state-mapper';
 import { effectiveDpMap, fanCapabilities } from './drivers/tuya-protocol';
 import type { Device, DeviceAuditLog, DeviceDriver } from '../app/models/telemetry.models';
 import { BUTTON_CLICK_CODES } from '../app/models/telemetry.models';
+import { scheduleActive, scheduleState, scheduleLocation } from './cctv/schedule';
 
 export interface CommandResult {
   success: boolean;
@@ -37,6 +38,8 @@ const SECRET_FIELDS = ['local_key', 'sonoff_api_key', 'tv_client_key', 'tv_auth_
 export const PANEL_SETTING_KEYS = [
   'temp_alarm_enabled', 'temp_alarm_min', 'temp_alarm_max',
   'motion_alarm_enabled', 'contact_alarm_enabled', 'water_alarm_enabled',
+  // Harmonogram alarmu czujnika ruchu/otwarcia: kiedy wolno alarmować (niezależnie od uzbrojenia)
+  'alarm_schedule',
   // Kamera CCTV pokazywana w okienku na Pulpicie, gdy czujnik wykryje ruch
   'motion_camera_id',
   // Pozycja kamery obrotowej, na którą czujnik ją obraca (zawsze / przy uzbrojonym domu) i powrót
@@ -327,6 +330,7 @@ export class DeviceRegistry {
     for (const f of SECRET_FIELDS) delete copy[f];
     copy.connection_status = this.isOnline(dev) ? (dev.connection_status ?? 'online') : 'offline';
     if (dev.driver === 'tuya') copy.fan_caps = fanCapabilities(effectiveDpMap(dev)) ?? null;
+    copy.alarm_state = dev.alarm_schedule ? scheduleState(dev.alarm_schedule, new Date(), scheduleLocation(this.db)) : null;
     return copy;
   }
 
@@ -394,10 +398,13 @@ export class DeviceRegistry {
       if (temp < min) this.notifier.alarm(dev, 'temp_low', `Zbyt niska temperatura: ${temp.toFixed(1)}°C (min ${min}°C)`);
       else if (temp > max) this.notifier.alarm(dev, 'temp_high', `Zbyt wysoka temperatura: ${temp.toFixed(1)}°C (max ${max}°C)`);
     }
-    if (dev.motion_alarm_enabled && (state['occupancy'] === true || state['presence'] === true)) {
+    // Harmonogram alarmu (ruch/otwarcie): poza oknem czuwania czujnik nie alarmuje.
+    // Alarmy bezpieczeństwa (woda, dym, sabotaż) celowo działają zawsze — nie podlegają harmonogramowi.
+    const outsideAlarmWindow = (): boolean => !!dev.alarm_schedule && !scheduleActive(dev.alarm_schedule, new Date(), scheduleLocation(this.db));
+    if (dev.motion_alarm_enabled && (state['occupancy'] === true || state['presence'] === true) && !outsideAlarmWindow()) {
       this.notifier.alarm(dev, 'motion_detected', 'Wykryto ruch.');
     }
-    if (dev.contact_alarm_enabled && state['contact'] === false) {
+    if (dev.contact_alarm_enabled && state['contact'] === false && !outsideAlarmWindow()) {
       this.notifier.alarm(dev, 'contact_opened', 'Otwarto drzwi lub okno.');
     }
     if (dev.water_alarm_enabled && state['water_leak'] === true) {

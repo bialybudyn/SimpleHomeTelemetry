@@ -4,6 +4,7 @@ import { deviceAllowed, roomAllowed } from '../../app/models/access.models';
 import { Router, type Request, type Response } from 'express';
 import type { Backend } from '../context';
 import { PANEL_SETTING_KEYS } from '../registry';
+import { sanitizeSchedule } from '../cctv/schedule';
 import type { Device, DeviceCategory, TuyaDpSpec } from '../../app/models/telemetry.models';
 
 const id = (req: Request) => String(req.params['id'] ?? '');
@@ -163,6 +164,15 @@ export function devicesRouter(b: Backend): Router {
     }
     if ('voice_light' in panelPatch && panelPatch['voice_light'] !== null && typeof panelPatch['voice_light'] !== 'boolean') {
       return void res.status(400).json({ status: 'error', detail: 'Nieprawidłowa wartość „światło”.' });
+    }
+    // Harmonogram alarmu czujnika: null = całą dobę; obiekt jest sanityzowany (zły kształt → 400).
+    if ('alarm_schedule' in panelPatch) {
+      const v = panelPatch['alarm_schedule'];
+      try {
+        panelPatch['alarm_schedule'] = v === null ? null : (sanitizeSchedule(v) ?? null);
+      } catch {
+        return void res.status(400).json({ status: 'error', detail: 'Nieprawidłowy harmonogram alarmu.' });
+      }
     }
     if (Object.keys(panelPatch).length > 0) b.registry.upsert(dev.ieee_address, panelPatch as Partial<Device>);
 

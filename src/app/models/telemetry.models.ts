@@ -1,3 +1,5 @@
+import type { CameraSchedule, ScheduleState } from './cctv-schedule.models';
+
 export type DeviceCategory = 'climate' | 'fan' | 'plug' | 'switch' | 'sensor' | 'smoke' | 'contact' | 'occupancy' | 'water_leak' | 'button' | 'tv' | 'valve';
 
 export type DeviceDriver = 'zigbee2mqtt' | 'sonoff' | 'tuya' | 'tv';
@@ -259,6 +261,10 @@ export interface Device {
   motion_alarm_enabled?: boolean | null;
   contact_alarm_enabled?: boolean | null;
   water_alarm_enabled?: boolean | null;
+  /** Harmonogram alarmu czujnika ruchu/otwarcia — kiedy wolno alarmować (niezależnie od uzbrojenia). Brak/null = całą dobę. */
+  alarm_schedule?: CameraSchedule | null;
+  /** Stan harmonogramu alarmu wyliczony na serwerze (tylko do przeglądarki; nie zapisywany). */
+  alarm_state?: ScheduleState | null;
   /** Kamera CCTV (id) otwierana w okienku na Pulpicie, gdy czujnik ruchu wykryje ruch albo czujnik otwarcia — otwarcie. */
   motion_camera_id?: string | null;
   /** Pozycja (id) kamery obrotowej z motion_camera_id, na którą kamera obraca się po wyzwoleniu czujnika. */

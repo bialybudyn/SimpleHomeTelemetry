@@ -256,7 +256,7 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
                       } @else {
                         Wykrywa sama kamera (ONVIF, np. Sonoff „wykrywanie ludzi” — włącz je w aplikacji eWeLink).
                       }
-                      Panel podnosi alarm: baner, dźwięk, powiadomienia i zdjęcie z tej chwili.
+                      Panel podnosi alarm: baner, dźwięk, powiadomienia i zdjęcie z tej chwili — niezależnie od uzbrojenia domu. Ogranicz go harmonogramem poniżej.
                     </span>
                   </span>
                 </label>
