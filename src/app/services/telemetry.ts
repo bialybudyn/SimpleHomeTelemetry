@@ -1,4 +1,5 @@
 import { Injectable, signal, computed, inject, PLATFORM_ID, DestroyRef } from '@angular/core';
+import { Auth } from './auth';
 import type { AlarmConfig, AlarmPhoto, AlarmStatus, ArmState } from '../models/arm.models';
 import type { PresenceSnapshot } from '../models/presence.models';
 import { isPlatformBrowser } from '@angular/common';
@@ -76,6 +77,7 @@ export class Telemetry {
   private http = inject(HttpClient);
   private platformId = inject(PLATFORM_ID);
   private destroyRef = inject(DestroyRef);
+  private readonly auth = inject(Auth);
 
   readonly devices = signal<Device[]>([]);
   readonly allDevices = signal<Device[]>([]);
@@ -824,6 +826,9 @@ export class Telemetry {
         break;
       }
       case 'calendar_reminder': {
+        const acct = Number(event['account'] ?? -1);
+        const me = this.auth.user()?.id;
+        if (me != null && acct !== me) break; // przypomnienie innego użytkownika — nie pokazuj toastu
         if (this.calendarToastTimer) clearTimeout(this.calendarToastTimer);
         this.calendarToast.set({
           id: String(event['id'] ?? ''),

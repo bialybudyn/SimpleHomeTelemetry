@@ -217,7 +217,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   // warunek i wyzwalacz „obecność” w automatyzacjach.
   const presence = new PresenceService(db, events, accounts);
   const chat = new ChatService(db, accounts);
-  const calendar = new CalendarService(db, events, notifier);
+  const calendar = new CalendarService(db, events, notifier, accounts);
   rules.presenceHome = (who) => presence.isHome(who);
   presence.onTransition = (t) => rules.onPresence(t);
   rules.cctvAlarm = async (act) => {

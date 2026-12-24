@@ -2,32 +2,30 @@ import { Router } from 'express';
 import type { Backend } from '../context';
 import type { CalendarConfig } from '../../app/models/calendar.models';
 
-/** Kalendarz domowy: migawka (Pulpit/widget) + konfiguracja źródeł iCal (Ustawienia, zmiana tylko admin). */
+/**
+ * Kalendarz domowy **per konto**: każdy zalogowany użytkownik widzi i konfiguruje własne źródła iCal.
+ * Konto 0 = tryb bez logowania (jeden użytkownik). Globalny middleware wymusza logowanie, gdy włączone.
+ */
 export function calendarRouter(b: Backend): Router {
   const r = Router();
   const calendar = b.calendar;
 
-  r.get('/api/calendar', (_req, res) => {
-    res.json(calendar.snapshot());
+  r.get('/api/calendar', (req, res) => {
+    res.json(calendar.snapshot(req.account?.id ?? 0));
   });
 
-  // Konfiguracja bez sekretnych adresów iCal (url puste — panel wkleja nowy link, by zmienić).
+  // Konfiguracja konta bez sekretnych adresów iCal (url puste — panel wkleja nowy link, by zmienić).
   r.get('/api/calendar/config', (req, res) => {
-    if (!req.account) return void res.status(401).json({ success: false, message: 'Wymagane logowanie.' });
-    res.json(calendar.config());
+    res.json(calendar.config(req.account?.id ?? 0));
   });
 
   r.put('/api/calendar/config', (req, res) => {
-    if (req.account && req.account.role !== 'admin') {
-      return void res.status(403).json({ success: false, message: 'Tylko administrator może zmieniać kalendarz.' });
-    }
-    const config = calendar.setConfig((req.body ?? {}) as Partial<CalendarConfig>);
+    const config = calendar.setConfig(req.account?.id ?? 0, (req.body ?? {}) as Partial<CalendarConfig>);
     res.json({ success: true, config });
   });
 
   r.post('/api/calendar/refresh', async (req, res) => {
-    if (!req.account) return void res.status(401).json({ success: false, message: 'Wymagane logowanie.' });
-    const snapshot = await calendar.refreshNow();
+    const snapshot = await calendar.refreshAccount(req.account?.id ?? 0);
     res.json({ success: true, snapshot });
   });
 

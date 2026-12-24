@@ -1,6 +1,7 @@
 import type { Db } from '../db';
 import type { EventBus } from '../events';
 import type { Notifier } from '../notifications';
+import type { AccountStore } from '../accounts';
 import { parseIcs } from './ics';
 import {
   DEFAULT_CALENDAR_CONFIG,
@@ -11,7 +12,7 @@ import {
   type CalendarSourceStatus,
 } from '../../app/models/calendar.models';
 
-const CONFIG_KEY = 'calendar.config';
+const CONFIG_PREFIX = 'calendar.config:';
 const REFRESH_MS = 15 * 60_000;
 const TICK_MS = 30_000;
 const FETCH_TIMEOUT_MS = 15_000;
@@ -26,15 +27,16 @@ function clampInt(n: unknown, min: number, max: number): number {
 }
 
 /**
- * Kalendarz domowy: subskrypcja iCal (read-only, np. „sekretny adres" Google) konfigurowana w panelu.
- * Okresowo pobiera i parsuje źródła, trzyma najbliższe wydarzenia w pamięci, wysyła przypomnienia
- * (powiadomienie w apce przez notifier + toast w webie przez EventBus). Adresy iCal to sekrety:
- * trzymane tylko w bazie, nigdy nie trafiają do logów, odpowiedzi API ani zdarzeń.
+ * Kalendarz domowy **per konto**: każdy użytkownik ma własne źródła iCal (read-only, np. „sekretny
+ * adres" Google), widzi tylko swoje wydarzenia i dostaje swoje przypomnienia. Config trzymany pod
+ * kluczem `calendar.config:<accountId>` (konto 0 = tryb bez logowania). Adresy iCal to sekrety:
+ * tylko w bazie, nigdy w odpowiedziach API, logach ani zdarzeniach.
  */
 export class CalendarService {
-  private readonly bySource = new Map<string, CalendarEvent[]>();
-  private readonly statusBySource = new Map<string, CalendarSourceStatus>();
-  /** id wystąpienia → start (ms); zapobiega wielokrotnemu przypomnieniu. */
+  /** accountId → (sourceId → wydarzenia). */
+  private readonly byAccount = new Map<number, Map<string, CalendarEvent[]>>();
+  private readonly statusByAccount = new Map<number, Map<string, CalendarSourceStatus>>();
+  /** id wystąpienia → start (ms); przypomnienie raz. */
   private readonly reminded = new Map<string, number>();
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private tickTimer: ReturnType<typeof setInterval> | null = null;
@@ -44,12 +46,12 @@ export class CalendarService {
     private readonly db: Db,
     private readonly events: EventBus,
     private readonly notifier: Notifier,
+    private readonly accounts: AccountStore,
   ) {
     this.refreshTimer = setInterval(() => void this.refreshAll(), REFRESH_MS);
     this.refreshTimer.unref?.();
     this.tickTimer = setInterval(() => this.tickReminders(), TICK_MS);
     this.tickTimer.unref?.();
-    // pierwsze pobranie krótko po starcie (nie blokuje startu serwera)
     setTimeout(() => void this.refreshAll(), 4000).unref?.();
   }
 
@@ -60,8 +62,12 @@ export class CalendarService {
     this.tickTimer = null;
   }
 
-  private rawConfig(): CalendarConfig {
-    const c = this.db.getSetting<CalendarConfig>(CONFIG_KEY, DEFAULT_CALENDAR_CONFIG);
+  private configKey(accountId: number): string {
+    return `${CONFIG_PREFIX}${accountId}`;
+  }
+
+  private rawConfig(accountId: number): CalendarConfig {
+    const c = this.db.getSetting<CalendarConfig>(this.configKey(accountId), DEFAULT_CALENDAR_CONFIG);
     return {
       enabled: !!c.enabled,
       reminderLeadMin: clampInt(c.reminderLeadMin ?? DEFAULT_CALENDAR_CONFIG.reminderLeadMin, 0, 1440),
@@ -70,14 +76,14 @@ export class CalendarService {
     };
   }
 
-  /** Konfiguracja dla panelu — bez sekretnych adresów (url puste; panel wkleja nowy, by zmienić). */
-  config(): CalendarConfig {
-    const c = this.rawConfig();
+  /** Konfiguracja konta dla panelu — bez sekretnych adresów (url puste; panel wkleja nowy, by zmienić). */
+  config(accountId: number): CalendarConfig {
+    const c = this.rawConfig(accountId);
     return { ...c, sources: c.sources.map((s) => ({ ...s, url: '' })) };
   }
 
-  setConfig(patch: Partial<CalendarConfig>): CalendarConfig {
-    const cur = this.rawConfig();
+  setConfig(accountId: number, patch: Partial<CalendarConfig>): CalendarConfig {
+    const cur = this.rawConfig(accountId);
     const next: CalendarConfig = {
       enabled: patch.enabled ?? cur.enabled,
       reminderLeadMin: clampInt(patch.reminderLeadMin ?? cur.reminderLeadMin, 0, 1440),
@@ -91,7 +97,6 @@ export class CalendarService {
       for (const raw of patch.sources) {
         const existing = raw.id ? byId.get(raw.id) : undefined;
         const url = raw.url && raw.url.trim() ? raw.url.trim() : (existing?.url ?? '');
-        // potrzebny poprawny link http(s); bez niego źródło pomijamy
         if (!/^https?:\/\//i.test(url)) continue;
         out.push({
           id: existing?.id ?? crypto.randomUUID(),
@@ -104,35 +109,36 @@ export class CalendarService {
       }
       next.sources = out;
       const keep = new Set(out.map((s) => s.id));
-      for (const id of [...this.bySource.keys()]) {
-        if (!keep.has(id)) {
-          this.bySource.delete(id);
-          this.statusBySource.delete(id);
-        }
-      }
+      const m = this.byAccount.get(accountId);
+      const sm = this.statusByAccount.get(accountId);
+      if (m) for (const id of [...m.keys()]) if (!keep.has(id)) m.delete(id);
+      if (sm) for (const id of [...sm.keys()]) if (!keep.has(id)) sm.delete(id);
     }
-    this.db.setSetting(CONFIG_KEY, next);
-    void this.refreshAll();
-    return this.config();
+    this.db.setSetting(this.configKey(accountId), next);
+    void this.refreshOne(accountId);
+    return this.config(accountId);
   }
 
-  private allEvents(): CalendarEvent[] {
+  private eventsFor(accountId: number): CalendarEvent[] {
+    const m = this.byAccount.get(accountId);
+    if (!m) return [];
     const all: CalendarEvent[] = [];
-    for (const list of this.bySource.values()) all.push(...list);
+    for (const list of m.values()) all.push(...list);
     all.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
     return all;
   }
 
-  /** Migawka dla panelu: najbliższe wydarzenia + stan źródeł. */
-  snapshot(): CalendarSnapshot {
-    const cfg = this.rawConfig();
+  /** Migawka dla konta: najbliższe wydarzenia + stan źródeł. */
+  snapshot(accountId: number): CalendarSnapshot {
+    const cfg = this.rawConfig(accountId);
     const now = Date.now();
-    const events = this.allEvents()
+    const events = this.eventsFor(accountId)
       .filter((e) => Date.parse(e.end) >= now)
       .slice(0, 100);
+    const statusMap = this.statusByAccount.get(accountId);
     const sources = cfg.sources.map(
       (s) =>
-        this.statusBySource.get(s.id) ?? {
+        statusMap?.get(s.id) ?? {
           id: s.id,
           name: s.name,
           color: s.color,
@@ -146,49 +152,80 @@ export class CalendarService {
     return { enabled: cfg.enabled, events, sources };
   }
 
-  async refreshNow(): Promise<CalendarSnapshot> {
-    await this.refreshAll();
-    return this.snapshot();
+  async refreshAccount(accountId: number): Promise<CalendarSnapshot> {
+    await this.refreshOne(accountId);
+    return this.snapshot(accountId);
+  }
+
+  /** Konta do odświeżenia/przypomnień: 0 (tryb otwarty) + realne konta + te z cache. */
+  private accountIds(): number[] {
+    const ids = new Set<number>([0]);
+    try {
+      for (const a of this.accounts.list()) ids.add(a.id);
+    } catch {
+      /* brak kont (tryb otwarty) */
+    }
+    for (const id of this.byAccount.keys()) ids.add(id);
+    return [...ids];
   }
 
   private async refreshAll(): Promise<void> {
     if (this.refreshing) return;
     this.refreshing = true;
     try {
-      const cfg = this.rawConfig();
-      if (!cfg.enabled) {
-        this.bySource.clear();
-        for (const s of cfg.sources) {
-          this.statusBySource.set(s.id, { id: s.id, name: s.name, color: s.color, enabled: s.enabled, ok: true, lastSync: null, error: null, eventCount: 0 });
-        }
-        return;
-      }
-      const winEnd = new Date(Date.now() + cfg.horizonDays * DAY_MS);
-      for (const src of cfg.sources) {
-        await this.refreshSource(src, winEnd);
-      }
+      for (const id of this.accountIds()) await this.refreshOne(id);
     } finally {
       this.refreshing = false;
     }
   }
 
-  private async refreshSource(src: CalendarSource, winEnd: Date): Promise<void> {
+  private async refreshOne(accountId: number): Promise<void> {
+    const cfg = this.rawConfig(accountId);
+    let m = this.byAccount.get(accountId);
+    if (!m) {
+      m = new Map();
+      this.byAccount.set(accountId, m);
+    }
+    let sm = this.statusByAccount.get(accountId);
+    if (!sm) {
+      sm = new Map();
+      this.statusByAccount.set(accountId, sm);
+    }
+    if (!cfg.enabled) {
+      m.clear();
+      sm.clear();
+      for (const s of cfg.sources) sm.set(s.id, { id: s.id, name: s.name, color: s.color, enabled: s.enabled, ok: true, lastSync: null, error: null, eventCount: 0 });
+      return;
+    }
+    const ids = new Set(cfg.sources.map((s) => s.id));
+    for (const id of [...m.keys()]) if (!ids.has(id)) m.delete(id);
+    for (const id of [...sm.keys()]) if (!ids.has(id)) sm.delete(id);
+    const winEnd = new Date(Date.now() + cfg.horizonDays * DAY_MS);
+    for (const src of cfg.sources) await this.refreshSource(accountId, src, winEnd, m, sm);
+  }
+
+  private async refreshSource(
+    accountId: number,
+    src: CalendarSource,
+    winEnd: Date,
+    m: Map<string, CalendarEvent[]>,
+    sm: Map<string, CalendarSourceStatus>,
+  ): Promise<void> {
     const status: CalendarSourceStatus = {
       id: src.id,
       name: src.name,
       color: src.color,
       enabled: src.enabled,
       ok: false,
-      lastSync: this.statusBySource.get(src.id)?.lastSync ?? null,
+      lastSync: sm.get(src.id)?.lastSync ?? null,
       error: null,
-      eventCount: this.bySource.get(src.id)?.length ?? 0,
+      eventCount: m.get(src.id)?.length ?? 0,
     };
     if (!src.enabled) {
-      this.bySource.set(src.id, []);
+      m.set(src.id, []);
       status.ok = true;
       status.eventCount = 0;
-      status.error = null;
-      this.statusBySource.set(src.id, status);
+      sm.set(src.id, status);
       return;
     }
     const now = new Date();
@@ -218,46 +255,45 @@ export class CalendarService {
             allDay: o.allDay,
             location: o.location,
           }));
-          this.bySource.set(src.id, events);
+          m.set(src.id, events);
           status.ok = true;
           status.lastSync = new Date().toISOString();
           status.eventCount = events.length;
-          status.error = null;
         }
       }
     } catch (e) {
-      // komunikaty bez adresu URL (sekret!)
       const name = e instanceof Error ? e.name : '';
       errMsg = name === 'TimeoutError' ? 'Przekroczono czas pobierania' : 'Nie udało się pobrać kalendarza';
     }
     if (errMsg) {
       status.ok = false;
       status.error = errMsg;
-      // zachowujemy poprzednie wydarzenia (jeśli były), nie czyścimy przy chwilowym błędzie
-      if (!this.bySource.has(src.id)) this.bySource.set(src.id, []);
-      status.eventCount = this.bySource.get(src.id)?.length ?? 0;
+      if (!m.has(src.id)) m.set(src.id, []);
+      status.eventCount = m.get(src.id)?.length ?? 0;
     }
-    this.statusBySource.set(src.id, status);
+    sm.set(src.id, status);
   }
 
   private tickReminders(): void {
-    const cfg = this.rawConfig();
     const now = Date.now();
     this.pruneReminded(now);
-    if (!cfg.enabled || cfg.reminderLeadMin <= 0) return;
-    const leadMs = cfg.reminderLeadMin * 60_000;
-    for (const ev of this.allEvents()) {
-      if (ev.allDay) continue; // przypomnienia tylko dla wydarzeń z godziną
-      const start = Date.parse(ev.start);
-      if (!Number.isFinite(start) || start <= now) continue;
-      if (start - now > leadMs) continue;
-      if (this.reminded.has(ev.id)) continue;
-      this.reminded.set(ev.id, start);
-      this.fireReminder(ev, start - now);
+    for (const accountId of this.accountIds()) {
+      const cfg = this.rawConfig(accountId);
+      if (!cfg.enabled || cfg.reminderLeadMin <= 0) continue;
+      const leadMs = cfg.reminderLeadMin * 60_000;
+      for (const ev of this.eventsFor(accountId)) {
+        if (ev.allDay) continue;
+        const start = Date.parse(ev.start);
+        if (!Number.isFinite(start) || start <= now) continue;
+        if (start - now > leadMs) continue;
+        if (this.reminded.has(ev.id)) continue;
+        this.reminded.set(ev.id, start);
+        this.fireReminder(accountId, ev, start - now);
+      }
     }
   }
 
-  private fireReminder(ev: CalendarEvent, msUntil: number): void {
+  private fireReminder(accountId: number, ev: CalendarEvent, msUntil: number): void {
     const mins = Math.max(1, Math.round(msUntil / 60_000));
     let when = ev.start;
     try {
@@ -265,17 +301,18 @@ export class CalendarService {
     } catch {
       /* fallback: ISO */
     }
-    const subject = `Kalendarz: ${ev.title}`;
+    const who = accountId ? (this.accounts.get(accountId)?.username ?? null) : null;
+    const subject = who ? `Kalendarz (${who}): ${ev.title}` : `Kalendarz: ${ev.title}`;
     const message = `${ev.title} — ${when}${ev.location ? ` • ${ev.location}` : ''} (za ${mins} min)`;
-    // powiadomienie push w apce (ntfy) — kategoria „calendar"
+    // powiadomienie push w apce (ntfy, jeden wspólny temat domu — podpisane czyje); web toast tylko do właściciela
     try {
       void this.notifier.system('calendar', 'info', subject, message);
     } catch {
-      /* nie przerywaj tiku, gdy powiadomienia są wyłączone */
+      /* nie przerywaj tiku, gdy powiadomienia wyłączone */
     }
-    // toast/alert w webie — panel nasłuchuje 'calendar_reminder'
     this.events.broadcast({
       type: 'calendar_reminder',
+      account: accountId,
       id: ev.id,
       title: ev.title,
       start: ev.start,

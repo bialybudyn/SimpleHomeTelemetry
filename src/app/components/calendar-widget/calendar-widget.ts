@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, PLATFORM_ID, computed, inject, sign
 import { isPlatformBrowser } from '@angular/common';
 import { Calendar } from '../../services/calendar';
 import { Icon } from '../../utils/icon';
+import { CalendarSettings } from '../server-settings/calendar-settings';
 import { type CalendarEvent } from '../../models/calendar.models';
 
 interface DayGroup {
@@ -16,29 +17,36 @@ const OPEN_KEY = 'calendar.widget.open';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-calendar-widget',
-  imports: [Icon],
+  imports: [Icon, CalendarSettings],
   template: `
     <section class="mb-4">
       <div class="rounded-2xl bg-slate-900/70 border border-slate-800 overflow-hidden shadow-lg">
-        <button
-          (click)="toggle()"
-          class="w-full flex items-center gap-2.5 px-4 py-2.5 text-left hover:bg-slate-800/40 transition-colors cursor-pointer"
-          [attr.aria-expanded]="open()"
-        >
-          <mat-icon class="text-indigo-400 text-xl">calendar_month</mat-icon>
-          <span class="text-sm font-semibold text-white shrink-0">Kalendarz domowy</span>
-          <span class="flex-1 min-w-0 text-xs text-slate-400 truncate">
-            @if (!open() && nextLabel()) {
-              · {{ nextLabel() }}
-            }
-          </span>
+        <div class="w-full flex items-center gap-2.5 px-4 py-2.5">
+          <button
+            (click)="toggle()"
+            class="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
+            [attr.aria-expanded]="open()"
+          >
+            <mat-icon class="text-indigo-400 text-xl shrink-0">calendar_month</mat-icon>
+            <span class="text-sm font-semibold text-white shrink-0">Kalendarz domowy</span>
+            <span class="flex-1 min-w-0 text-xs text-slate-400 truncate">
+              @if (!open() && nextLabel()) {
+                · {{ nextLabel() }}
+              }
+            </span>
+          </button>
           @if (cal.events().length) {
             <span class="text-[11px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 shrink-0">
               {{ cal.events().length }}
             </span>
           }
-          <mat-icon class="text-slate-400 transition-transform shrink-0" [class.rotate-180]="open()">expand_more</mat-icon>
-        </button>
+          <button (click)="manageOpen.set(true)" title="Zarządzaj moimi kalendarzami" aria-label="Zarządzaj kalendarzami" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer shrink-0">
+            <mat-icon class="text-lg">settings</mat-icon>
+          </button>
+          <button (click)="toggle()" aria-label="Rozwiń lub zwiń" class="text-slate-400 shrink-0 cursor-pointer p-1">
+            <mat-icon class="transition-transform" [class.rotate-180]="open()">expand_more</mat-icon>
+          </button>
+        </div>
 
         @if (open()) {
           <div class="px-4 pb-3 pt-1 border-t border-slate-800 space-y-3 max-h-[46vh] overflow-y-auto">
@@ -76,6 +84,20 @@ const OPEN_KEY = 'calendar.widget.open';
           </div>
         }
       </div>
+
+      @if (manageOpen()) {
+        <div class="fixed inset-0 z-[55] bg-black/50" (click)="manageOpen.set(false)" aria-hidden="true"></div>
+        <div class="fixed z-[60] inset-x-3 top-14 bottom-14 sm:inset-x-auto sm:left-auto sm:right-6 sm:top-20 sm:bottom-20 sm:w-[min(34rem,calc(100vw-3rem))] rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl flex flex-col overflow-hidden" role="dialog" aria-label="Moje kalendarze">
+          <div class="flex items-center gap-2 px-4 py-3 border-b border-slate-800 shrink-0">
+            <mat-icon class="text-indigo-400">calendar_month</mat-icon>
+            <h3 class="font-bold text-white">Moje kalendarze</h3>
+            <button (click)="manageOpen.set(false)" aria-label="Zamknij" class="ml-auto text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 cursor-pointer"><mat-icon>close</mat-icon></button>
+          </div>
+          <div class="flex-1 min-h-0 overflow-y-auto p-4">
+            <app-calendar-settings />
+          </div>
+        </div>
+      }
     </section>
   `,
 })
@@ -83,6 +105,7 @@ export class CalendarWidget {
   private readonly platformId = inject(PLATFORM_ID);
   readonly cal = inject(Calendar);
   readonly open = signal<boolean>(this.initialOpen());
+  readonly manageOpen = signal<boolean>(false);
 
   private initialOpen(): boolean {
     if (!isPlatformBrowser(this.platformId)) return false;

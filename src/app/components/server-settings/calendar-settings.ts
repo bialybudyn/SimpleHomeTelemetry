@@ -160,7 +160,7 @@ export class CalendarSettings {
       if (c) this.form.set({ ...c, sources: c.sources.map((s) => ({ ...s })) });
       this.msg.set('Zapisano.');
     } else {
-      this.err.set('Nie udało się zapisać (wymagany administrator i poprawny link iCal).');
+      this.err.set('Nie udało się zapisać — sprawdź poprawność linku iCal (musi zaczynać się od https://).');
     }
   }
 
