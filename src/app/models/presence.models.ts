@@ -1,8 +1,9 @@
 /**
- * Obecność domowników (geofencing). Dwa źródła:
+ * Obecność domowników (geofencing). Trzy źródła:
  *  - SIEĆ: „dom” = konto łączy się z panelem z adresu w domowej podsieci (LAN); spoza = poza domem.
+ *  - Wi-Fi: aplikacja zgłasza SSID/BSSID bieżącej sieci (zgodny z domowym AP = pewnie w domu).
  *  - GPS: aplikacja zgłasza wejście/wyjście z geofence domowego i (opcjonalnie) pozycję na mapę.
- * GPS ma priorytet nad siecią, gdy świeży. Model współdzielony: backend (PresenceService) + panel.
+ * Sygnał z telefonu (Wi-Fi/GPS) ma priorytet nad siecią, gdy świeży. Model współdzielony: backend + panel.
  */
 
 /** Ustawienia wykrywania obecności. */
@@ -20,6 +21,10 @@ export interface PresenceConfig {
   homeLon?: number | null;
   /** Promień geofence domowego w metrach. */
   homeRadiusM?: number;
+  /** Domowe sieci Wi-Fi (SSID) — podłączenie = pewne „w domu”. */
+  homeSsids: string[];
+  /** Domowe punkty dostępu (BSSID, MAC AP) — pewniejsze niż SSID (trudniej podrobić). */
+  homeBssids: string[];
 }
 
 export const DEFAULT_HOME_RADIUS_M = 150;
@@ -32,6 +37,8 @@ export const DEFAULT_PRESENCE_CONFIG: PresenceConfig = {
   homeLat: null,
   homeLon: null,
   homeRadiusM: DEFAULT_HOME_RADIUS_M,
+  homeSsids: [],
+  homeBssids: [],
 };
 
 /** Najdłuższy timeout ciszy (min). */
@@ -45,8 +52,8 @@ export interface PersonPresence {
   home: boolean;
   /** Czy kiedykolwiek widziano to konto (false = jeszcze nieznane). */
   seen: boolean;
-  /** Źródło ostatniego ustalenia stanu: 'gps' | 'network' | null. */
-  source: 'gps' | 'network' | null;
+  /** Źródło ostatniego ustalenia stanu: 'wifi' | 'gps' | 'network' | null. */
+  source: 'wifi' | 'gps' | 'network' | null;
   /** Czy osoba udostępnia pozycję (do mapy). */
   sharing: boolean;
   /** Ostatnia pozycja (gdy udostępnia) — null = brak. */
@@ -82,8 +89,14 @@ export interface PresenceSnapshot {
   people: PersonPresence[];
 }
 
-/** Raport z aplikacji (GPS): wejście/wyjście z geofence i/lub pozycja. */
+/** Raport z aplikacji: Wi-Fi, geofence i/lub pozycja. */
 export interface PresenceReport {
+  /** SSID bieżącej sieci Wi-Fi (nazwa). */
+  ssid?: string;
+  /** BSSID bieżącej sieci Wi-Fi (MAC punktu dostępu) — pewniejszy niż SSID. */
+  bssid?: string;
+  /** Czy telefon jest w ogóle połączony z Wi-Fi (false = komórka; nie jest dowodem „poza”). */
+  wifi?: boolean;
   /** Zdarzenie geofence (natywne) — wiarygodne wejście/wyjście z domu. */
   event?: 'enter' | 'exit';
   /** Pozycja (gdy udostępniana / do weryfikacji geofence). */

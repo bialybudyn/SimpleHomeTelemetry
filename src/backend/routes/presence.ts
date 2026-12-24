@@ -25,7 +25,7 @@ export function presenceRouter(b: Backend): Router {
   // Raport obecności z aplikacji (GPS): wejście/wyjście z geofence i/lub pozycja na mapę.
   r.post('/api/presence/report', (req, res) => {
     if (!req.account) return void res.status(401).json({ success: false, message: 'Wymagane logowanie.' });
-    presence.reportGps(req.account.id, (req.body ?? {}) as PresenceReport);
+    presence.report(req.account.id, (req.body ?? {}) as PresenceReport);
     res.json({ success: true });
   });
 

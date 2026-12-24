@@ -18,24 +18,27 @@ import { ipInCidr } from './cidr';
 
 const CONFIG_KEY = 'presence.config';
 const TICK_MS = 30_000;
-/** Jak długo ufać ostatniemu sygnałowi GPS (zanim wrócimy do wariantu sieciowego). Pokrywa luki
- *  między zdarzeniami geofence (wejście/wyjście bywają godziny od siebie); apka i tak dosyła pozycję. */
-const GPS_TTL_MS = 12 * 3_600_000;
+/** Jak długo ufać ostatniemu sygnałowi z telefonu (Wi-Fi/GPS), zanim wrócimy do wariantu sieciowego.
+ *  Pokrywa luki między zdarzeniami (wejście/wyjście bywają godziny od siebie); apka dosyła stan. */
+const DEVICE_TTL_MS = 12 * 3_600_000;
+
+type DevSource = 'wifi' | 'gps';
 
 interface State {
-  // wariant sieciowy
+  // wariant sieciowy (klasyfikacja IP po stronie serwera)
   lastHome: number | null;
   lastAway: number | null;
-  // wariant GPS
-  gpsHome: boolean | null;
-  gpsTs: number | null;
+  // sygnał z telefonu (Wi-Fi SSID/BSSID albo GPS/geofence)
+  devHome: boolean | null;
+  devTs: number | null;
+  devSource: DevSource | null;
   lat: number | null;
   lon: number | null;
   accuracyM: number | null;
   sharing: boolean;
   // wynik
   home: boolean;
-  source: 'gps' | 'network' | null;
+  source: 'gps' | 'wifi' | 'network' | null;
   since: number | null;
 }
 
@@ -49,11 +52,16 @@ export interface PresenceTransition {
   houseFlipped: boolean;
 }
 
+function normBssid(s: string): string {
+  return String(s).trim().toLowerCase().replace(/-/g, ':');
+}
+
 /**
- * Obecność domowników (geofencing). Dwa źródła:
+ * Obecność domowników (geofencing). Trzy źródła:
  *  - SIEĆ: serwer klasyfikuje IP, z którego konto rozmawia z panelem (LAN = dom, spoza = poza).
+ *  - Wi-Fi: aplikacja zgłasza SSID/BSSID bieżącej sieci (zgodny z domowym AP = pewnie w domu).
  *  - GPS: aplikacja zgłasza wejście/wyjście z geofence domowego (+ opcjonalnie pozycję na mapę).
- * GPS ma priorytet, gdy świeży (ostatnie `GPS_TTL_MS`); inaczej obowiązuje wariant sieciowy.
+ * Sygnał z telefonu (Wi-Fi/GPS) ma priorytet nad siecią, gdy świeży (ostatnie `DEVICE_TTL_MS`).
  *
  * Zasada bezpieczeństwa wariantu sieciowego: „dom” jest trwały — osoba przestaje być „w domu”
  * dopiero po realnym połączeniu spoza domu albo po `awayTimeoutMin` minutach ciszy.
@@ -90,18 +98,24 @@ export class PresenceService {
       homeLat: typeof c?.homeLat === 'number' ? c.homeLat : null,
       homeLon: typeof c?.homeLon === 'number' ? c.homeLon : null,
       homeRadiusM: Number(c?.homeRadiusM) || DEFAULT_HOME_RADIUS_M,
+      homeSsids: Array.isArray(c?.homeSsids) ? c.homeSsids.map((s) => String(s)) : [],
+      homeBssids: Array.isArray(c?.homeBssids) ? c.homeBssids.map((s) => String(s)) : [],
     };
   }
   setConfig(c: Partial<PresenceConfig>): PresenceConfig {
     const cur = this.config();
     const lat = c.homeLat === null ? null : typeof c.homeLat === 'number' ? c.homeLat : cur.homeLat ?? null;
     const lon = c.homeLon === null ? null : typeof c.homeLon === 'number' ? c.homeLon : cur.homeLon ?? null;
+    const uniq = (arr: unknown, map: (s: string) => string) =>
+      Array.from(new Set((Array.isArray(arr) ? arr : []).map((s) => map(String(s))).filter(Boolean)));
     const clean: PresenceConfig = {
-      homeCidrs: Array.from(new Set((Array.isArray(c.homeCidrs) ? c.homeCidrs : cur.homeCidrs).map((s) => String(s).trim()).filter(Boolean))),
+      homeCidrs: uniq(c.homeCidrs ?? cur.homeCidrs, (s) => s.trim()),
       awayTimeoutMin: Math.max(0, Math.min(MAX_PRESENCE_TIMEOUT_MIN, Math.round(Number(c.awayTimeoutMin ?? cur.awayTimeoutMin) || 0))),
       homeLat: lat !== null && Number.isFinite(lat) && Math.abs(lat) <= 90 ? lat : null,
       homeLon: lon !== null && Number.isFinite(lon) && Math.abs(lon) <= 180 ? lon : null,
       homeRadiusM: Math.max(MIN_HOME_RADIUS_M, Math.min(MAX_HOME_RADIUS_M, Math.round(Number(c.homeRadiusM ?? cur.homeRadiusM) || DEFAULT_HOME_RADIUS_M))),
+      homeSsids: uniq(c.homeSsids ?? cur.homeSsids, (s) => s.trim()),
+      homeBssids: uniq(c.homeBssids ?? cur.homeBssids, normBssid),
     };
     this.db.setSetting(CONFIG_KEY, clean);
     // Zmiana ustawień może zmienić stany — przelicz, ale bez odpalania automatyzacji.
@@ -126,8 +140,20 @@ export class PresenceService {
     return 'away';
   }
 
+  /** Klasyfikacja po Wi-Fi: dom = zgodny BSSID/SSID; poza = inny AP przy skonfigurowanej liście;
+   *  null = brak Wi-Fi / brak konfiguracji (niech zdecyduje GPS albo sieć). */
+  private classifyWifi(r: PresenceReport, cfg: PresenceConfig): 'home' | 'away' | null {
+    const bssid = r.bssid ? normBssid(r.bssid) : '';
+    const ssid = (r.ssid ?? '').trim();
+    const homeB = (cfg.homeBssids ?? []).map(normBssid);
+    const homeS = cfg.homeSsids ?? [];
+    if (bssid && homeB.length) return homeB.includes(bssid) ? 'home' : 'away';
+    if (ssid && homeS.length) return homeS.includes(ssid) ? 'home' : 'away';
+    return null; // r.wifi === false (brak Wi-Fi) nie jest dowodem „poza” — telefon bywa w domu bez Wi-Fi
+  }
+
   private blank(): State {
-    return { lastHome: null, lastAway: null, gpsHome: null, gpsTs: null, lat: null, lon: null, accuracyM: null, sharing: false, home: false, source: null, since: null };
+    return { lastHome: null, lastAway: null, devHome: null, devTs: null, devSource: null, lat: null, lon: null, accuracyM: null, sharing: false, home: false, source: null, since: null };
   }
 
   /** Aktywność konta z danego IP (z middleware HTTP / WS) — wariant sieciowy. */
@@ -142,29 +168,44 @@ export class PresenceService {
     this.recompute(true);
   }
 
-  /** Raport z aplikacji (GPS): wejście/wyjście z geofence i/lub pozycja. */
-  reportGps(accountId: number, report: PresenceReport): void {
+  /** Raport z aplikacji: Wi-Fi (SSID/BSSID), zdarzenie geofence i/lub pozycja. */
+  report(accountId: number, r: PresenceReport): void {
     if (!Number.isFinite(accountId)) return;
     const st = this.states.get(accountId) ?? this.blank();
     const t = this.now();
-    if (typeof report.sharing === 'boolean') st.sharing = report.sharing;
+    const cfg = this.config();
+    if (typeof r.sharing === 'boolean') st.sharing = r.sharing;
     if (!st.sharing) {
       st.lat = st.lon = st.accuracyM = null;
-    } else if (typeof report.lat === 'number' && typeof report.lon === 'number') {
-      st.lat = report.lat;
-      st.lon = report.lon;
-      st.accuracyM = typeof report.accuracyM === 'number' ? report.accuracyM : null;
+    } else if (typeof r.lat === 'number' && typeof r.lon === 'number') {
+      st.lat = r.lat;
+      st.lon = r.lon;
+      st.accuracyM = typeof r.accuracyM === 'number' ? r.accuracyM : null;
     }
-    let gpsHome: boolean | null = null;
-    if (report.event === 'enter') gpsHome = true;
-    else if (report.event === 'exit') gpsHome = false;
-    else if (typeof report.lat === 'number' && typeof report.lon === 'number') {
+    // Ustal dom + źródło z najsilniejszego sygnału w raporcie: Wi-Fi → geofence → pozycja.
+    let home: boolean | null = null;
+    let src: DevSource | null = null;
+    const wifi = this.classifyWifi(r, cfg);
+    if (wifi) {
+      home = wifi === 'home';
+      src = 'wifi';
+    } else if (r.event === 'enter') {
+      home = true;
+      src = 'gps';
+    } else if (r.event === 'exit') {
+      home = false;
+      src = 'gps';
+    } else if (typeof r.lat === 'number' && typeof r.lon === 'number') {
       const gf = this.homeGeofence();
-      if (gf) gpsHome = this.distanceM(report.lat, report.lon, gf.lat, gf.lon) <= gf.radiusM;
+      if (gf) {
+        home = this.distanceM(r.lat, r.lon, gf.lat, gf.lon) <= gf.radiusM;
+        src = 'gps';
+      }
     }
-    if (gpsHome !== null) {
-      st.gpsHome = gpsHome;
-      st.gpsTs = t;
+    if (home !== null) {
+      st.devHome = home;
+      st.devTs = t;
+      st.devSource = src;
     }
     this.states.set(accountId, st);
     const flips = this.recompute(true);
@@ -184,13 +225,13 @@ export class PresenceService {
     return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
   }
 
-  private gpsFresh(st: State, t: number): boolean {
-    return st.gpsTs != null && st.gpsHome != null && t - st.gpsTs < GPS_TTL_MS;
+  private devFresh(st: State, t: number): boolean {
+    return st.devTs != null && st.devHome != null && t - st.devTs < DEVICE_TTL_MS;
   }
 
   private derive(st: State, cfg: PresenceConfig, t: number): boolean {
-    // GPS ma priorytet, gdy świeży
-    if (this.gpsFresh(st, t)) return st.gpsHome as boolean;
+    // Sygnał z telefonu (Wi-Fi/GPS) ma priorytet, gdy świeży.
+    if (this.devFresh(st, t)) return st.devHome as boolean;
     // wariant sieciowy
     if (st.lastHome == null) return false;
     if (st.lastAway != null && st.lastAway > st.lastHome) return false;
@@ -198,8 +239,8 @@ export class PresenceService {
     return true;
   }
 
-  private sourceOf(st: State, t: number): 'gps' | 'network' | null {
-    if (this.gpsFresh(st, t)) return 'gps';
+  private sourceOf(st: State, t: number): 'gps' | 'wifi' | 'network' | null {
+    if (this.devFresh(st, t)) return st.devSource;
     if (st.lastHome != null || st.lastAway != null) return 'network';
     return null;
   }
@@ -267,7 +308,7 @@ export class PresenceService {
         accountId: a.id,
         name: a.username,
         home: st?.home ?? false,
-        seen: !!(st && (st.lastHome != null || st.lastAway != null || st.gpsTs != null)),
+        seen: !!(st && (st.lastHome != null || st.lastAway != null || st.devTs != null)),
         source: st ? this.sourceOf(st, t) : null,
         sharing: st?.sharing ?? false,
         lat,
@@ -280,7 +321,7 @@ export class PresenceService {
       };
     });
     return {
-      configured: cfg.homeCidrs.length > 0 || gf != null,
+      configured: cfg.homeCidrs.length > 0 || gf != null || (cfg.homeSsids?.length ?? 0) > 0 || (cfg.homeBssids?.length ?? 0) > 0,
       anyoneHome: this.anyoneHome(),
       homeCount: this.homeCount(),
       home: gf,

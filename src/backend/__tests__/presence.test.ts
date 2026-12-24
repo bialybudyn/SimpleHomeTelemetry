@@ -115,19 +115,49 @@ describe('obecność domowników (geofencing sieciowy)', () => {
 
   it('GPS: wejście/wyjście z geofence oraz priorytet GPS nad siecią', async () => {
     const { dad } = await setup();
-    b.presence.reportGps(dad.id, { event: 'enter' });
+    b.presence.report(dad.id, { event: 'enter' });
     expect(b.presence.isHome(String(dad.id))).toBe(true);
     expect(b.presence.snapshot().people.find((p) => p.accountId === dad.id)?.source).toBe('gps');
 
-    b.presence.reportGps(dad.id, { event: 'exit' });
+    b.presence.report(dad.id, { event: 'exit' });
     expect(b.presence.isHome(String(dad.id))).toBe(false);
 
     // sieć mówi „dom", ale świeży GPS „poza” wygrywa
     b.presence.observe(dad.id, '10.0.0.21');
     expect(b.presence.isHome(String(dad.id))).toBe(false);
     // kolejne wejście GPS → znów dom
-    b.presence.reportGps(dad.id, { event: 'enter' });
+    b.presence.report(dad.id, { event: 'enter' });
     expect(b.presence.isHome(String(dad.id))).toBe(true);
+  });
+
+  it('Wi-Fi: zgodny BSSID/SSID → dom; inny AP → poza; Wi-Fi > sieć', async () => {
+    b = createBackend(':memory:', { fetchOutdoor: async () => null });
+    b.start();
+    const dad = await b.accounts.create('tata', 'dlugie-haslo-123', 'admin');
+    b.presence.setConfig({ homeCidrs: ['10.0.0.0/24'], homeSsids: ['DomowaSiec'], homeBssids: ['AA:BB:CC:DD:EE:FF'] });
+
+    // samo skonfigurowanie Wi-Fi już włącza wykrywanie
+    expect(b.presence.snapshot().configured).toBe(true);
+
+    // zgodny BSSID (inna wielkość liter / myślniki) → dom, źródło wifi
+    b.presence.report(dad.id, { bssid: 'aa-bb-cc-dd-ee-ff' });
+    let p = () => b.presence.snapshot().people.find((x) => x.accountId === dad.id)!;
+    expect(p().home).toBe(true);
+    expect(p().source).toBe('wifi');
+
+    // obcy AP → poza, mimo że sieć (LAN) mówiłaby „dom”
+    b.presence.observe(dad.id, '10.0.0.21');
+    b.presence.report(dad.id, { bssid: '11:22:33:44:55:66' });
+    expect(p().home).toBe(false);
+    expect(p().source).toBe('wifi');
+
+    // zgodny SSID → dom
+    b.presence.report(dad.id, { ssid: 'DomowaSiec' });
+    expect(p().home).toBe(true);
+
+    // brak Wi-Fi (komórka) nie jest dowodem „poza”: zostaje świeży sygnał Wi-Fi „dom”
+    b.presence.report(dad.id, { wifi: false });
+    expect(p().home).toBe(true);
   });
 
   it('GPS: pozycja względem geofence + udostępnianie na mapę', async () => {
@@ -142,7 +172,7 @@ describe('obecność domowników (geofencing sieciowy)', () => {
     expect(snap0.home).toEqual({ lat: 52.0, lon: 21.0, radiusM: 150 });
 
     // pozycja w domu (ten sam punkt) → dom; udostępnianie → pozycja na mapie
-    b.presence.reportGps(dad.id, { lat: 52.0, lon: 21.0, accuracyM: 8, sharing: true });
+    b.presence.report(dad.id, { lat: 52.0, lon: 21.0, accuracyM: 8, sharing: true });
     let p = b.presence.snapshot().people.find((x) => x.accountId === dad.id)!;
     expect(p.home).toBe(true);
     expect(p.sharing).toBe(true);
@@ -150,13 +180,13 @@ describe('obecność domowników (geofencing sieciowy)', () => {
     expect(p.distanceM).toBe(0);
 
     // pozycja ~1 km na północ → poza domem
-    b.presence.reportGps(dad.id, { lat: 52.009, lon: 21.0, sharing: true });
+    b.presence.report(dad.id, { lat: 52.009, lon: 21.0, sharing: true });
     p = b.presence.snapshot().people.find((x) => x.accountId === dad.id)!;
     expect(p.home).toBe(false);
     expect(p.distanceM).toBeGreaterThan(700);
 
     // wyłączenie udostępniania → pozycja znika z mapy (ale stan dom/poza zostaje)
-    b.presence.reportGps(dad.id, { sharing: false });
+    b.presence.report(dad.id, { sharing: false });
     p = b.presence.snapshot().people.find((x) => x.accountId === dad.id)!;
     expect(p.lat).toBeNull();
     expect(p.sharing).toBe(false);
