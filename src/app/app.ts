@@ -125,6 +125,8 @@ export class App {
   readonly settingsSubTab = signal<ServerSubTab | undefined>(undefined);
   readonly weather = inject(Weather);
   readonly chat = inject(Chat);
+  /** Popup czatu otwierany okrągłym przyciskiem obok mikrofonu. */
+  readonly chatOpen = signal<boolean>(false);
 
   constructor() {
     // Skorupa aplikacji przekazuje swój adres w ?apphome — zapamiętujemy, by wrócić do ustawień aplikacji (nasłuch „hej dom" w tle).

@@ -16,12 +16,12 @@ import type { ChatMessage, ChatThread } from '../../models/chat.models';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (threads().length === 0) {
-      <div class="flex flex-col items-center justify-center gap-3 py-24 text-center text-slate-400">
+      <div class="flex h-full min-h-[320px] flex-col items-center justify-center gap-3 text-center text-slate-400">
         <mat-icon class="!w-10 !h-10 text-4xl text-slate-600">forum</mat-icon>
         <p class="text-sm">Czat rodzinny wymaga zalogowanego konta.</p>
       </div>
     } @else {
-      <div class="flex flex-col md:flex-row gap-3 h-[70vh] min-h-[460px]">
+      <div class="flex flex-col md:flex-row gap-3 h-full min-h-0">
         <!-- Lista rozmów -->
         <div class="md:w-64 shrink-0 flex md:flex-col gap-2 overflow-x-auto md:overflow-y-auto pb-1 md:pb-0 md:pr-1">
           @for (t of threads(); track t.thread) {
