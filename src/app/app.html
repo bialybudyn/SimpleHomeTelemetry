@@ -38,155 +38,15 @@
 }
 <header class="bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-4 lg:px-8 py-3.5">
   <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
-    
-    <!-- Strefa 1: Marka & Koordynator -->
-    <div class="flex items-center gap-3">
+
+    <!-- Logo → pulpit -->
+    <button type="button" (click)="setTab('dashboard')" class="flex items-center gap-3 cursor-pointer shrink-0" title="Pulpit na żywo">
       <img src="icons/icon-192.png?v=2" alt="SimpleHome" width="40" height="40" class="w-10 h-10 rounded-xl shadow-lg shadow-cyan-950/40 shrink-0" />
-      <div>
-        <div class="flex items-center gap-2">
-          <span class="text-base font-bold tracking-tight text-white hidden md:inline">SimpleHomeTelemetry</span>
-        </div>
-      </div>
-    </div>
+      <span class="text-base font-bold tracking-tight text-white hidden sm:inline">SimpleHomeTelemetry</span>
+    </button>
 
-    <!-- Strefa 2: Nawigacja zakładkowa — przewijany pasek, widoczny też w apce -->
-    <nav class="flex min-w-0 flex-1 items-center p-1 rounded-xl bg-slate-950 border border-slate-800 text-xs font-medium overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      <button
-        (click)="setTab('dashboard')"
-        class="flex items-center gap-2 px-4 py-2 rounded-lg transition-all whitespace-nowrap cursor-pointer"
-        [class.bg-slate-800]="activeTab() === 'dashboard'"
-        [class.text-white]="activeTab() === 'dashboard'"
-        [class.shadow-sm]="activeTab() === 'dashboard'"
-        [class.text-slate-400]="activeTab() !== 'dashboard'"
-        [class.hover:text-white]="activeTab() !== 'dashboard'"
-      >
-        <mat-icon class="text-sm !w-4 !h-4">dashboard</mat-icon>
-        <span class="font-bold">Pulpit na żywo</span>
-      </button>
-
-
-      <button
-        (click)="setTab('analytics')"
-        class="flex items-center gap-2 px-4 py-2 rounded-lg transition-all whitespace-nowrap cursor-pointer"
-        [class.bg-slate-800]="activeTab() === 'analytics'"
-        [class.text-white]="activeTab() === 'analytics'"
-        [class.shadow-sm]="activeTab() === 'analytics'"
-        [class.text-slate-400]="activeTab() !== 'analytics'"
-        [class.hover:text-white]="activeTab() !== 'analytics'"
-      >
-        <mat-icon class="text-sm !w-4 !h-4">insights</mat-icon>
-        <span class="font-bold">Analityka (Chart.js)</span>
-      </button>
-
-      @if (tabAllowed('weather')) {
-      <button
-        (click)="setTab('weather')"
-        class="flex items-center gap-2 px-4 py-2 rounded-lg transition-all whitespace-nowrap cursor-pointer"
-        [class.bg-slate-800]="activeTab() === 'weather'"
-        [class.text-white]="activeTab() === 'weather'"
-        [class.shadow-sm]="activeTab() === 'weather'"
-        [class.text-slate-400]="activeTab() !== 'weather'"
-        [class.hover:text-white]="activeTab() !== 'weather'"
-      >
-        <mat-icon class="text-sm !w-4 !h-4 text-cyan-400">cloud</mat-icon>
-        <span class="font-bold">Pogoda IMGW</span>
-      </button>
-      }
-
-      @if (tabAllowed('energy')) {
-      <button
-        (click)="setTab('energy')"
-        class="flex items-center gap-2 px-4 py-2 rounded-lg transition-all whitespace-nowrap cursor-pointer"
-        [class.bg-slate-800]="activeTab() === 'energy'"
-        [class.text-white]="activeTab() === 'energy'"
-        [class.shadow-sm]="activeTab() === 'energy'"
-        [class.text-slate-400]="activeTab() !== 'energy'"
-        [class.hover:text-white]="activeTab() !== 'energy'"
-      >
-        <mat-icon class="text-sm !w-4 !h-4 text-amber-400">bolt</mat-icon>
-        <span class="font-bold">Monitor Energii</span>
-      </button>
-      }
-
-      @if (tabAllowed('automations')) {
-      <button
-        (click)="setTab('automations')"
-        class="flex items-center gap-2 px-4 py-2 rounded-lg transition-all whitespace-nowrap cursor-pointer"
-        [class.bg-slate-800]="activeTab() === 'automations'"
-        [class.text-white]="activeTab() === 'automations'"
-        [class.shadow-sm]="activeTab() === 'automations'"
-        [class.text-slate-400]="activeTab() !== 'automations'"
-        [class.hover:text-white]="activeTab() !== 'automations'"
-      >
-        <mat-icon class="text-sm !w-4 !h-4 text-fuchsia-400">smart_toy</mat-icon>
-        <span class="font-bold">Automatyzacje</span>
-      </button>
-      }
-
-      @if (tabAllowed('cctv')) {
-      <button
-        (click)="setTab('cctv')"
-        class="flex items-center gap-2 px-4 py-2 rounded-lg transition-all whitespace-nowrap cursor-pointer"
-        [class.bg-slate-800]="activeTab() === 'cctv'"
-        [class.text-white]="activeTab() === 'cctv'"
-        [class.shadow-sm]="activeTab() === 'cctv'"
-        [class.text-slate-400]="activeTab() !== 'cctv'"
-        [class.hover:text-white]="activeTab() !== 'cctv'"
-      >
-        <mat-icon class="text-sm !w-4 !h-4 text-rose-400">videocam</mat-icon>
-        <span class="font-bold">CCTV</span>
-      </button>
-      }
-
-      @if (tabAllowed('uptime')) {
-      <button
-        (click)="setTab('uptime')"
-        class="flex items-center gap-2 px-4 py-2 rounded-lg transition-all whitespace-nowrap cursor-pointer"
-        [class.bg-slate-800]="activeTab() === 'uptime'"
-        [class.text-white]="activeTab() === 'uptime'"
-        [class.shadow-sm]="activeTab() === 'uptime'"
-        [class.text-slate-400]="activeTab() !== 'uptime'"
-        [class.hover:text-white]="activeTab() !== 'uptime'"
-      >
-        <mat-icon class="text-sm !w-4 !h-4 text-emerald-400">monitor_heart</mat-icon>
-        <span class="font-bold">Dostępność</span>
-      </button>
-      }
-
-      @if (tabAllowed('chat')) {
-      <button
-        (click)="setTab('chat')"
-        class="flex items-center gap-2 px-4 py-2 rounded-lg transition-all whitespace-nowrap cursor-pointer"
-        [class.bg-slate-800]="activeTab() === 'chat'"
-        [class.text-white]="activeTab() === 'chat'"
-        [class.shadow-sm]="activeTab() === 'chat'"
-        [class.text-slate-400]="activeTab() !== 'chat'"
-        [class.hover:text-white]="activeTab() !== 'chat'"
-      >
-        <mat-icon class="text-sm !w-4 !h-4 text-sky-400">forum</mat-icon>
-        <span class="font-bold">Czat</span>
-        @if (chat.totalUnread() > 0) {
-        <span class="ml-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">{{ chat.totalUnread() }}</span>
-        }
-      </button>
-      }
-
-      <button
-        (click)="setTab('settings')"
-        class="flex items-center gap-2 px-4 py-2 rounded-lg transition-all whitespace-nowrap cursor-pointer"
-        [class.bg-slate-800]="activeTab() === 'settings'"
-        [class.text-white]="activeTab() === 'settings'"
-        [class.shadow-sm]="activeTab() === 'settings'"
-        [class.text-slate-400]="activeTab() !== 'settings'"
-        [class.hover:text-white]="activeTab() !== 'settings'"
-      >
-        <mat-icon class="text-sm !w-4 !h-4">settings</mat-icon>
-        <span class="font-bold">Ustawienia serwera</span>
-      </button>
-    </nav>
-
-    <!-- Wąskie ekrany / apka: status + hamburger (akcje). Zakładki są w przewijanym pasku wyżej. -->
-    <div class="flex xl:hidden items-center gap-2 shrink-0">
+    <!-- Status połączenia + hamburger: całe menu (zakładki, akcje, konto) -->
+    <div class="flex items-center gap-2 shrink-0">
       <span
         class="w-2.5 h-2.5 rounded-full"
         [class.bg-emerald-500]="telemetry.connectionStatus() === 'connected'"
@@ -195,6 +55,9 @@
         [class.bg-rose-500]="telemetry.connectionStatus() === 'disconnected'"
         [title]="telemetry.connectionStatus()"
       ></span>
+      @if (chat.totalUnread() > 0 && !mobileMenuOpen()) {
+      <span class="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">{{ chat.totalUnread() }}</span>
+      }
       <button
         (click)="toggleMobileMenu()"
         class="flex items-center justify-center p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
@@ -205,130 +68,19 @@
       </button>
     </div>
 
-    <!-- Strefa 3: Status WebSocket & Przycisk parowania (szerokie ekrany) -->
-    <div class="hidden xl:flex items-center gap-3 shrink-0">
-      <!-- Status połączenia strumieniowego -->
-      <div
-        class="flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-mono"
-        [class.bg-emerald-950/40]="telemetry.connectionStatus() === 'connected'"
-        [class.border-emerald-800/60]="telemetry.connectionStatus() === 'connected'"
-        [class.bg-slate-950]="telemetry.connectionStatus() === 'connecting'"
-        [class.border-slate-800]="telemetry.connectionStatus() === 'connecting'"
-        [class.bg-rose-950/40]="telemetry.connectionStatus() === 'disconnected'"
-        [class.border-rose-800/60]="telemetry.connectionStatus() === 'disconnected'"
-      >
-        <span
-          class="w-2.5 h-2.5 rounded-full"
-          [class.bg-emerald-500]="telemetry.connectionStatus() === 'connected'"
-          [class.shadow-sm]="telemetry.connectionStatus() === 'connected'"
-          [class.shadow-emerald-500/50]="telemetry.connectionStatus() === 'connected'"
-          [class.bg-amber-500]="telemetry.connectionStatus() === 'connecting'"
-          [class.animate-pulse]="telemetry.connectionStatus() === 'connecting'"
-          [class.bg-rose-500]="telemetry.connectionStatus() === 'disconnected'"
-        ></span>
-        <span class="text-slate-300">
-          @if (telemetry.connectionStatus() === 'connected') {
-            Połączono (Live)
-          } @else if (telemetry.connectionStatus() === 'connecting') {
-            Łączenie...
-          } @else {
-            Rozłączono
-          }
-        </span>
-      </div>
-
-      <!-- Przycisk Wyciszenia Alarmu Dźwiękowego -->
-      <button
-        (click)="telemetry.toggleMuted()"
-        class="flex items-center justify-center p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 shadow-sm transition-all cursor-pointer"
-        [title]="telemetry.isMuted() ? 'Dźwiękowe alarmy wyciszone (kliknij aby włączyć)' : 'Dźwiękowe alarmy włączone (kliknij aby wyciszyć)'"
-      >
-        <mat-icon class="text-sm !w-4.5 !h-4.5" [class.text-rose-400]="telemetry.isMuted()" [class.text-emerald-400]="!telemetry.isMuted()">
-          {{ telemetry.isMuted() ? 'volume_off' : 'volume_up' }}
-        </mat-icon>
-      </button>
-
-
-
-      @if (!restricted()) {
-      <!-- Przycisk Panelu Konfiguracja Urządzenia (Sonoff / Tuya) -->
-      <button
-        (click)="openDeviceConfigModal()"
-        class="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 shadow-sm transition-all cursor-pointer"
-        title="Konfiguracja urządzeń Wi-Fi Sonoff i Tuya"
-      >
-        <mat-icon class="text-sm !w-4 !h-4 text-cyan-400">tune</mat-icon>
-        <span class="hidden md:inline font-bold">Konfiguracja (Sonoff/Tuya)</span>
-      </button>
-
-      <!-- Przycisk Synchronizacji z Zigbee2MQTT -->
-      <button
-        (click)="telemetry.syncMqttDevices()"
-        class="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 shadow-sm transition-all cursor-pointer"
-        [disabled]="telemetry.isSyncing()"
-        title="Odczytaj stan urządzeń, które na to pozwalają (zasilane z sieci, gniazdka Wi-Fi). Czujniki bateryjne nie odpowiadają na żądanie."
-      >
-        <mat-icon class="text-sm !w-4 !h-4 text-emerald-400">sync</mat-icon>
-        <span class="font-bold">Sync Z2M</span>
-      </button>
-
-      <!-- Przycisk Parowania Permit-Join z odliczaniem -->
-      <button
-        (click)="triggerPairing()"
-        [disabled]="telemetry.isPairing()"
-        class="flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-800 disabled:text-slate-500 text-white shadow-md shadow-cyan-900/30 transition-all cursor-pointer"
-        title="Włącz tryb parowania Zigbee permit-join na 160 sekund"
-      >
-        <mat-icon
-          class="text-sm !w-4 !h-4"
-          [class.animate-spin]="telemetry.isPairing()"
-        >
-          {{ telemetry.isPairing() ? 'refresh' : 'sensors' }}
-        </mat-icon>
-        <span class="font-bold tracking-wide">
-          @if (telemetry.isPairing()) {
-            Zigbee ({{ telemetry.pairingRemainingSeconds() }}s)
-          } @else {
-            Zigbee
-          }
-        </span>
-      </button>
-
-      <!-- Urządzenia Wi-Fi (Sonoff / Tuya) -->
-      <button
-        (click)="openWifiModal()"
-        class="flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-900/30 transition-all cursor-pointer"
-        title="Dodawanie i konfiguracja urządzeń Wi-Fi Sonoff i Tuya"
-      >
-        <mat-icon class="text-sm !w-4 !h-4">wifi</mat-icon>
-        <span class="font-bold tracking-wide">Wi-Fi</span>
-      </button>
-
-      }
-      <!-- Konto: kto jest zalogowany + wylogowanie -->
-      @if (auth.enabled() && auth.user(); as u) {
-        <button
-          (click)="openAccounts()"
-          class="flex items-center gap-1.5 pl-1.5 pr-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200 cursor-pointer"
-          [title]="'Zalogowano jako ' + u.username + ' — konto i hasło'"
-        >
-          <span class="w-6 h-6 rounded-md bg-cyan-950 border border-cyan-800 text-cyan-300 flex items-center justify-center font-black uppercase text-[11px]">{{ u.username.slice(0, 1) }}</span>
-          <span class="font-semibold max-w-[7rem] truncate hidden lg:inline">{{ u.username }}</span>
-        </button>
-        <button
-          (click)="auth.logout()"
-          class="flex items-center justify-center p-2 rounded-lg bg-slate-800 hover:bg-rose-900/50 text-slate-300 hover:text-rose-200 border border-slate-700 cursor-pointer"
-          title="Wyloguj"
-          aria-label="Wyloguj"
-        >
-          <mat-icon class="text-sm !w-4 !h-4">logout</mat-icon>
-        </button>
-      }
-    </div>
-
-    <!-- Rozwijane menu (hamburger): akcje i konto. Zakładki są w przewijanym pasku wyżej. -->
+    <!-- Rozwijane menu: wszystkie zakładki + akcje + konto -->
     @if (mobileMenuOpen()) {
-      <div class="w-full xl:hidden flex flex-col gap-1.5 pt-2">
+      <div class="w-full flex flex-col gap-1.5 pt-2">
+        <button (click)="setTab('dashboard')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='dashboard'" [class.text-white]="activeTab()==='dashboard'" [class.text-slate-300]="activeTab()!=='dashboard'"><mat-icon class="text-base !w-5 !h-5 text-cyan-400">dashboard</mat-icon>Pulpit na żywo</button>
+        <button (click)="setTab('analytics')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='analytics'" [class.text-white]="activeTab()==='analytics'" [class.text-slate-300]="activeTab()!=='analytics'"><mat-icon class="text-base !w-5 !h-5 text-violet-400">insights</mat-icon>Analityka</button>
+        @if (tabAllowed('weather')) { <button (click)="setTab('weather')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='weather'" [class.text-white]="activeTab()==='weather'" [class.text-slate-300]="activeTab()!=='weather'"><mat-icon class="text-base !w-5 !h-5 text-sky-400">cloud</mat-icon>Pogoda IMGW</button> }
+        @if (tabAllowed('energy')) { <button (click)="setTab('energy')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='energy'" [class.text-white]="activeTab()==='energy'" [class.text-slate-300]="activeTab()!=='energy'"><mat-icon class="text-base !w-5 !h-5 text-amber-400">bolt</mat-icon>Monitor Energii</button> }
+        @if (tabAllowed('automations')) { <button (click)="setTab('automations')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='automations'" [class.text-white]="activeTab()==='automations'" [class.text-slate-300]="activeTab()!=='automations'"><mat-icon class="text-base !w-5 !h-5 text-fuchsia-400">smart_toy</mat-icon>Automatyzacje</button> }
+        @if (tabAllowed('cctv')) { <button (click)="setTab('cctv')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='cctv'" [class.text-white]="activeTab()==='cctv'" [class.text-slate-300]="activeTab()!=='cctv'"><mat-icon class="text-base !w-5 !h-5 text-rose-400">videocam</mat-icon>CCTV</button> }
+        @if (tabAllowed('uptime')) { <button (click)="setTab('uptime')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='uptime'" [class.text-white]="activeTab()==='uptime'" [class.text-slate-300]="activeTab()!=='uptime'"><mat-icon class="text-base !w-5 !h-5 text-emerald-400">monitor_heart</mat-icon>Dostępność</button> }
+        @if (tabAllowed('chat')) { <button (click)="setTab('chat')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='chat'" [class.text-white]="activeTab()==='chat'" [class.text-slate-300]="activeTab()!=='chat'"><mat-icon class="text-base !w-5 !h-5 text-sky-400">forum</mat-icon>Czat @if (chat.totalUnread() > 0) { <span class="ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">{{ chat.totalUnread() }}</span> }</button> }
+        <button (click)="setTab('settings')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='settings'" [class.text-white]="activeTab()==='settings'" [class.text-slate-300]="activeTab()!=='settings'"><mat-icon class="text-base !w-5 !h-5 text-slate-400">settings</mat-icon>Ustawienia serwera</button>
+        <div class="h-px bg-slate-800 my-1"></div>
         <button (click)="telemetry.toggleMuted()" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-slate-200 bg-slate-800 border border-slate-700 cursor-pointer"><mat-icon class="text-base !w-5 !h-5" [class.text-rose-400]="telemetry.isMuted()" [class.text-emerald-400]="!telemetry.isMuted()">{{ telemetry.isMuted() ? 'volume_off' : 'volume_up' }}</mat-icon>{{ telemetry.isMuted() ? 'Włącz dźwięk alarmów' : 'Wycisz dźwięk alarmów' }}</button>
         @if (!restricted()) {
         <button (click)="openDeviceConfigModal(); mobileMenuOpen.set(false)" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-cyan-300 bg-cyan-500/10 border border-cyan-500/30 cursor-pointer"><mat-icon class="text-base !w-5 !h-5 text-cyan-400">tune</mat-icon>Konfiguracja (Sonoff/Tuya)</button>
@@ -343,7 +95,6 @@
         }
       </div>
     }
-
   </div>
 
   <!-- Pasek aktywnego parowania (odliczanie 60s) -->
