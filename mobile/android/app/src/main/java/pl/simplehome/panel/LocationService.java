@@ -57,6 +57,7 @@ public class LocationService extends Service implements LocationListener {
     private Handler main;
     private Location last;
     private volatile boolean running = false;
+    private volatile boolean firstSend = true;
 
     /** Startuje usługę tylko gdy udostępnianie pozycji jest włączone w ustawieniach. */
     static void start(Context ctx) {
@@ -102,6 +103,7 @@ public class LocationService extends Service implements LocationListener {
             main = new Handler(Looper.getMainLooper());
             startUpdates();
             main.postDelayed(heartbeat, HEARTBEAT_MS);
+            diag("usługa wystartowała, nasłuch GPS/sieć");
         }
         return START_STICKY;
     }
@@ -173,10 +175,31 @@ public class LocationService extends Service implements LocationListener {
                     } else if (r.code() == 401) {
                         updateNotification("Zaloguj się w panelu, aby udostępniać pozycję.");
                     }
+                    if (firstSend) { firstSend = false; diag("pierwszy POST pozycji: " + r.code()); }
                 }
             } catch (Exception e) {
                 Log.w(TAG, "send: " + e.getMessage());
+                if (firstSend) { firstSend = false; diag("pierwszy POST pozycji — błąd: " + e.getMessage()); }
             }
+        });
+    }
+
+    /** Diagnostyka do dziennika serwera (/api/voice/log, trasa publiczna) — żeby dało się sprawdzić, co robi telefon. */
+    private void diag(String msg) {
+        final String base = AlarmPrefs.locBase(this);
+        if (base == null || base.isEmpty() || client == null || net == null) return;
+        net.post(() -> {
+            try {
+                JSONObject b = new JSONObject();
+                b.put("name", "GeoShare");
+                b.put("message", msg);
+                b.put("agent", Build.MODEL);
+                Request.Builder rb = new Request.Builder().url(base + "/api/voice/log").post(RequestBody.create(JSON, b.toString()));
+                String cookie = CookieManager.getInstance().getCookie(base);
+                if (cookie != null && !cookie.isEmpty()) rb.header("Cookie", cookie);
+                rb.header("Origin", base);
+                try (Response r = client.newCall(rb.build()).execute()) { /* ignorujemy odpowiedź */ }
+            } catch (Exception ignored) {}
         });
     }
 

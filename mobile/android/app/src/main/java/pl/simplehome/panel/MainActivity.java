@@ -60,5 +60,10 @@ public class MainActivity extends BridgeActivity {
             WebSettings settings = webView.getSettings();
             settings.setTextZoom(100);
         }
+        // Gdy udostępnianie pozycji jest włączone i jest już zgoda — upewnij się, że usługa działa
+        // (np. po nadaniu zgody ręcznie w ustawieniach aplikacji i powrocie tutaj).
+        if (AlarmPrefs.locShare(this) && GeoSharePlugin.granted(this)) {
+            LocationService.start(this);
+        }
     }
 }

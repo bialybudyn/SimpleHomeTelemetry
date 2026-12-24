@@ -110,6 +110,8 @@
     <span style="font-weight:700;color:#cbd5e1;font-size:13px">Udostępniaj moją pozycję (GPS)</span>
   </label>
   <p class="hint" style="margin-top:6px">Aplikacja wysyła Twoją pozycję do panelu, żeby rodzina widziała Cię na mapie rodziny — także w tle. Wymaga zgody na lokalizację („zawsze”) i zużywa trochę baterii.</p>
+  <div id="geoStatus" class="hint" style="margin-top:4px"></div>
+  <button id="geoPerm" class="ghost hidden" type="button" style="margin-top:8px">Zezwól na lokalizację (otwórz ustawienia)</button>
 
   <button id="check" class="primary" type="button">Sprawdź i połącz</button>
   <button id="openPanel" class="ghost hidden" type="button">Otwórz panel</button>
@@ -182,6 +184,25 @@
   // pozycję POST-em do /api/presence/report, a panel pokazuje ją na mapie rodziny.
   function configureGeo(base) {
     try { const g = geoPlugin(); if (g && g.configure) g.configure({ base: base, enabled: localStorage.getItem(GEOSHARE) === '1' }); } catch (_) {}
+    refreshGeoStatus();
+  }
+
+  // Pokaż stan zgody na lokalizację i — gdy jej brak — podpowiedz nadanie ręczne (pewna droga).
+  async function refreshGeoStatus() {
+    const el = $('geoStatus'), btn = $('geoPerm');
+    if (!el) return;
+    if (localStorage.getItem(GEOSHARE) !== '1') { el.textContent = ''; if (btn) btn.classList.add('hidden'); return; }
+    const g = geoPlugin();
+    if (!g || !g.status) { el.textContent = 'Udostępnianie działa tylko w aplikacji.'; if (btn) btn.classList.add('hidden'); return; }
+    try {
+      const s = await g.status();
+      const ok = !!s.granted && !!s.background;
+      el.textContent = 'Zgoda na lokalizację: ' + (s.granted ? 'tak' : 'NIE') + ' • w tle („zawsze”): ' + (s.background ? 'tak' : 'nie');
+      el.style.color = ok ? '#6ee7b7' : '#fca5a5';
+      if (btn) btn.classList.toggle('hidden', ok);
+    } catch (_) {
+      el.textContent = 'Nie udało się sprawdzić zgody — nadaj ją w ustawieniach.'; if (btn) btn.classList.remove('hidden');
+    }
   }
 
   async function currentVersionCode() {
@@ -388,11 +409,13 @@
     $('geoshare').addEventListener('change', () => {
       localStorage.setItem(GEOSHARE, $('geoshare').checked ? '1' : '0');
       const base = localStorage.getItem(LAST) || norm($('local').value) || norm($('zt').value);
-      if (base) configureGeo(base);
+      if (base) configureGeo(base); else refreshGeoStatus();
     });
+    $('geoPerm').addEventListener('click', () => { const g = geoPlugin(); try { if (g && g.openSettings) g.openSettings(); } catch (_) {} setTimeout(refreshGeoStatus, 1200); });
+    refreshGeoStatus();
     $('hwBattery').addEventListener('click', () => { try { const ap = alarmPlugin(); if (ap && ap.openSetting) ap.openSetting({ which: 'battery' }); } catch (_) {} });
     $('openPanel').addEventListener('click', () => { const last = localStorage.getItem(LAST); if (last) goTo(last); });
-    $('ver').textContent = 'SimpleHome mobile 0.9.0';
+    $('ver').textContent = 'SimpleHome mobile 0.9.1';
     // Wejście z panelu („Ustawienia aplikacji") — pokaż ustawienia, nie łącz automatycznie.
     if (location.hash === '#app') {
       showConfig();
