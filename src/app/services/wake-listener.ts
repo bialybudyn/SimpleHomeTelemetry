@@ -75,7 +75,7 @@ export class WakeListener {
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
     } catch (e) {
-      this.fail(e instanceof DOMException && e.name === 'NotAllowedError' ? 'Brak zgody na mikrofon — zezwól w ustawieniach strony.' : `Nie mogę włączyć mikrofonu: ${e instanceof Error ? e.message : e}`, false);
+      this.fail(e instanceof DOMException && e.name === 'NotAllowedError' ? 'Brak zgody na mikrofon — zezwól w ustawieniach aplikacji lub strony.' : `Nie mogę włączyć mikrofonu: ${e instanceof Error ? e.message : e}`, false);
       return;
     }
     if (!this.enabled()) return this.stop('off', null);

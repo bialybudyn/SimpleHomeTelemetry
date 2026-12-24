@@ -95,5 +95,8 @@
 
     <!-- Nasłuch „hej dom": mikrofon + usługa pierwszoplanowa typu mikrofon (API 34+). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Mikrofon w WebView (panel „Głos" → getUserMedia): Capacitor żąda OBU uprawnień naraz,
+         więc bez MODIFY_AUDIO_SETTINGS odmawia dostępu do mikrofonu (NotAllowedError). -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 </manifest>

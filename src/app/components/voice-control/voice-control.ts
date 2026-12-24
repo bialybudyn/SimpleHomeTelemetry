@@ -405,7 +405,7 @@ export class VoiceControl {
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
     } catch (e) {
-      this.error.set(e instanceof DOMException && e.name === 'NotAllowedError' ? 'Brak zgody na mikrofon — zezwól w ustawieniach strony.' : `Nie mogę włączyć mikrofonu: ${e instanceof Error ? e.message : e}`);
+      this.error.set(e instanceof DOMException && e.name === 'NotAllowedError' ? 'Brak zgody na mikrofon — zezwól w ustawieniach aplikacji lub strony.' : `Nie mogę włączyć mikrofonu: ${e instanceof Error ? e.message : e}`);
       return;
     }
     const ctx = new AudioContext();
