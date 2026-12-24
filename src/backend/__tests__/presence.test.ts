@@ -1,0 +1,115 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { createBackend, type Backend } from '../context';
+import type { Automation } from '../../app/models/automation.models';
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe('obecność domowników (geofencing sieciowy)', () => {
+  let b: Backend;
+  afterEach(() => {
+    b?.stop();
+    b?.db.close();
+  });
+
+  async function setup() {
+    b = createBackend(':memory:', { fetchOutdoor: async () => null });
+    b.start();
+    const dad = await b.accounts.create('tata', 'dlugie-haslo-123', 'admin');
+    const mom = await b.accounts.create('mama', 'dlugie-haslo-123', 'user');
+    b.presence.setConfig({ homeCidrs: ['10.0.0.0/24'], awayTimeoutMin: 0 });
+    const count = (m: string) => b.notifier.list().filter((n) => n.message === m).length;
+    return { dad, mom, count };
+  }
+
+  it('LAN → dom; dom jest trwały bez dowodu wyjścia; dopiero adres spoza domu → poza', async () => {
+    const { dad } = await setup();
+    expect(b.presence.snapshot().anyoneHome).toBe(false);
+
+    b.presence.observe(dad.id, '10.0.0.21');
+    const snap = b.presence.snapshot();
+    expect(snap.anyoneHome).toBe(true);
+    expect(snap.homeCount).toBe(1);
+    expect(snap.people.find((p) => p.accountId === dad.id)?.home).toBe(true);
+    expect(snap.configured).toBe(true);
+
+    // loopback i adres spoza konfiguracji są ignorowane; dom trwa (brak dowodu wyjścia)
+    b.presence.observe(dad.id, '127.0.0.1');
+    expect(b.presence.isHome(String(dad.id))).toBe(true);
+
+    // realny dowód spoza domu (ZeroTier/internet) → poza domem
+    b.presence.observe(dad.id, '10.10.8.74');
+    expect(b.presence.isHome(String(dad.id))).toBe(false);
+    expect(b.presence.snapshot().anyoneHome).toBe(false);
+  });
+
+  it('bez skonfigurowanej podsieci obecność nie działa', async () => {
+    b = createBackend(':memory:', { fetchOutdoor: async () => null });
+    b.start();
+    const x = await b.accounts.create('ktos', 'dlugie-haslo-123', 'user');
+    b.presence.observe(x.id, '10.0.0.21');
+    const snap = b.presence.snapshot();
+    expect(snap.configured).toBe(false);
+    expect(snap.anyoneHome).toBe(false);
+  });
+
+  it('wyzwalacz „ktokolwiek: przyjście/wyjście” odpala tylko przy zmianie zajętości domu', async () => {
+    const { dad, mom, count } = await setup();
+    const arrive: Automation = {
+      id: 'arr', name: 'ktoś wrócił', enabled: true, cooldownSec: 0,
+      trigger: { kind: 'presence', who: 'anyone', event: 'arrive' },
+      conditions: { logic: 'AND', items: [] },
+      actions: [{ kind: 'notification', level: 'info', subject: 'Dom', message: 'ktos-wrocil' }],
+    };
+    const leave: Automation = {
+      id: 'lea', name: 'dom pusty', enabled: true, cooldownSec: 0,
+      trigger: { kind: 'presence', who: 'anyone', event: 'leave' },
+      conditions: { logic: 'AND', items: [] },
+      actions: [{ kind: 'notification', level: 'info', subject: 'Dom', message: 'dom-pusty' }],
+    };
+    b.rules.create(arrive);
+    b.rules.create(leave);
+
+    b.presence.observe(dad.id, '10.0.0.21'); // 0→1: przyjście
+    await wait(30);
+    expect(count('ktos-wrocil')).toBe(1);
+
+    b.presence.observe(mom.id, '10.0.0.22'); // 1→2: bez zmiany zajętości
+    await wait(30);
+    expect(count('ktos-wrocil')).toBe(1);
+
+    b.presence.observe(dad.id, '10.10.8.1'); // 2→1: wciąż ktoś w domu
+    await wait(30);
+    expect(count('dom-pusty')).toBe(0);
+
+    b.presence.observe(mom.id, '10.10.8.1'); // 1→0: dom opustoszał
+    await wait(30);
+    expect(count('dom-pusty')).toBe(1);
+  });
+
+  it('wyzwalacz dla konkretnej osoby + warunek-strażnik „obecność”', async () => {
+    const { dad, mom, count } = await setup();
+    const rule: Automation = {
+      id: 'p1', name: 'tata wrócił, gdy mamy nie ma', enabled: true, cooldownSec: 0,
+      trigger: { kind: 'presence', who: dad.id, event: 'arrive' },
+      conditions: { logic: 'AND', items: [{ kind: 'presence', who: mom.id, state: 'away' }] },
+      actions: [{ kind: 'notification', level: 'info', subject: 'x', message: 'tata-sam' }],
+    };
+    b.rules.create(rule);
+
+    // mama w domu → warunek (mama poza domem) niespełniony → nie odpala
+    b.presence.observe(mom.id, '10.0.0.30');
+    await wait(30);
+    b.presence.observe(dad.id, '10.0.0.21');
+    await wait(30);
+    expect(count('tata-sam')).toBe(0);
+
+    // obie osoby wychodzą, potem tata wraca sam → warunek spełniony → odpala
+    b.presence.observe(mom.id, '10.10.8.1');
+    await wait(30);
+    b.presence.observe(dad.id, '10.10.8.1');
+    await wait(30);
+    b.presence.observe(dad.id, '10.0.0.21');
+    await wait(30);
+    expect(count('tata-sam')).toBe(1);
+  });
+});

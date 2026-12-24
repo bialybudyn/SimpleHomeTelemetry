@@ -16,6 +16,7 @@ import { BackupManager } from '../backup-manager/backup-manager';
 import { UpdateManager } from './update-manager';
 import { AccountsManager } from './accounts-manager';
 import { HelpManual } from './help-manual';
+import { PresenceSettings } from './presence-settings';
 import { Auth } from '../../services/auth';
 import { Telemetry } from '../../services/telemetry';
 
@@ -26,6 +27,7 @@ export type ServerSubTab =
   | 'notifications'
   | 'accounts'
   | 'update'
+  | 'presence'
   | 'help';
 
 interface SubTabItem {
@@ -49,6 +51,7 @@ interface SubTabItem {
     AccountsManager,
     RoomsManager,
     HelpManual,
+    PresenceSettings,
   ],
   template: `
     <div class="space-y-6">
@@ -174,6 +177,9 @@ interface SubTabItem {
                 <div class="p-5 text-sm text-slate-400">Wczytywanie…</div>
               }
             }
+            @case ('presence') {
+              <app-presence-settings></app-presence-settings>
+            }
             @case ('help') {
               <app-help-manual></app-help-manual>
             }
@@ -249,6 +255,12 @@ export class ServerSettings {
         title: 'Aktualizacja',
         subtitle: 'Wersja i aktualizacja panelu',
         icon: 'system_update',
+      },
+      {
+        id: 'presence',
+        title: 'Obecność (geofencing)',
+        subtitle: 'Kto jest w domu — sceny',
+        icon: 'home_pin',
       },
       {
         id: 'help',

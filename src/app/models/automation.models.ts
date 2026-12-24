@@ -30,7 +30,13 @@ export type AutomationTrigger =
   /** Alarm wywołany (czujnik alarmu przy uzbrojonym domu, Ustawienia alarmu). */
   | { kind: 'alarm' }
   /** Ruch albo otwarcie na którymkolwiek z czujników (brak ruchu → ruch, zamknięte → otwarte). */
-  | { kind: 'motion'; deviceIds: string[] };
+  | { kind: 'motion'; deviceIds: string[] }
+  /**
+   * Obecność domowników (geofencing). who: id konta albo 'anyone' (ktokolwiek).
+   * 'arrive' = przyjście, 'leave' = wyjście. Dla 'anyone': 'arrive' odpala, gdy dom był pusty
+   * i ktoś wrócił; 'leave' — gdy wyszła ostatnia osoba (dom opustoszał).
+   */
+  | { kind: 'presence'; who: 'anyone' | number; event: 'arrive' | 'leave' };
 
 /**
  * Wstawki w treści komunikatu i powiadomienia z automatyzacji.
@@ -71,7 +77,9 @@ export type AutomationCondition =
    * offsetMin wydłuża ciemność (np. 30 = ciemno już 30 min przed zachodem i jeszcze 30 min po wschodzie);
    * ujemny skraca.
    */
-  | { kind: 'sun'; is: 'dark' | 'light'; offsetMin?: number };
+  | { kind: 'sun'; is: 'dark' | 'light'; offsetMin?: number }
+  /** Obecność: czy dana osoba (id konta) albo ktokolwiek ('anyone') jest w domu. */
+  | { kind: 'presence'; who: 'anyone' | number; state: 'home' | 'away' };
 
 /** Największy zapas przy warunku słońca (min). */
 export const MAX_SUN_OFFSET_MIN = 180;

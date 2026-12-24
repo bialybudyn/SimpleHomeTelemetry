@@ -156,4 +156,15 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
       'Taki komunikat można też dodać jako akcję w Automatyzacjach. Obsługiwane są LG webOS, Philips oraz Android TV / Google TV.',
     ],
   },
+  presence: {
+    title: 'Obecność (geofencing)',
+    icon: 'home_pin',
+    body: [
+      'Dom rozpoznaje, kto jest w środku, po sieci: gdy telefon jest w zasięgu domowego Wi‑Fi, panel widzi jego adres z domowej podsieci i uznaje osobę za „w domu". Połączenie spoza domu (ZeroTier, internet) oznacza „poza domem". Nie używa GPS ani lokalizacji w tle.',
+      'Najpierw w Ustawieniach → Obecność podaj podsieć domową (zwykle /24) — najprościej przyciskiem „Użyj mojej sieci", gdy jesteś w domu. Bez tego obecność jest wyłączona.',
+      'Obecność jest „bezpiecznie trwała": osoba przestaje być „w domu" dopiero po realnym połączeniu spoza domu, więc uśpiony w domu telefon nie zgłasza fałszywego wyjścia. Opcjonalny „czas do poza domem" może dodatkowo uznać wyjście po dłuższej ciszy.',
+      'W Automatyzacjach dochodzi wyzwalacz „Obecność" (np. „ktokolwiek: wyjście" → uzbrój alarm i obniż ogrzewanie; „ktoś: przyjście" → komfort) oraz warunek-strażnik „Obecność" (np. akcja tylko, gdy nikogo nie ma). „Ktokolwiek" reaguje na opustoszenie i ponowne zajęcie domu.',
+      'Każde konto to jedna osoba — dodaj konta w Ustawieniach → Konta, by rozróżniać domowników. Dokładne wykrywanie wyjścia (promień, wyprzedzenie) dojdzie z wariantem GPS.',
+    ],
+  },
 };

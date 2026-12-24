@@ -16,6 +16,7 @@ import type {
   InverterMetric,
 } from '../../models/automation.models';
 import { BUTTON_ACTION_LABELS, TEXT_VARS, activeWindowLabel } from '../../models/automation.models';
+import type { PresenceSnapshot } from '../../models/presence.models';
 import type { Device } from '../../models/telemetry.models';
 import type { FireplaceMode, HeatingController, HeatingStatus } from '../../models/heating.models';
 import { ACTION_LABELS, MODE_LABELS, type SwitchLink } from '../../models/switch-link.models';
@@ -265,6 +266,7 @@ function newDraft(): Automation {
                 <option value="storm_near">Burza w pobliżu (wyładowania)</option>
                 <option value="arm">Uzbrojenie / rozbrojenie domu</option>
                 <option value="alarm">Alarm (włamanie)</option>
+                <option value="presence">Obecność domowników (geofencing)</option>
               </select>
               @switch (d.trigger.kind) {
                 @case ('motion') {
@@ -392,6 +394,20 @@ function newDraft(): Automation {
                     @if (anyTrig().op !== 'changed') { <input class="field !w-28" [value]="anyTrig().value ?? ''" (input)="patchTrig({ value: num($event) })" placeholder="np. 1000" /> }
                   </div>
                 }
+                @case ('presence') {
+                  <div class="flex flex-wrap items-center gap-2">
+                    <select class="field !w-auto" [value]="presenceWhoVal(anyTrig().who)" (change)="setPresenceWho(val($event))" aria-label="Kto">
+                      <option value="anyone">ktokolwiek</option>
+                      @for (p of people(); track p.accountId) { <option [value]="p.accountId" [selected]="presenceWhoVal(anyTrig().who) === ('' + p.accountId)">{{ p.name }}</option> }
+                    </select>
+                    <select class="field !w-auto" [value]="anyTrig().event" (change)="patchTrig({ event: val($event) })" aria-label="Zdarzenie">
+                      <option value="arrive" [selected]="anyTrig().event === 'arrive'">przyjście</option>
+                      <option value="leave" [selected]="anyTrig().event === 'leave'">wyjście</option>
+                    </select>
+                    <span class="basis-full text-[11px] text-slate-500">Dom = telefon w zasięgu domowej sieci. „ktokolwiek”: przyjście po pustym domu / wyjście ostatniej osoby.</span>
+                    @if (!presenceConfigured()) { <span class="basis-full text-[11px] text-amber-300">Najpierw ustaw podsieć domową: Ustawienia → Obecność.</span> }
+                  </div>
+                }
               }
             </div>
 
@@ -411,6 +427,7 @@ function newDraft(): Automation {
                     <option value="inverter">Falownik</option>
                     <option value="time_between">Przedział czasu</option>
                     <option value="sun">Słońce</option>
+                    <option value="presence">Obecność</option>
                   </select>
                   @switch (c.kind) {
                     @case ('device_state') {
@@ -444,6 +461,16 @@ function newDraft(): Automation {
                       <input type="number" min="-180" max="180" step="5" class="field !w-20" [value]="anyC(c).offsetMin ?? 0" (input)="patchCond($index, { offsetMin: num($event) })" aria-label="Zapas w minutach" />
                       <span class="text-slate-400 text-xs">min</span>
                       <span class="basis-full text-[11px] text-slate-500">Zapas wydłuża ciemność: 30 = „ciemno” już 30 min przed zachodem i jeszcze 30 min po wschodzie (ujemny skraca). Godziny słońca liczone dla lokalizacji z ustawień automatyzacji.</span>
+                    }
+                    @case ('presence') {
+                      <select class="field !w-auto" [value]="presenceWhoVal(anyC(c).who)" (change)="setPresenceCondWho($index, val($event))" aria-label="Kto">
+                        <option value="anyone">ktokolwiek</option>
+                        @for (p of people(); track p.accountId) { <option [value]="p.accountId" [selected]="presenceWhoVal(anyC(c).who) === ('' + p.accountId)">{{ p.name }}</option> }
+                      </select>
+                      <select class="field !w-auto" [value]="anyC(c).state" (change)="patchCond($index, { state: val($event) })" aria-label="Stan">
+                        <option value="home" [selected]="anyC(c).state === 'home'">w domu</option>
+                        <option value="away" [selected]="anyC(c).state === 'away'">poza domem</option>
+                      </select>
                     }
                   }
                   <button (click)="removeCond($index)" class="ml-auto text-rose-400 hover:text-rose-300 cursor-pointer"><mat-icon class="text-sm !w-4 !h-4">close</mat-icon></button>
@@ -723,6 +750,9 @@ export class AutomationsView {
   private readonly ptzStates = signal<Record<string, PtzState>>({});
 
   readonly automations = signal<Automation[]>([]);
+  /** Osoby (konta) do wyboru w wyzwalaczu/warunku „obecność”. */
+  readonly people = signal<{ accountId: number; name: string }[]>([]);
+  readonly presenceConfigured = signal(false);
   readonly roomsSvc = inject(Rooms);
   /** Zwinięte sekcje pomieszczeń (klucz: nazwa pomieszczenia, '' = Cały dom). Domyślnie rozwinięte. */
   readonly collapsedRooms = signal<Set<string>>(new Set());
@@ -843,12 +873,28 @@ export class AutomationsView {
     } catch {
       this.automations.set([]);
     }
+    try {
+      const snap = await firstValueFrom(this.http.get<PresenceSnapshot>('/api/presence'));
+      this.people.set((snap.people ?? []).map((p) => ({ accountId: p.accountId, name: p.name })));
+      this.presenceConfigured.set(!!snap.configured);
+    } catch {
+      /* obecność jest opcjonalna — brak nie przeszkadza w edycji pozostałych reguł */
+    }
   }
 
   // --- helpers do odczytu pól draftu w szablonie (typy sumaryczne) ---
   anyTrig(): any { return this.draft()!.trigger as any; }
   anyC(c: AutomationCondition): any { return c as any; }
   anyA(a: AutomationAction): any { return a as any; }
+
+  // --- obecność (geofencing): wybór osoby w wyzwalaczu/warunku ---
+  presenceWhoVal(who: unknown): string { return who === 'anyone' ? 'anyone' : String(who); }
+  presenceWhoLabel(who: 'anyone' | number): string {
+    if (who === 'anyone') return 'ktokolwiek';
+    return this.people().find((p) => p.accountId === who)?.name ?? `konto #${who}`;
+  }
+  setPresenceWho(v: string): void { this.patchTrig({ who: v === 'anyone' ? 'anyone' : Number(v) }); }
+  setPresenceCondWho(i: number, v: string): void { this.patchCond(i, { who: v === 'anyone' ? 'anyone' : Number(v) }); }
 
   deviceName(id: string): string {
     return this.telemetry.devices().find((d) => d.ieee_address === id)?.friendly_name ?? id;
@@ -999,6 +1045,7 @@ export class AutomationsView {
     if (t.kind === 'motion') return `ruch/otwarcie: ${t.deviceIds.map((id) => this.deviceName(id)).join(', ') || '—'}`;
     if (t.kind === 'weather_warning') return `ostrzeżenie IMGW od ${t.minLevel}°${t.match ? ` („${t.match}”)` : ''}`;
     if (t.kind === 'sun') return `${t.event === 'sunrise' ? 'wschód' : 'zachód'} słońca${t.offsetMin ? (t.offsetMin > 0 ? ' +' : ' ') + t.offsetMin + ' min' : ''}`;
+    if (t.kind === 'presence') return `obecność: ${this.presenceWhoLabel(t.who)} — ${t.event === 'arrive' ? 'przyjście' : 'wyjście'}`;
     return `falownik: ${METRICS.find((m) => m.v === t.metric)?.label} ${t.op}${t.op === 'changed' ? '' : ' ' + t.value}`;
   }
 
@@ -1039,6 +1086,8 @@ export class AutomationsView {
       } else if (kind === 'weather_warning') {
         d.trigger = { kind, minLevel: 1, match: '' };
         d.cooldownSec = 1;
+      } else if (kind === 'presence') {
+        d.trigger = { kind, who: 'anyone', event: 'arrive' };
       } else d.trigger = { kind: 'inverter', metric: 'pv_power', op: '>', value: 1000 };
     });
   }
@@ -1057,6 +1106,7 @@ export class AutomationsView {
       if (kind === 'device_state') d.conditions.items[i] = { kind, deviceId: '', attribute: 'last_temperature', op: '<', value: 20 };
       else if (kind === 'inverter') d.conditions.items[i] = { kind, metric: 'pv_power', op: '>', value: 1000 };
       else if (kind === 'sun') d.conditions.items[i] = { kind: 'sun', is: 'dark', offsetMin: 0 };
+      else if (kind === 'presence') d.conditions.items[i] = { kind, who: 'anyone', state: 'home' };
       else d.conditions.items[i] = { kind: 'time_between', from: '22:00', to: '06:00' };
     });
   }

@@ -69,7 +69,7 @@ export function safeNext(next: unknown): string {
   return next;
 }
 
-function clientIp(req: IncomingMessage): string {
+export function clientIp(req: IncomingMessage): string {
   return (req.socket.remoteAddress || 'unknown').replace(/^::ffff:/, '');
 }
 

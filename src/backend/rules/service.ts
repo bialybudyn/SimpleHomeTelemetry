@@ -17,6 +17,7 @@ import { activeWindowAllows, compareOp, evalConditionGroup, scheduleMatches, typ
 import { sunTimes } from './sun';
 import type { WeatherAlert } from '../../app/models/weather-alerts.models';
 import { cameraSensorActive, isOpenSensor, type Device } from '../../app/models/telemetry.models';
+import type { PresenceTransition } from '../presence/service';
 
 const TICK_MS = 20_000;
 
@@ -61,6 +62,8 @@ export class RulesService {
   ptzSnapshot: ((cameraId: string, label: string) => Promise<string>) | null = null;
   /** Zdjęcia z kamer na Telegram (akcja telegram_photo). */
   telegramPhoto: ((cameraIds: string[], caption: string) => Promise<string>) | null = null;
+  /** Czy dana osoba (id konta jako tekst) albo „anyone” jest w domu — do warunku „obecność”. */
+  presenceHome: ((who: string) => boolean) | null = null;
   private ptzReturn = new Map<string, { timer: ReturnType<typeof setTimeout>; act: Extract<AutomationAction, { kind: 'cctv_ptz' }> }>(); // powrót kamery do pozycji domowej
 
   constructor(
@@ -164,6 +167,7 @@ export class RulesService {
         const loc = this.getLocation();
         return sunTimes(d, loc.lat, loc.lon);
       },
+      presenceHome: (who) => this.presenceHome?.(who) ?? false,
     };
   }
 
@@ -317,6 +321,21 @@ export class RulesService {
     for (const a of this.automations) {
       if (!a.enabled || a.trigger.kind !== 'alarm') continue;
       void this.fire(a, `alarm: ${sensor}`);
+    }
+  }
+
+  /** Zmiana obecności domownika: automatyzacje z wyzwalaczem „obecność”. */
+  onPresence(t: PresenceTransition): void {
+    for (const a of this.automations) {
+      if (!a.enabled || a.trigger.kind !== 'presence') continue;
+      const trig = a.trigger;
+      const wantArrive = trig.event === 'arrive';
+      if (trig.who === 'anyone') {
+        // „ktokolwiek”: odpala tylko przy przełączeniu zajętości domu (pusty↔zajęty)
+        if (t.houseFlipped && t.home === wantArrive) void this.fire(a, wantArrive ? 'ktoś wrócił do domu' : 'dom opustoszał');
+      } else if (Number(trig.who) === t.accountId && t.home === wantArrive) {
+        void this.fire(a, `${t.name}: ${wantArrive ? 'w domu' : 'poza domem'}`);
+      }
     }
   }
 

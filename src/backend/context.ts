@@ -23,6 +23,7 @@ import { cameraAlarmKind } from '../app/models/cctv-vendor.models';
 import { SensorAim } from './cctv/sensor-aim';
 import { Recorder } from './cctv/recorder';
 import { RulesService } from './rules/service';
+import { PresenceService } from './presence/service';
 import { PushService } from './push';
 import { UpdateService } from './update';
 import { HeatingService, type OutdoorFetcher } from './heating/service';
@@ -74,6 +75,7 @@ export interface Backend {
   motionTracker: MotionTracker;
   recorder: Recorder;
   rules: RulesService;
+  presence: PresenceService;
   heating: HeatingService;
   switchLinks: SwitchLinkService;
   sensorFeeds: SensorFeedService;
@@ -207,6 +209,11 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     // nasłuch wykryć kamer potrzebny od razu (zdjęcia przy uzbrojonym domu), nie po 30 s
     setTimeout(() => personAlarms.refresh(), 0).unref?.();
   });
+  // Obecność domowników (geofencing sieciowy): rozpoznanie „dom / poza domem” po adresie IP konta;
+  // warunek i wyzwalacz „obecność” w automatyzacjach.
+  const presence = new PresenceService(db, events, accounts);
+  rules.presenceHome = (who) => presence.isHome(who);
+  presence.onTransition = (t) => rules.onPresence(t);
   rules.cctvAlarm = async (act) => {
     const r = await cctv.cameraAlarm(act.cameraId, act.on);
     alarm.noteCameraAlarm(act.cameraId, act.on);
@@ -633,6 +640,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     motionTracker,
     recorder,
     rules,
+    presence,
     heating,
     switchLinks,
     sensorFeeds,
@@ -660,6 +668,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       watchdog.start();
       inverter.start();
       rules.start();
+      presence.start();
       heating.start();
       switchLinks.start();
       sensorFeeds.start();
@@ -701,6 +710,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       oneShot?.stop();
       cameraFinder.stop();
       rules.stop();
+      presence.stop();
       heating.stop();
       switchLinks.stop();
       sensorFeeds.stop();

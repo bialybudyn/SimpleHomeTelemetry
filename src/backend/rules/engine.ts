@@ -53,6 +53,8 @@ export interface EvalContext {
   now: Date;
   /** Wschód i zachód słońca w dniu `now` (null = noc/dzień polarny); brak = warunek słońca niespełniony. */
   sun?(now: Date): { sunrise: Date | null; sunset: Date | null };
+  /** Czy dana osoba (id konta jako tekst) albo 'anyone' jest w domu; brak = obecność niedostępna. */
+  presenceHome?(who: string): boolean;
 }
 
 /** Czy teraz jest ciemno: od (zachód − zapas) do (wschód + zapas). */
@@ -99,6 +101,11 @@ export function evalCondition(cond: AutomationCondition, ctx: EvalContext): bool
       if (!t?.sunrise || !t.sunset) return false;
       const dark = isDark(ctx.now, t.sunrise, t.sunset, Number(cond.offsetMin ?? 0) || 0);
       return cond.is === 'dark' ? dark : !dark;
+    }
+    case 'presence': {
+      if (!ctx.presenceHome) return false;
+      const home = ctx.presenceHome(String(cond.who));
+      return cond.state === 'home' ? home : !home;
     }
     default:
       return false;

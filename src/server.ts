@@ -3,7 +3,7 @@ import express from 'express';
 import { join } from 'node:path';
 import { WebSocketServer } from 'ws';
 import { config } from './backend/config';
-import { PanelAuth, accountsRouter, loginRouter } from './backend/auth';
+import { PanelAuth, accountsRouter, loginRouter, clientIp } from './backend/auth';
 import { createBackend, type Backend } from './backend/context';
 import { initImgw } from './backend/imgw';
 import { startWeatherServices, stopWeatherServices } from './backend/weather/services';
@@ -27,6 +27,7 @@ import { updateRouter } from './backend/routes/update';
 import { appUpdateRouter } from './backend/routes/app-update';
 import { voiceRouter } from './backend/routes/voice';
 import { uptimeRouter } from './backend/routes/uptime';
+import { presenceRouter } from './backend/routes/presence';
 
 const browserDistFolder = join(import.meta.dirname, '../browser');
 
@@ -59,6 +60,11 @@ if (auth) {
   auth.device = (id) => backend!.registry.get(id);
   app.use(loginRouter(auth));
   app.use(auth.middleware());
+  // Obecność domowników: zapamiętaj, z jakiego adresu (dom / poza domem) konto rozmawia z panelem.
+  app.use((req, _res, next) => {
+    if (req.account && backend) backend.presence.observe(req.account.id, clientIp(req));
+    next();
+  });
 }
 
 app.use(express.json({ limit: '5mb' }));
@@ -83,6 +89,7 @@ if (backend) {
   app.use(appUpdateRouter(undefined, backend.notifier));
   app.use(voiceRouter(backend));
   app.use(uptimeRouter(backend));
+  app.use(presenceRouter(backend));
 }
 app.use('/api', (_req, res) => {
   res.status(404).json({ detail: 'Nieznany endpoint API.' });
