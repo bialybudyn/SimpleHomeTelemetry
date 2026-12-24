@@ -1,40 +1,21 @@
 import type { Db } from './db';
 import type { AccountStore } from './accounts';
+import { GROUP_THREAD, dmThread, type ChatMessage, type ChatThread } from '../app/models/chat.models';
 
 /**
  * Komunikator rodzinny: jedna grupa „wszyscy" (wszystkie konta) oraz czaty 1:1 między kontami.
  * Uczestnicy = konta (AccountStore); etykieta = username (konto nie ma osobnego display-name).
  * Autoryzacja po stronie serwera: do DM ma dostęp tylko jego uczestnik.
+ * Typy publiczne (ChatMessage/ChatThread, GROUP_THREAD, dmThread) żyją w app/models/chat.models.
  */
 
-export const GROUP_THREAD = 'group';
+export { GROUP_THREAD, dmThread };
+export type { ChatMessage, ChatThread };
+
 const MAX_MESSAGES = 5000;
 const MAX_BODY = 4000;
 
 export class ChatError extends Error {}
-
-export interface ChatMessage {
-  id: number;
-  thread: string;
-  from: number;
-  fromName: string;
-  body: string;
-  ts: number;
-  /** Czy to wiadomość pytającego konta. */
-  mine: boolean;
-}
-
-export interface ChatThread {
-  thread: string;
-  kind: 'group' | 'dm';
-  title: string;
-  /** Dla DM: id drugiego konta; dla grupy null. */
-  otherAccount: number | null;
-  lastBody: string | null;
-  lastTs: number | null;
-  lastFromName: string | null;
-  unread: number;
-}
 
 interface MsgRow {
   id: number;
@@ -42,12 +23,6 @@ interface MsgRow {
   from_account: number;
   body: string;
   ts: number;
-}
-
-/** Klucz wątku 1:1 — posortowana para id (ten sam dla obu stron). */
-export function dmThread(a: number, b: number): string {
-  const [x, y] = a < b ? [a, b] : [b, a];
-  return `dm:${x}:${y}`;
 }
 
 /** Druga strona wątku DM dla konta `me`, albo null gdy to nie jego DM lub wątek nie jest DM-em. */

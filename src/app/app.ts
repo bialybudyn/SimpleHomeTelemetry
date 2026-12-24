@@ -10,6 +10,8 @@ import {
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { Icon } from './utils/icon';
+import { ChatView } from './components/chat-view/chat-view';
+import { Chat } from './services/chat';
 import { CdkDragDrop, CdkDropList, CdkDrag, CdkDragHandle, moveItemInArray } from '@angular/cdk/drag-drop';
 import { Telemetry } from './services/telemetry';
 import { Rooms } from './services/rooms';
@@ -99,6 +101,7 @@ interface DashGroup {
     TvSection,
     AlarmBanner,
     AccountsManager,
+    ChatView,
   ],
   templateUrl: './app.html',
   styleUrl: './app.css',
@@ -121,6 +124,7 @@ export class App {
   }
   readonly settingsSubTab = signal<ServerSubTab | undefined>(undefined);
   readonly weather = inject(Weather);
+  readonly chat = inject(Chat);
 
   constructor() {
     // Skorupa aplikacji przekazuje swój adres w ?apphome — zapamiętujemy, by wrócić do ustawień aplikacji (nasłuch „hej dom" w tle).
@@ -137,6 +141,11 @@ export class App {
     // W aplikacji mobilnej: po zalogowaniu skonfiguruj push/alarmy (ntfy) dla usługi w tle
     inject(AlarmPush).start();
     void this.roomsSvc.load();
+    // Komunikator: odświeżaj listę wątków, by odznaka nieprzeczytanych w nawigacji była aktualna
+    if (isPlatformBrowser(this.platformId)) {
+      void this.chat.loadThreads();
+      setInterval(() => void this.chat.loadThreads(), 20_000);
+    }
     // Ikona „i" przy kafelku → Ustawienia → Instrukcja obsługi (serwis Help nie zna zakładek panelu)
     inject(Help).registerNav(() => {
       this.settingsSubTab.set(undefined);
@@ -153,7 +162,7 @@ export class App {
   // Stan modala / rozwinięcia szczegółów ostrzeżenia meteorologicznego
   readonly showWeatherWarningDetailsModal = signal<boolean>(false);
 
-  readonly activeTab = signal<'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations' | 'uptime'>('dashboard');
+  readonly activeTab = signal<'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations' | 'uptime' | 'chat'>('dashboard');
 
   /** Zwijane menu nawigacji na telefonie (hamburger). */
   readonly mobileMenuOpen = signal<boolean>(false);
@@ -732,7 +741,7 @@ export class App {
     return canUse(this.auth.user()?.access, section);
   }
 
-  tabAllowed(tab: 'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations' | 'uptime'): boolean {
+  tabAllowed(tab: 'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations' | 'uptime' | 'chat'): boolean {
     switch (tab) {
       case 'weather':
       case 'energy':
@@ -741,12 +750,14 @@ export class App {
       case 'automations':
       case 'uptime':
         return !this.restricted();
+      case 'chat':
+        return !!this.auth.user();
       default:
         return true;
     }
   }
 
-  setTab(tab: 'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations' | 'uptime'): void {
+  setTab(tab: 'dashboard' | 'analytics' | 'settings' | 'weather' | 'energy' | 'cctv' | 'automations' | 'uptime' | 'chat'): void {
     if (!this.tabAllowed(tab)) tab = 'dashboard';
     this.activeTab.set(tab);
     this.mobileMenuOpen.set(false);
