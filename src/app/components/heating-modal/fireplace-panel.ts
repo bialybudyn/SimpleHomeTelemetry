@@ -31,9 +31,7 @@ import { Hint } from '../../utils/hint';
               · {{ state().pauseBoiler ? 'piec gazowy wstrzymany' : 'piec gazowy działa normalnie' }}
             </div>
           } @else {
-            <div appHint class="text-[11px] text-slate-400">
-              Gdy kominek z wężownicą grzeje wodę: wszystkie termostaty ({{ thermostatCount() }}) ustawią się na jedną temperaturę na wybrany czas, potem wrócą do swoich nastaw.
-            </div>
+            <div appHint class="text-[11px] text-slate-400">Wszystkie głowice na jedną temperaturę.</div>
           }
         </div>
         @if (state().active) {

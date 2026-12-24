@@ -375,9 +375,9 @@ export function tempColor(t: number): string {
                   </div>
                   <span appHint class="hint">
                     @switch (draft().demandSource) {
-                      @case ('sensors') { Piec rusza tylko, gdy średnia/harmonogram domu spadnie poniżej celu. Pojedyncza głowica sama go nie uruchomi. }
-                      @case ('trv') { Piec rusza tylko, gdy któraś głowica woła o ciepło. Średnia z czujników nie decyduje o załączeniu. }
-                      @default { Piec rusza, gdy średnia spadnie poniżej celu LUB gdy któraś głowica woła o ciepło — więc może grzać nawet przy osiągniętej średniej. }
+                      @case ('sensors') { Decyduje średnia/harmonogram domu. }
+                      @case ('trv') { Decyduje wołanie głowic. }
+                      @default { Średnia lub głowica — co pierwsze. }
                     }
                   </span>
                 </div>
@@ -385,7 +385,7 @@ export function tempColor(t: number): string {
                   <div class="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800">
                     <label class="flex items-center gap-2 text-xs text-slate-200"><input type="checkbox" [checked]="draft().trvWindowEnabled" (change)="patch({ trvWindowEnabled: chk($event) })" />Ogranicz wołanie głowic do wybranych godzin</label>
                     @if (draft().trvWindowEnabled) {
-                      <span appHint class="hint">Zaznaczone godziny = pojedyncza głowica może załączyć piec. Poza nimi liczy się tylko średnia/harmonogram domu (ta działa przez całą dobę).</span>
+                      <span appHint class="hint">Kiedy głowica może załączyć piec.</span>
                       <div class="flex flex-wrap gap-1.5 my-2 text-[11px]">
                         <button (click)="fillWindow('all')" class="btn-mini">całą dobę</button>
                         <button (click)="fillWindow('day')" class="btn-mini">tylko dzień (6–22)</button>
@@ -430,7 +430,7 @@ export function tempColor(t: number): string {
                         @if (draft().roomMinTemp !== null) {
                           <div class="flex items-center gap-2 mt-1 text-xs text-slate-400">grzej, gdy którykolwiek czujnik pokaże mniej niż<input type="number" step="0.5" min="5" max="30" class="field !w-20" [value]="draft().roomMinTemp" (change)="patch({ roomMinTemp: num($event) })" />°C</div>
                         }
-                        <span appHint class="hint">Średnia 19°C nie wystarczy, jeśli w jednym pokoju jest 16°C. Minimum nie przekracza temperatury z harmonogramu.</span>
+                        <span appHint class="hint">Chroni najzimniejszy pokój.</span>
                       </div>
                     }
                   }
@@ -504,7 +504,7 @@ export function tempColor(t: number): string {
                   </div>
                   <div>
                     <label class="flex items-center gap-2 text-xs text-slate-200"><input type="checkbox" [checked]="draft().optimumStart" (change)="patch({ optimumStart: chk($event) })" />Wcześniejszy start</label>
-                    <div class="hint">Panel uczy się, jak szybko nagrzewa się dom, i włącza piec tak, żeby zdążyć na godzinę z harmonogramu.</div>
+                    <div class="hint">Grzeje z wyprzedzeniem, by zdążyć.</div>
                     @if (draft().optimumStart) {
                       <div class="flex items-center gap-2 mt-1 text-xs text-slate-400">najwyżej<input type="number" class="field !w-20" [value]="draft().maxPreheatMin" (change)="patch({ maxPreheatMin: num($event) })" />min wcześniej</div>
                     }

@@ -96,7 +96,7 @@ export function defaultRules(dev: Device | undefined): SwitchLinkRule[] {
                 <select class="field" (change)="setStateMode(val($event))">
                   @for (m of stateModes; track m) { <option [value]="m" [selected]="stateMode() === m">{{ modeLabel(m) }}</option> }
                 </select>
-                <div class="hint">„Lustro” działa w obie strony: przełączenie sterownika z panelu lub z jego wejścia S1/S2 przełączy też włącznik.</div>
+                <div class="hint">Działa w obie strony.</div>
               }
             </div>
           }

@@ -123,9 +123,7 @@ const SOUNDS = [
                   <input type="checkbox" class="accent-cyan-500 mt-0.5" [checked]="s.smartTrace" [disabled]="busy()" (change)="set('tracking', { smartTrace: chk($event) })" />
                   <span>
                     <span class="font-semibold text-white">Śledzenie człowieka w kamerze</span>
-                    <span class="block text-[11px] text-slate-500">
-                      Wbudowane w kamerę — śledzi tylko ludzi, reaguje szybciej niż śledzenie panelu (które łapie też psa). Działa jedno albo drugie: włączenie tego wyłącza śledzenie panelu.
-                    </span>
+                    <span class="block text-[11px] text-slate-500">Szybkie śledzenie ludzi (zamiast panelu).</span>
                   </span>
                 </label>
               </section>
@@ -163,7 +161,7 @@ const SOUNDS = [
                   <input type="checkbox" class="accent-cyan-500 mt-0.5" [checked]="m.motion_enable" [disabled]="busy()" (change)="set('motion', { motion_enable: chk($event) })" />
                   <span>
                     <span class="font-semibold text-white">Wykrywanie ruchu w kamerze</span>
-                    <span class="block text-[11px] text-slate-500">Potrzebne do odstraszania poniżej i powiadomień w eWeLink. Wyłączenie może też wyłączyć alarm osoby w panelu — korzysta z wykrywania w kamerze.</span>
+                    <span class="block text-[11px] text-slate-500">Wymagane do powiadomień i alarmu.</span>
                   </span>
                 </label>
                 @if (m.motion_enable) {
@@ -188,7 +186,7 @@ const SOUNDS = [
                   <input type="checkbox" class="accent-rose-500 mt-0.5" [checked]="a.enableAlarm" [disabled]="busy()" (change)="set('alarm', { enableAlarm: chk($event) })" />
                   <span>
                     <span class="font-semibold text-white">Odstraszanie: syrena / światło z kamery</span>
-                    <span class="block text-[11px] text-slate-500">Kamera sama włącza dźwięk lub białe światło, gdy wykryje ruch albo człowieka.</span>
+                    <span class="block text-[11px] text-slate-500">Reakcja kamery na ruch.</span>
                   </span>
                 </label>
                 @if (a.enableAlarm) {
@@ -244,7 +242,7 @@ const SOUNDS = [
                 <label class="flex items-start gap-2 cursor-pointer">
                   <input type="checkbox" class="accent-cyan-500 mt-0.5" [checked]="sc.screenFlip" [disabled]="busy()" (change)="set('screen', { screenFlip: chk($event) })" />
                   <span>Obróć obraz o 180° (kamera na suficie lub do góry nogami)
-                    <span class="block text-[11px] text-slate-500">Panel od razu odwraca sterowanie w obu osiach (lewo/prawo i góra/dół), a zapisane pozycje dalej wskazują te same miejsca. Podgląd połączy się ponownie.</span>
+                    <span class="block text-[11px] text-slate-500">Odwraca kierunki sterowania.</span>
                   </span>
                 </label>
               }
@@ -284,7 +282,7 @@ const SOUNDS = [
                   <mat-icon class="!w-4 !h-4 text-base">restart_alt</mat-icon> Restart kamery
                 </button>
               </div>
-              <div class="text-[11px] text-slate-500">Kalibracja przydaje się, gdy kamera „zgubiła” pozycję (np. ktoś obrócił ją ręką).</div>
+              <div class="text-[11px] text-slate-500">Gdy kamera zgubiła pozycję.</div>
             </section>
           }
         </div>
