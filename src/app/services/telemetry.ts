@@ -101,6 +101,9 @@ export class Telemetry {
 
   readonly notifications = signal<SystemNotification[]>([]);
   readonly batteryAlertToast = signal<SystemNotification | null>(null);
+  /** Toast przypomnienia z kalendarza (alert w webie); auto-znika po 30 s. */
+  readonly calendarToast = signal<{ id: string; title: string; start: string; minutes: number; location: string | null; sourceName: string; color: string } | null>(null);
+  private calendarToastTimer: ReturnType<typeof setTimeout> | null = null;
   /** Ostatnio uruchomiona automatyzacja (do podglądu na żywo w widoku Automatyzacje). */
   readonly lastAutomationRun = signal<{ id: string; name: string; result: string; timestamp: string } | null>(null);
 
@@ -650,6 +653,10 @@ export class Telemetry {
   dismissBatteryToast(): void {
     this.batteryAlertToast.set(null);
   }
+  dismissCalendarToast(): void {
+    if (this.calendarToastTimer) clearTimeout(this.calendarToastTimer);
+    this.calendarToast.set(null);
+  }
 
   // ---------------------------------------------------------------- kopia zapasowa
 
@@ -814,6 +821,20 @@ export class Telemetry {
         };
         this.batteryAlertToast.set(item);
         this.fetchNotifications();
+        break;
+      }
+      case 'calendar_reminder': {
+        if (this.calendarToastTimer) clearTimeout(this.calendarToastTimer);
+        this.calendarToast.set({
+          id: String(event['id'] ?? ''),
+          title: String(event['title'] ?? 'Wydarzenie'),
+          start: String(event['start'] ?? ''),
+          minutes: Number(event['minutes'] ?? 0),
+          location: event['location'] != null ? String(event['location']) : null,
+          sourceName: String(event['sourceName'] ?? ''),
+          color: String(event['color'] ?? '#6366f1'),
+        });
+        this.calendarToastTimer = setTimeout(() => this.calendarToast.set(null), 30_000);
         break;
       }
       case 'device_alarm':

@@ -17,6 +17,7 @@ import { UpdateManager } from './update-manager';
 import { AccountsManager } from './accounts-manager';
 import { HelpManual } from './help-manual';
 import { PresenceSettings } from './presence-settings';
+import { CalendarSettings } from './calendar-settings';
 import { Auth } from '../../services/auth';
 import { Telemetry } from '../../services/telemetry';
 
@@ -28,6 +29,7 @@ export type ServerSubTab =
   | 'accounts'
   | 'update'
   | 'presence'
+  | 'calendar'
   | 'help';
 
 interface SubTabItem {
@@ -52,6 +54,7 @@ interface SubTabItem {
     RoomsManager,
     HelpManual,
     PresenceSettings,
+    CalendarSettings,
   ],
   template: `
     <div class="space-y-6">
@@ -180,6 +183,9 @@ interface SubTabItem {
             @case ('presence') {
               <app-presence-settings></app-presence-settings>
             }
+            @case ('calendar') {
+              <app-calendar-settings></app-calendar-settings>
+            }
             @case ('help') {
               <app-help-manual></app-help-manual>
             }
@@ -261,6 +267,12 @@ export class ServerSettings {
         title: 'Obecność (geofencing)',
         subtitle: 'Kto jest w domu — sceny',
         icon: 'home_pin',
+      },
+      {
+        id: 'calendar',
+        title: 'Kalendarz domowy',
+        subtitle: 'Linki iCal (Google) i przypomnienia',
+        icon: 'calendar_month',
       },
       {
         id: 'help',

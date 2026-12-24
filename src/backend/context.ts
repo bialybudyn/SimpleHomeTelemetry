@@ -25,6 +25,7 @@ import { Recorder } from './cctv/recorder';
 import { RulesService } from './rules/service';
 import { PresenceService } from './presence/service';
 import { ChatService } from './chat';
+import { CalendarService } from './calendar/service';
 import { PushService } from './push';
 import { UpdateService } from './update';
 import { HeatingService, type OutdoorFetcher } from './heating/service';
@@ -78,6 +79,7 @@ export interface Backend {
   rules: RulesService;
   presence: PresenceService;
   chat: ChatService;
+  calendar: CalendarService;
   heating: HeatingService;
   switchLinks: SwitchLinkService;
   sensorFeeds: SensorFeedService;
@@ -215,6 +217,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   // warunek i wyzwalacz „obecność” w automatyzacjach.
   const presence = new PresenceService(db, events, accounts);
   const chat = new ChatService(db, accounts);
+  const calendar = new CalendarService(db, events, notifier);
   rules.presenceHome = (who) => presence.isHome(who);
   presence.onTransition = (t) => rules.onPresence(t);
   rules.cctvAlarm = async (act) => {
@@ -645,6 +648,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     rules,
     presence,
     chat,
+    calendar,
     heating,
     switchLinks,
     sensorFeeds,
@@ -715,6 +719,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       cameraFinder.stop();
       rules.stop();
       presence.stop();
+      calendar.stop();
       heating.stop();
       switchLinks.stop();
       sensorFeeds.stop();

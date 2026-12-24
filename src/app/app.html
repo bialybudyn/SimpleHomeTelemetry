@@ -420,6 +420,26 @@
   </aside>
 }
 
+<!-- TOAST/ALERT PRZYPOMNIENIA Z KALENDARZA (web) -->
+@if (telemetry.calendarToast(); as c) {
+  <aside aria-label="Przypomnienie z kalendarza" class="fixed top-20 right-4 z-50 max-w-sm p-4 rounded-2xl bg-indigo-950 border border-indigo-600 shadow-2xl flex items-start justify-between gap-3 animate-in slide-in-from-top-4">
+    <div class="flex items-start gap-3">
+      <mat-icon class="text-indigo-300 text-xl">event</mat-icon>
+      <div>
+        <div class="text-xs font-bold text-white">Przypomnienie — za {{ c.minutes }} min</div>
+        <p class="text-sm text-indigo-100 mt-1 font-semibold leading-snug">{{ c.title }}</p>
+        @if (c.location) {
+          <div class="text-[11px] text-indigo-300 mt-1 flex items-center gap-1"><mat-icon class="text-[13px] !w-3.5 !h-3.5">place</mat-icon>{{ c.location }}</div>
+        }
+        @if (c.sourceName) { <div class="text-[10px] font-mono text-indigo-400 mt-1">{{ c.sourceName }}</div> }
+      </div>
+    </div>
+    <button (click)="telemetry.dismissCalendarToast()" class="text-indigo-300 hover:text-white p-1 rounded-lg transition-colors cursor-pointer" title="Zamknij" aria-label="Zamknij">
+      <mat-icon class="text-base">close</mat-icon>
+    </button>
+  </aside>
+}
+
 <!-- GŁÓWNA ZAWARTOŚĆ -->
 <main class="max-w-7xl mx-auto px-4 lg:px-8 py-8">
 
@@ -579,6 +599,9 @@
         <app-motion-camera-popups />
       }
     }
+
+    <!-- KALENDARZ DOMOWY: zwijany widget (domyślnie zwinięty) między górnym paskiem a wyszukiwarką -->
+    <app-calendar-widget />
 
     <!-- GLOBALNA SZUKAJKA URZĄDZEŃ: filtruje kafelki Zigbee, Wi-Fi i telewizory, lista trafień z przeskokiem -->
     <div class="mb-6 relative z-30">

@@ -12,6 +12,8 @@ import { isPlatformBrowser } from '@angular/common';
 import { Icon } from './utils/icon';
 import { ChatView } from './components/chat-view/chat-view';
 import { Chat } from './services/chat';
+import { CalendarWidget } from './components/calendar-widget/calendar-widget';
+import { Calendar } from './services/calendar';
 import { CdkDragDrop, CdkDropList, CdkDrag, CdkDragHandle, moveItemInArray } from '@angular/cdk/drag-drop';
 import { Telemetry } from './services/telemetry';
 import { Rooms } from './services/rooms';
@@ -102,6 +104,7 @@ interface DashGroup {
     AlarmBanner,
     AccountsManager,
     ChatView,
+    CalendarWidget,
   ],
   templateUrl: './app.html',
   styleUrl: './app.css',
@@ -125,6 +128,7 @@ export class App {
   readonly settingsSubTab = signal<ServerSubTab | undefined>(undefined);
   readonly weather = inject(Weather);
   readonly chat = inject(Chat);
+  readonly calendar = inject(Calendar);
   /** Popup czatu otwierany okrągłym przyciskiem obok mikrofonu. */
   readonly chatOpen = signal<boolean>(false);
 
@@ -147,6 +151,9 @@ export class App {
     if (isPlatformBrowser(this.platformId)) {
       void this.chat.loadThreads();
       setInterval(() => void this.chat.loadThreads(), 20_000);
+      // Kalendarz domowy: najbliższe wydarzenia do widgetu (odświeżaj co 5 min)
+      void this.calendar.load();
+      setInterval(() => void this.calendar.load(), 300_000);
     }
     // Ikona „i" przy kafelku → Ustawienia → Instrukcja obsługi (serwis Help nie zna zakładek panelu)
     inject(Help).registerNav(() => {
