@@ -112,4 +112,53 @@ describe('obecność domowników (geofencing sieciowy)', () => {
     await wait(30);
     expect(count('tata-sam')).toBe(1);
   });
+
+  it('GPS: wejście/wyjście z geofence oraz priorytet GPS nad siecią', async () => {
+    const { dad } = await setup();
+    b.presence.reportGps(dad.id, { event: 'enter' });
+    expect(b.presence.isHome(String(dad.id))).toBe(true);
+    expect(b.presence.snapshot().people.find((p) => p.accountId === dad.id)?.source).toBe('gps');
+
+    b.presence.reportGps(dad.id, { event: 'exit' });
+    expect(b.presence.isHome(String(dad.id))).toBe(false);
+
+    // sieć mówi „dom", ale świeży GPS „poza” wygrywa
+    b.presence.observe(dad.id, '10.0.0.21');
+    expect(b.presence.isHome(String(dad.id))).toBe(false);
+    // kolejne wejście GPS → znów dom
+    b.presence.reportGps(dad.id, { event: 'enter' });
+    expect(b.presence.isHome(String(dad.id))).toBe(true);
+  });
+
+  it('GPS: pozycja względem geofence + udostępnianie na mapę', async () => {
+    b = createBackend(':memory:', { fetchOutdoor: async () => null });
+    b.start();
+    const dad = await b.accounts.create('tata', 'dlugie-haslo-123', 'admin');
+    b.presence.setConfig({ homeLat: 52.0, homeLon: 21.0, homeRadiusM: 150 });
+
+    // bez podsieci, ale z geofence → skonfigurowane; geofence do mapy znany
+    const snap0 = b.presence.snapshot();
+    expect(snap0.configured).toBe(true);
+    expect(snap0.home).toEqual({ lat: 52.0, lon: 21.0, radiusM: 150 });
+
+    // pozycja w domu (ten sam punkt) → dom; udostępnianie → pozycja na mapie
+    b.presence.reportGps(dad.id, { lat: 52.0, lon: 21.0, accuracyM: 8, sharing: true });
+    let p = b.presence.snapshot().people.find((x) => x.accountId === dad.id)!;
+    expect(p.home).toBe(true);
+    expect(p.sharing).toBe(true);
+    expect(p.lat).toBe(52.0);
+    expect(p.distanceM).toBe(0);
+
+    // pozycja ~1 km na północ → poza domem
+    b.presence.reportGps(dad.id, { lat: 52.009, lon: 21.0, sharing: true });
+    p = b.presence.snapshot().people.find((x) => x.accountId === dad.id)!;
+    expect(p.home).toBe(false);
+    expect(p.distanceM).toBeGreaterThan(700);
+
+    // wyłączenie udostępniania → pozycja znika z mapy (ale stan dom/poza zostaje)
+    b.presence.reportGps(dad.id, { sharing: false });
+    p = b.presence.snapshot().people.find((x) => x.accountId === dad.id)!;
+    expect(p.lat).toBeNull();
+    expect(p.sharing).toBe(false);
+  });
 });

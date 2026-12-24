@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { Backend } from '../context';
-import type { PresenceConfig } from '../../app/models/presence.models';
+import type { PresenceConfig, PresenceReport } from '../../app/models/presence.models';
 
 /** Obecność domowników: migawka (Pulpit) + ustawienia podsieci domowej (Ustawienia, tylko admin). */
 export function presenceRouter(b: Backend): Router {
@@ -20,6 +20,13 @@ export function presenceRouter(b: Backend): Router {
     const ip = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
     const m = ip.match(/^(\d+)\.(\d+)\.(\d+)\.\d+$/);
     res.json({ ip, cidr: m ? `${m[1]}.${m[2]}.${m[3]}.0/24` : null });
+  });
+
+  // Raport obecności z aplikacji (GPS): wejście/wyjście z geofence i/lub pozycja na mapę.
+  r.post('/api/presence/report', (req, res) => {
+    if (!req.account) return void res.status(401).json({ success: false, message: 'Wymagane logowanie.' });
+    presence.reportGps(req.account.id, (req.body ?? {}) as PresenceReport);
+    res.json({ success: true });
   });
 
   r.put('/api/presence/config', (req, res) => {
