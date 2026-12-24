@@ -17,6 +17,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AppUpdatePlugin.class);
         registerPlugin(AlarmPushPlugin.class);
         registerPlugin(HotwordPlugin.class);
+        registerPlugin(GeoSharePlugin.class);
         super.onCreate(savedInstanceState);
         requestNotificationsPermission();
     }
@@ -36,6 +37,15 @@ public class MainActivity extends BridgeActivity {
         if (requestCode == HotwordPlugin.REQ_MIC && grantResults.length > 0
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED && AlarmPrefs.hotword(this)) {
             HotwordService.start(this);
+        }
+        // Po przyznaniu zgody na lokalizację startujemy udostępnianie pozycji i prosimy o „zawsze"
+        // (praca w tle, Android 10+; system pokaże to osobno / w ustawieniach).
+        if (requestCode == GeoSharePlugin.REQ_LOC && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED && AlarmPrefs.locShare(this)) {
+            LocationService.start(this);
+            if (Build.VERSION.SDK_INT >= 29 && !GeoSharePlugin.backgroundGranted(this)) {
+                ActivityCompat.requestPermissions(this, new String[]{ Manifest.permission.ACCESS_BACKGROUND_LOCATION }, GeoSharePlugin.REQ_LOC_BG);
+            }
         }
     }
 

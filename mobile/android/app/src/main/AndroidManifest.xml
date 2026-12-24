@@ -61,6 +61,12 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- Usługa pierwszoplanowa udostępniania pozycji GPS (mapa rodziny → POST /api/presence/report). -->
+        <service
+            android:name=".LocationService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
         <!-- Wznowienie nasłuchu po restarcie telefonu. -->
         <receiver
             android:name=".BootReceiver"
@@ -99,4 +105,10 @@
          więc bez MODIFY_AUDIO_SETTINGS odmawia dostępu do mikrofonu (NotAllowedError). -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+
+    <!-- Mapa rodziny: udostępnianie pozycji GPS w tle (usługa pierwszoplanowa typu lokalizacja). -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
 </manifest>

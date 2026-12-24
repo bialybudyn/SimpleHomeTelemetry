@@ -105,6 +105,12 @@
   <p class="hint" style="margin-top:6px">Aplikacja nasłuchuje słowa „hej dom” i pozwala sterować domem głosem — także gdy działa w tle. Wymaga zgody na mikrofon i zużywa trochę baterii.</p>
   <button id="hwBattery" class="ghost" type="button" style="margin-top:8px">Wyjątek baterii / autostart (zalecane w tle)</button>
 
+  <label for="geoshare" style="display:flex;align-items:center;gap:10px;margin:18px 0 0;cursor:pointer">
+    <input id="geoshare" type="checkbox" style="width:auto;margin:0;flex:0 0 auto">
+    <span style="font-weight:700;color:#cbd5e1;font-size:13px">Udostępniaj moją pozycję (GPS)</span>
+  </label>
+  <p class="hint" style="margin-top:6px">Aplikacja wysyła Twoją pozycję do panelu, żeby rodzina widziała Cię na mapie rodziny — także w tle. Wymaga zgody na lokalizację („zawsze”) i zużywa trochę baterii.</p>
+
   <button id="check" class="primary" type="button">Sprawdź i połącz</button>
   <button id="openPanel" class="ghost hidden" type="button">Otwórz panel</button>
 
@@ -117,6 +123,7 @@
   const KEY = 'simplehome.addresses';
   const LAST = 'simplehome.last';
   const HOTWORD = 'simplehome.hotword';
+  const GEOSHARE = 'simplehome.geoshare';
   const norm = (v) => (v || '').trim().replace(/\/+$/, '');
 
   function getAddrs() { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (_) { return {}; } }
@@ -160,11 +167,21 @@
     const cap = window.Capacitor;
     return (cap && cap.Plugins && cap.Plugins.Hotword) || (cap && cap.registerPlugin && cap.registerPlugin('Hotword')) || null;
   };
+  const geoPlugin = () => {
+    const cap = window.Capacitor;
+    return (cap && cap.Plugins && cap.Plugins.GeoShare) || (cap && cap.registerPlugin && cap.registerPlugin('GeoShare')) || null;
+  };
 
   // Natywny nasłuch „hej dom": start/stop wg przełącznika (tylko w apce). Serwer (Vosk) rozpoznaje
   // słowo-klucz i polecenie, apka tylko streamuje mikrofon WebSocketem do /ws/voice.
   function configureHotword(base) {
     try { const h = hotwordPlugin(); if (h && h.configure) h.configure({ base: base, enabled: localStorage.getItem(HOTWORD) === '1' }); } catch (_) {}
+  }
+
+  // Natywne udostępnianie pozycji GPS: start/stop wg przełącznika (tylko w apce). Usługa wysyła
+  // pozycję POST-em do /api/presence/report, a panel pokazuje ją na mapie rodziny.
+  function configureGeo(base) {
+    try { const g = geoPlugin(); if (g && g.configure) g.configure({ base: base, enabled: localStorage.getItem(GEOSHARE) === '1' }); } catch (_) {}
   }
 
   async function currentVersionCode() {
@@ -203,6 +220,7 @@
   async function enter(base) {
     startAlarmWatch(base);
     configureHotword(base);
+    configureGeo(base);
     const info = await updateFor(base);
     if (cancelled) return;
     if (info) { pending = { base, info }; showUpdate(info); return; }
@@ -366,9 +384,15 @@
       const base = localStorage.getItem(LAST) || norm($('local').value) || norm($('zt').value);
       if (base) configureHotword(base);
     });
+    $('geoshare').checked = localStorage.getItem(GEOSHARE) === '1';
+    $('geoshare').addEventListener('change', () => {
+      localStorage.setItem(GEOSHARE, $('geoshare').checked ? '1' : '0');
+      const base = localStorage.getItem(LAST) || norm($('local').value) || norm($('zt').value);
+      if (base) configureGeo(base);
+    });
     $('hwBattery').addEventListener('click', () => { try { const ap = alarmPlugin(); if (ap && ap.openSetting) ap.openSetting({ which: 'battery' }); } catch (_) {} });
     $('openPanel').addEventListener('click', () => { const last = localStorage.getItem(LAST); if (last) goTo(last); });
-    $('ver').textContent = 'SimpleHome mobile 0.8.0';
+    $('ver').textContent = 'SimpleHome mobile 0.9.0';
     // Wejście z panelu („Ustawienia aplikacji") — pokaż ustawienia, nie łącz automatycznie.
     if (location.hash === '#app') {
       showConfig();

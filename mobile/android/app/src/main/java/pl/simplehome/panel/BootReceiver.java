@@ -17,6 +17,7 @@ public class BootReceiver extends BroadcastReceiver {
                 AlarmService.start(context);
             }
             HotwordService.start(context); // sam sprawdza, czy nasłuch „hej dom" jest włączony
+            LocationService.start(context); // sam sprawdza, czy udostępnianie pozycji jest włączone
         }
     }
 }

@@ -28,6 +28,13 @@ final class AlarmPrefs {
     static String hotwordBase(Context ctx) { return prefs(ctx).getString("hotwordBase", ""); }
     static void setHotwordBase(Context ctx, String base) { prefs(ctx).edit().putString("hotwordBase", base == null ? "" : base).apply(); }
 
+    /** Udostępnianie pozycji GPS w tle (mapa rodziny; domyślnie wył. — wymaga świadomej zgody na lokalizację). */
+    static boolean locShare(Context ctx) { return prefs(ctx).getBoolean("locShare", false); }
+    static void setLocShare(Context ctx, boolean on) { prefs(ctx).edit().putBoolean("locShare", on).apply(); }
+    /** Adres panelu (base) używany przez usługę pozycji do POST /api/presence/report. */
+    static String locBase(Context ctx) { return prefs(ctx).getString("locBase", ""); }
+    static void setLocBase(Context ctx, String base) { prefs(ctx).edit().putString("locBase", base == null ? "" : base).apply(); }
+
     private static SharedPreferences prefs(Context ctx) {
         return ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }

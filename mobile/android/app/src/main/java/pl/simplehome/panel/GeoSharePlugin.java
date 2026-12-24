@@ -1,0 +1,75 @@
+package pl.simplehome.panel;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.os.Build;
+
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+/**
+ * Most między skorupą (WebView) a natywnym udostępnianiem pozycji GPS (mapa rodziny).
+ * Skorupa po połączeniu woła configure({base, enabled}); gdy włączone i jest zgoda na lokalizację,
+ * startuje usługę. Bez zgody — prosi o nią (usługa ruszy po przyznaniu w MainActivity).
+ */
+@CapacitorPlugin(name = "GeoShare")
+public class GeoSharePlugin extends Plugin {
+
+    static final int REQ_LOC = 103;
+    static final int REQ_LOC_BG = 104;
+
+    @PluginMethod
+    public void configure(PluginCall call) {
+        Context ctx = getContext();
+        String base = call.getString("base");
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        if (base != null && !base.isEmpty()) AlarmPrefs.setLocBase(ctx, base.replaceAll("/+$", ""));
+        AlarmPrefs.setLocShare(ctx, enabled);
+        if (enabled) {
+            if (granted(ctx)) {
+                LocationService.start(ctx);
+            } else if (getActivity() != null) {
+                // Usługa ruszy z MainActivity.onRequestPermissionsResult po przyznaniu zgody.
+                ActivityCompat.requestPermissions(getActivity(),
+                        new String[]{ Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }, REQ_LOC);
+            }
+        } else {
+            LocationService.stop(ctx);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void stop(PluginCall call) {
+        AlarmPrefs.setLocShare(getContext(), false);
+        LocationService.stop(getContext());
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void status(PluginCall call) {
+        Context ctx = getContext();
+        JSObject r = new JSObject();
+        r.put("enabled", AlarmPrefs.locShare(ctx));
+        r.put("granted", granted(ctx));
+        r.put("background", backgroundGranted(ctx));
+        call.resolve(r);
+    }
+
+    static boolean granted(Context ctx) {
+        return ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    static boolean backgroundGranted(Context ctx) {
+        if (Build.VERSION.SDK_INT < 29) return true;
+        return ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+}
