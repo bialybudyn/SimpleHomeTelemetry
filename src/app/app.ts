@@ -25,7 +25,7 @@ import { Device, DeviceCategory } from './models/telemetry.models';
 import { DeviceCard } from './components/device-card/device-card';
 import { AnalyticsModal } from './components/analytics-modal/analytics-modal';
 import { AnalyticsView } from './components/analytics-view/analytics-view';
-import { TopologyGraph } from './components/topology-graph/topology-graph';
+import { HouseView } from './components/house-view/house-view';
 import { ServerSettings, ServerSubTab } from './components/server-settings/server-settings';
 import { Auth } from './services/auth';
 import { WeatherView } from './components/weather-view/weather-view';
@@ -85,7 +85,7 @@ interface DashGroup {
     DeviceCard,
     AnalyticsModal,
     AnalyticsView,
-    TopologyGraph,
+    HouseView,
     ServerSettings,
     WeatherView,
     EnergyMonitorView,

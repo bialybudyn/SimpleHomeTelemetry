@@ -6,10 +6,35 @@ import type { Backend } from '../context';
 import { PANEL_SETTING_KEYS } from '../registry';
 import { sanitizeSchedule } from '../cctv/schedule';
 import type { Device, DeviceCategory, TuyaDpSpec } from '../../app/models/telemetry.models';
+import { MAX_PLAN_POINTS, MAX_PLAN_ROOMS, MIN_PLAN_POINTS, type FloorPlanRoom } from '../../app/models/floorplan.models';
 
 const id = (req: Request) => String(req.params['id'] ?? '');
 
 const CATEGORIES: DeviceCategory[] = ['climate', 'fan', 'plug', 'switch', 'sensor', 'smoke', 'contact', 'occupancy', 'water_leak', 'tv', 'valve'];
+
+const FLOORPLAN_KEY = 'floorplan';
+const clamp01 = (n: number) => (n < 0 ? 0 : n > 1 ? 1 : n);
+
+/** Jedno pomieszczenie planu z żądania: przycina, waliduje wierzchołki (0..1, min. 3) i kamery. */
+function normalizePlanRoom(v: unknown): FloorPlanRoom | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  const floor = typeof o['floor'] === 'string' ? o['floor'].trim() : '';
+  const room = typeof o['room'] === 'string' ? o['room'].trim() : '';
+  if (!floor || !room) return null;
+  const points = (Array.isArray(o['points']) ? o['points'] : [])
+    .map((p) => (p && typeof p === 'object' ? (p as Record<string, unknown>) : null))
+    .filter((p): p is Record<string, number> => !!p && typeof p['x'] === 'number' && typeof p['y'] === 'number' && Number.isFinite(p['x'] as number) && Number.isFinite(p['y'] as number))
+    .slice(0, MAX_PLAN_POINTS)
+    .map((p) => ({ x: clamp01(p['x']), y: clamp01(p['y']) }));
+  if (points.length < MIN_PLAN_POINTS) return null;
+  const cameras = Array.isArray(o['cameras'])
+    ? [...new Set((o['cameras'] as unknown[]).filter((c): c is string => typeof c === 'string' && c.trim().length > 0))].slice(0, 20)
+    : undefined;
+  const out: FloorPlanRoom = { floor, room, points };
+  if (cameras && cameras.length) out.cameras = cameras;
+  return out;
+}
 
 export function devicesRouter(b: Backend): Router {
   const r = Router();
@@ -115,6 +140,26 @@ export function devicesRouter(b: Backend): Router {
     const assigned = b.rooms.assignByName(apply);
     if (apply && assigned.length) b.registry.audit('control', { ieee_address: 'rooms', friendly_name: 'Pomieszczenia' }, `Przypisano pomieszczenia ${assigned.length} automatyzacjom według nazw`);
     res.json({ success: true, applied: apply, assigned });
+  });
+
+  /** Plan domu: wielokąty pomieszczeń per piętro (rysowane w Ustawieniach, pokazywane na Pulpicie). */
+  r.get('/api/floorplan', (req, res) => {
+    const stored = b.db.getSetting<{ rooms?: unknown } | null>(FLOORPLAN_KEY, null);
+    const list = Array.isArray(stored?.rooms) ? (stored!.rooms as unknown[]) : [];
+    const access = req.account?.access;
+    const rooms = list
+      .map(normalizePlanRoom)
+      .filter((x): x is FloorPlanRoom => !!x && (!access || roomAllowed(access, x.room)));
+    res.json({ rooms });
+  });
+  r.put('/api/floorplan', (req, res) => {
+    const body = (req.body ?? {}) as { rooms?: unknown };
+    const input = Array.isArray(body.rooms) ? body.rooms : [];
+    if (input.length > MAX_PLAN_ROOMS) return void res.status(400).json({ success: false, message: `Najwyżej ${MAX_PLAN_ROOMS} pomieszczeń na planie.` });
+    const rooms = input.map(normalizePlanRoom).filter((x): x is FloorPlanRoom => !!x);
+    b.db.setSetting(FLOORPLAN_KEY, { rooms });
+    b.registry.audit('control', { ieee_address: 'floorplan', friendly_name: 'Plan domu' }, `Zapisano plan domu (pomieszczeń: ${rooms.length})`);
+    res.json({ success: true, rooms });
   });
 
   r.post('/api/devices/:id/set', async (req, res) => {

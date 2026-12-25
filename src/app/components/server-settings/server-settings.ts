@@ -1,4 +1,5 @@
 import { RoomsManager } from './rooms-manager';
+import { FloorplanEditor } from './floorplan-editor';
 import { Rooms } from '../../services/rooms';
 import {
   ChangeDetectionStrategy,
@@ -52,6 +53,7 @@ interface SubTabItem {
     UpdateManager,
     AccountsManager,
     RoomsManager,
+    FloorplanEditor,
     HelpManual,
     PresenceSettings,
     CalendarSettings,
@@ -159,6 +161,7 @@ interface SubTabItem {
             }
             @case ('rooms') {
               <app-rooms-manager></app-rooms-manager>
+              <app-floorplan-editor></app-floorplan-editor>
             }
             @case ('notifications') {
               <app-notifications-config></app-notifications-config>
