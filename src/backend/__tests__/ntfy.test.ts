@@ -82,6 +82,51 @@ describe('kategorie powiadomień (główne wyłączniki)', () => {
   });
 });
 
+describe('kanały per rodzaj (co gdzie idzie)', () => {
+  const base = { ntfy_enabled: true, ntfy_url: 'https://ntfy.sh', ntfy_topic: 'dom', telegram_enabled: true, telegram_token: '1:AA', telegram_chat_id: '42' };
+  const isNtfy = (u: string) => u === 'https://ntfy.sh';
+  const isTg = (u: string) => u.includes('api.telegram.org');
+
+  it('wyłączony Telegram dla rodzaju: idzie ntfy, nie idzie Telegram', async () => {
+    const n = notifier();
+    n.updateConfig({ ...base, channels: { alarm: { telegram: false } } } as never);
+    const { calls } = stubFetch();
+    await n.sendExternal('Ruch', 'Alarm', 'critical', undefined, { category: 'alarm' });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(calls.some((c) => isNtfy(c.url))).toBe(true);
+    expect(calls.some((c) => isTg(c.url))).toBe(false);
+  });
+
+  it('wyłączona „apka" dla rodzaju: idzie Telegram, nie idzie ntfy', async () => {
+    const n = notifier();
+    n.updateConfig({ ...base, channels: { uptime: { app: false } } } as never);
+    const { calls } = stubFetch();
+    await n.sendExternal('padł', 'Monitor', 'warning', undefined, { category: 'uptime' });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(calls.some((c) => isTg(c.url))).toBe(true);
+    expect(calls.some((c) => isNtfy(c.url))).toBe(false);
+  });
+
+  it('ustawienie kanałów jednego rodzaju nie rusza innego', async () => {
+    const n = notifier();
+    n.updateConfig({ ...base, channels: { uptime: { app: false, telegram: false, email: false } } } as never);
+    const { calls } = stubFetch();
+    await n.sendExternal('coś', 'Piec', 'warning', undefined, { category: 'heating' });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(calls.some((c) => isNtfy(c.url))).toBe(true);
+    expect(calls.some((c) => isTg(c.url))).toBe(true);
+  });
+
+  it('cameraPhoto respektuje kanały rodzaju „camera" (Telegram wyłączony → tylko ntfy)', async () => {
+    const n = notifier();
+    n.updateConfig({ ...base, channels: { camera: { telegram: false } } } as never);
+    const { calls } = stubFetch();
+    await n.cameraPhoto('Salon', 'Ruch', Buffer.from('J'));
+    expect(calls.some((c) => c.url === 'https://ntfy.sh/dom')).toBe(true);
+    expect(calls.some((c) => isTg(c.url))).toBe(false);
+  });
+});
+
 describe('ntfy — przyciski akcji', () => {
   const panel = { ntfy_panel_url: 'https://dom.local/', ntfy_action_token: 'sht_tok' };
 

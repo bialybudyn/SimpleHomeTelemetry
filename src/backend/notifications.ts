@@ -34,6 +34,8 @@ export interface NotificationConfig {
   ntfy_action_token: string;
   /** Główne wyłączniki per rodzaj powiadomienia (ekran „Które powiadomienia wysyłać"); brak klucza = włączone. Wyłączenie wstrzymuje WSZYSTKIE kanały zewnętrzne dla danego rodzaju (wpis w panelu zostaje). */
   categories: Record<string, boolean>;
+  /** Per rodzaj powiadomienia: na które kanały ma iść. Brak klucza kanału = włączony. „app" = ntfy + web-push (apka). Działa W RAMACH `categories` — gdy kategoria wyłączona, nic nie idzie. */
+  channels: Record<string, { telegram?: boolean; app?: boolean; email?: boolean }>;
 }
 
 const DEFAULT_CONFIG: NotificationConfig = {
@@ -57,6 +59,7 @@ const DEFAULT_CONFIG: NotificationConfig = {
   ntfy_panel_url: '',
   ntfy_action_token: '',
   categories: {},
+  channels: {},
 };
 
 /** Kategorie powiadomień dla głównych wyłączników (ekran „Które powiadomienia wysyłać"). */
@@ -231,6 +234,17 @@ export class Notifier {
         next.categories = clean;
         continue;
       }
+      if (key === 'channels') {
+        const inc = v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
+        const clean: Record<string, { telegram?: boolean; app?: boolean; email?: boolean }> = { ...current.channels };
+        for (const [cat, chans] of Object.entries(inc)) {
+          if (!chans || typeof chans !== 'object') continue;
+          const c = chans as Record<string, unknown>;
+          clean[cat] = { telegram: c['telegram'] !== false, app: c['app'] !== false, email: c['email'] !== false };
+        }
+        next.channels = clean;
+        continue;
+      }
       (next as unknown as Record<string, unknown>)[key] = key === 'smtp_port' ? Number(v) || 587 : v;
     }
     this.db.setSetting('notifications', next);
@@ -337,13 +351,18 @@ export class Notifier {
     const cfg = this.getConfig();
     // Główny wyłącznik rodzaju (ekran „Które powiadomienia wysyłać") — wstrzymuje wszystkie kanały zewnętrzne.
     if (opts.category && cfg.categories?.[opts.category] === false) return;
+    // Per rodzaj: na które kanały ma iść („app" = ntfy + web-push). Brak wpisu kanału = włączony.
+    const ch = opts.category ? cfg.channels?.[opts.category] : undefined;
+    const emailOn = cfg.email_enabled && ch?.email !== false;
+    const telegramOn = cfg.telegram_enabled && ch?.telegram !== false;
+    const appOn = ch?.app !== false;
     // Push tylko dla poziomów krytyczny/ostrzeżenie (wybór użytkownika); e-mail/Telegram jak dotąd.
-    const pushOn = cfg.push_enabled && (level === 'critical' || level === 'warning');
+    const pushOn = cfg.push_enabled && appOn && (level === 'critical' || level === 'warning');
     const results = await Promise.allSettled([
-      cfg.email_enabled ? this.sendEmail(cfg, subject, text, photo?.jpeg) : Promise.resolve(),
-      cfg.telegram_enabled ? (photo ? this.sendTelegramPhoto(cfg, text, photo.jpeg) : this.sendTelegram(cfg, text)) : Promise.resolve(),
+      emailOn ? this.sendEmail(cfg, subject, text, photo?.jpeg) : Promise.resolve(),
+      telegramOn ? (photo ? this.sendTelegramPhoto(cfg, text, photo.jpeg) : this.sendTelegram(cfg, text)) : Promise.resolve(),
       pushOn ? this.push.send({ title: subject, body: text, level, tag: subject, ...(photo ? { image: photo.url, url: '/' } : {}) }) : Promise.resolve(),
-      cfg.ntfy_enabled ? (photo ? this.sendNtfyPhoto(cfg, subject, text, level, photo.jpeg, opts) : this.sendNtfy(cfg, text, subject, level, opts)) : Promise.resolve(),
+      cfg.ntfy_enabled && appOn ? (photo ? this.sendNtfyPhoto(cfg, subject, text, level, photo.jpeg, opts) : this.sendNtfy(cfg, text, subject, level, opts)) : Promise.resolve(),
     ]);
     // Nieudana wysyłka nie może przepaść bez śladu — trafia do dziennika usługi (journalctl -u simplehome)
     const channels = ['e-mail', 'Telegram', 'push', 'ntfy'];
@@ -433,13 +452,14 @@ export class Notifier {
   async cameraPhoto(subject: string, text: string, jpeg: Buffer, level: SystemNotification['level'] = 'warning'): Promise<void> {
     const cfg = this.getConfig();
     if (cfg.categories?.['camera'] === false) return;
+    const ch = cfg.channels?.['camera'];
     const jobs: Promise<void>[] = [];
     const channels: string[] = [];
-    if (cfg.ntfy_enabled) {
+    if (cfg.ntfy_enabled && ch?.app !== false) {
       jobs.push(this.sendNtfyPhoto(cfg, subject, text, level, jpeg));
       channels.push('ntfy');
     }
-    if (cfg.telegram_enabled) {
+    if (cfg.telegram_enabled && ch?.telegram !== false) {
       jobs.push(this.sendTelegramPhoto(cfg, text, jpeg));
       channels.push('Telegram');
     }

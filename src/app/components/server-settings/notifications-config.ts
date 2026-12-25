@@ -24,6 +24,7 @@ interface NotificationConfig {
   ntfy_panel_url?: string;
   ntfy_action_token?: string;
   categories?: Record<string, boolean>;
+  channels?: Record<string, { telegram?: boolean; app?: boolean; email?: boolean }>;
 }
 
 @Component({
@@ -371,15 +372,24 @@ interface NotificationConfig {
         <div class="pt-4 border-t border-slate-800">
           <div class="flex items-center gap-2 mb-1">
             <mat-icon class="text-amber-500 text-base !w-4 !h-4">tune</mat-icon>
-            <h4 class="text-sm font-bold text-white">Które powiadomienia wysyłać</h4>
+            <h4 class="text-sm font-bold text-white">Co i gdzie wysyłać</h4>
           </div>
-          <div class="grid gap-1.5 sm:grid-cols-2">
-            @for (c of CATS; track c.key) {
-              <label class="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 cursor-pointer" [class.opacity-60]="!catOn(c.key)">
-                <input type="checkbox" class="accent-amber-500" [checked]="catOn(c.key)" (change)="toggleCat(c.key, $any($event.target).checked)" />
-                <span>{{ c.label }}</span>
-              </label>
-            }
+          <p class="text-[11px] text-slate-500 mb-3">Dla każdego rodzaju zaznacz kanały. „Apka" = push ntfy i PWA. Odznaczenie wszystkich kanałów wycisza dany rodzaj. Globalne włączniki kanałów powyżej są nadrzędne (wyłączony kanał nic nie wyśle, nawet gdy tu zaznaczony).</p>
+          <div class="overflow-x-auto rounded-xl border border-slate-800">
+            <div class="grid grid-cols-[minmax(11rem,1fr)_repeat(3,3.4rem)] gap-px bg-slate-800 text-[11px] min-w-[20rem]">
+              <div class="bg-slate-900 px-3 py-2 font-semibold text-slate-400">Rodzaj powiadomienia</div>
+              @for (ch of CHANS; track ch.key) {
+                <div class="bg-slate-900 px-1 py-2 font-semibold text-slate-300 text-center">{{ ch.label }}</div>
+              }
+              @for (c of CATS; track c.key) {
+                <div class="bg-slate-950 px-3 py-2 text-slate-200 flex items-center" [class.opacity-50]="!catOn(c.key)">{{ c.label }}</div>
+                @for (ch of CHANS; track ch.key) {
+                  <label class="bg-slate-950 flex items-center justify-center py-2 cursor-pointer">
+                    <input type="checkbox" class="accent-amber-500 w-4 h-4" [checked]="chanOn(c.key, ch.key)" (change)="toggleChan(c.key, ch.key, $any($event.target).checked)" />
+                  </label>
+                }
+              }
+            </div>
           </div>
         </div>
 
@@ -425,6 +435,7 @@ export class NotificationsConfig implements OnInit {
   readonly ntfyActionToken = signal<string>('');
 
   readonly categories = signal<Record<string, boolean>>({});
+  readonly channels = signal<Record<string, { telegram?: boolean; app?: boolean; email?: boolean }>>({});
   readonly CATS: { key: string; label: string }[] = [
     { key: 'alarm', label: 'Alarmy (włamanie, czujniki ruchu/otwarcia, dym, woda)' },
     { key: 'camera', label: 'Kamery — zdjęcia z ruchu/otwarcia' },
@@ -437,12 +448,42 @@ export class NotificationsConfig implements OnInit {
     { key: 'arm', label: 'Uzbrojenie / rozbrojenie' },
     { key: 'automation', label: 'Automatyzacje' },
     { key: 'voice', label: 'Przypomnienia głosowe' },
+    { key: 'calendar', label: 'Kalendarz (przypomnienia wydarzeń)' },
+  ];
+  readonly CHANS: { key: 'telegram' | 'app' | 'email'; label: string }[] = [
+    { key: 'telegram', label: 'Telegram' },
+    { key: 'app', label: 'Apka' },
+    { key: 'email', label: 'E-mail' },
   ];
   catOn(key: string): boolean {
     return this.categories()[key] !== false;
   }
-  toggleCat(key: string, on: boolean): void {
-    this.categories.update((c) => ({ ...c, [key]: on }));
+  /** Czy dany kanał dostaje ten rodzaj: tylko gdy kategoria włączona i kanał nie wyłączony. */
+  chanOn(cat: string, chan: 'telegram' | 'app' | 'email'): boolean {
+    if (this.categories()[cat] === false) return false;
+    const c = this.channels()[cat];
+    return c ? c[chan] !== false : true;
+  }
+  toggleChan(cat: string, chan: 'telegram' | 'app' | 'email', on: boolean): void {
+    this.channels.update((m) => {
+      const cur = m[cat] ?? { telegram: true, app: true, email: true };
+      return { ...m, [cat]: { ...cur, [chan]: on } };
+    });
+    // Włączenie dowolnego kanału odblokowuje kategorię; wyłączenie wszystkich — wycisza ją.
+    if (on) {
+      this.categories.update((c) => ({ ...c, [cat]: true }));
+    } else {
+      const c = this.channels()[cat]!;
+      if (!c.telegram && !c.app && !c.email) this.categories.update((cc) => ({ ...cc, [cat]: false }));
+    }
+  }
+  /** Kategoria jest „włączona", gdy choć jeden jej kanał jest włączony (spójność z backendem). */
+  private syncedCategories(): Record<string, boolean> {
+    const cats = { ...this.categories() };
+    for (const c of this.CATS) {
+      cats[c.key] = this.chanOn(c.key, 'telegram') || this.chanOn(c.key, 'app') || this.chanOn(c.key, 'email');
+    }
+    return cats;
   }
 
   readonly isSaving = signal<boolean>(false);
@@ -477,6 +518,7 @@ export class NotificationsConfig implements OnInit {
           this.ntfyPanelUrl.set(c.ntfy_panel_url || '');
           this.ntfyActionToken.set(c.ntfy_action_token || '');
           this.categories.set(c.categories ?? {});
+          this.channels.set(c.channels ?? {});
         }
       },
       error: () => {
@@ -508,7 +550,8 @@ export class NotificationsConfig implements OnInit {
       ntfy_token: this.ntfyToken(),
       ntfy_panel_url: this.ntfyPanelUrl(),
       ntfy_action_token: this.ntfyActionToken(),
-      categories: this.categories(),
+      categories: this.syncedCategories(),
+      channels: this.channels(),
     };
 
     this.http.post('/api/notifications/config', payload).subscribe({
