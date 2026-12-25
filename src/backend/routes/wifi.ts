@@ -5,7 +5,7 @@ import { tuyaId } from '../drivers/tuya';
 import { DEFAULT_PLUG_DP_MAP, hasDpMap } from '../drivers/tuya-protocol';
 import { randomBytes } from 'node:crypto';
 import { ewelinkExchangeCode, ewelinkListDevices, ewelinkOauthUrl, type EwelinkCloudDevice } from '../drivers/ewelink-cloud';
-import { checkTuyaQrStatus, generateTuyaQrCode } from '../drivers/tuya-cloud';
+import { checkTuyaQrStatus, generateTuyaQrCode, tuyaCategory } from '../drivers/tuya-cloud';
 import { SECRET_MASK } from '../notifications';
 import { isValidIpv4 } from '../net/arp';
 import type { Device, DeviceCategory } from '../../app/models/telemetry.models';
@@ -15,34 +15,6 @@ interface EwelinkSettings {
   app_secret?: string;
   /** Adres przekierowania OAuth — musi być identyczny jak w konsoli dev.ewelink.cc. */
   redirect_url?: string;
-}
-
-/** Kategoria Tuya (z chmury) -> kafelek panelu. */
-function tuyaCategory(cat: string | undefined): DeviceCategory {
-  switch (cat) {
-    case 'cz':
-    case 'pc':
-      return 'plug';
-    case 'kg':
-    case 'tdq':
-      return 'switch';
-    case 'fs':
-    case 'fsd':
-      return 'fan';
-    case 'ywbj':
-      return 'smoke';
-    case 'wsdcg':
-    case 'wk':
-      return 'sensor';
-    case 'mcs':
-      return 'contact';
-    case 'pir':
-      return 'occupancy';
-    case 'sj':
-      return 'water_leak';
-    default:
-      return 'switch';
-  }
 }
 
 export function wifiRouter(b: Backend): Router {
@@ -219,6 +191,10 @@ export function wifiRouter(b: Backend): Router {
 
   r.get('/api/tuya/qr/status', async (req, res) => {
     const status = await checkTuyaQrStatus(String(req.query['token'] ?? ''), String(req.query['user_code'] ?? ''));
+    if (status.status === 'authorized') {
+      // Zapisz logowanie do chmury Tuya — pozwoli odświeżać Local Key bez kolejnego skanu QR.
+      b.tuyaCloud.saveAuth(status.auth);
+    }
     if (status.status === 'authorized' && status.devices) {
       for (const d of status.devices) {
         if (!d.local_key) continue;
@@ -244,7 +220,19 @@ export function wifiRouter(b: Backend): Router {
       // Do przeglądarki nie wysyłamy kluczy
       status.devices = status.devices.map((d) => ({ ...d, local_key: d.local_key ? SECRET_MASK : '' }));
     }
+    // Surowego logowania do chmury (tokeny) nigdy nie wysyłamy do przeglądarki.
+    delete status.auth;
     res.json(status);
+  });
+
+  // --- Tuya: automatyczne odświeżanie Local Key z chmury (bez ponownego skanu QR) ---
+
+  r.get('/api/tuya/keys/status', (_req, res) => {
+    res.json(b.tuyaCloud.status());
+  });
+
+  r.post('/api/tuya/keys/refresh', async (_req, res) => {
+    res.json(await b.tuyaCloud.refreshKeys({ reason: 'ręcznie' }));
   });
 
   return r;

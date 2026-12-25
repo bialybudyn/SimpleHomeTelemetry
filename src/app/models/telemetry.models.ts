@@ -584,6 +584,22 @@ export interface TuyaQrStatusResponse {
   devices?: TuyaDeviceExtracted[];
 }
 
+/** Stan zapisanego logowania do chmury Tuya (do automatycznego odświeżania Local Key). */
+export interface TuyaCloudStatus {
+  connected: boolean;
+  username?: string;
+  lastSyncAt?: number;
+  lastResult?: string;
+  needsLogin?: boolean;
+}
+
+export interface TuyaKeysRefreshResult {
+  ok: boolean;
+  updated: number;
+  added: number;
+  message: string;
+}
+
 export interface TinyTuyaTestResponse {
   success: boolean;
   message: string;

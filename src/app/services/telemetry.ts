@@ -17,6 +17,8 @@ import {
   SystemStatus,
   TuyaQrGenerateResponse,
   TuyaQrStatusResponse,
+  TuyaCloudStatus,
+  TuyaKeysRefreshResult,
   MotionSnapshotInfo,
 } from '../models/telemetry.models';
 import { format24hTime } from '../utils/date-format';
@@ -575,6 +577,21 @@ export class Telemetry {
     return this.http.get<TuyaQrStatusResponse>(
       `/api/tuya/qr/status?token=${encodeURIComponent(token)}&user_code=${encodeURIComponent(userCode)}`,
     );
+  }
+
+  /** Stan logowania do chmury Tuya (do automatycznego odświeżania Local Key). */
+  getTuyaCloudStatus(): Promise<TuyaCloudStatus> {
+    return firstValueFrom(this.http.get<TuyaCloudStatus>('/api/tuya/keys/status')).catch(() => ({ connected: false }));
+  }
+
+  /** Ręczne pobranie aktualnych Local Key z chmury Tuya (bez ponownego skanu QR). */
+  refreshTuyaKeys(): Promise<TuyaKeysRefreshResult> {
+    return firstValueFrom(this.http.post<TuyaKeysRefreshResult>('/api/tuya/keys/refresh', {}))
+      .then((r) => {
+        this.fetchDevices();
+        return r;
+      })
+      .catch((err) => ({ ok: false, updated: 0, added: 0, message: err?.error?.message || 'Nie udało się odświeżyć kluczy z chmury Tuya.' }));
   }
 
   // ---------------------------------------------------------------- system

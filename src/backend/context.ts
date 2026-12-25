@@ -7,6 +7,7 @@ import { DeviceRegistry } from './registry';
 import { Zigbee2MqttDriver } from './drivers/zigbee2mqtt';
 import { SonoffDriver } from './drivers/sonoff';
 import { TuyaDriver } from './drivers/tuya';
+import { TuyaCloudSync } from './tuya-cloud-sync';
 import { TvDriver } from './drivers/tv/tv';
 import { Watchdog } from './watchdog';
 import { InverterService } from './inverter/service';
@@ -65,6 +66,7 @@ export interface Backend {
   z2m: Zigbee2MqttDriver;
   sonoff: SonoffDriver;
   tuya: TuyaDriver;
+  tuyaCloud: TuyaCloudSync;
   tv: TvDriver;
   watchdog: Watchdog;
   inverter: InverterService;
@@ -141,6 +143,10 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       `Urządzenie Wi-Fi „${dev.friendly_name}” zniknęło spod ${oldIp} i panel znalazł je po Device ID pod ${newIp}. Adres w panelu został poprawiony.${extra} Żeby adres się nie zmieniał, zarezerwuj go dla tego urządzenia w routerze (DHCP).`,
     );
   });
+  const tuyaCloud = new TuyaCloudSync(db, registry, tuya, (title, body) => notifier.system('device', 'info', title, body));
+  // Gdy urządzenie Tuya uporczywie nie łączy (po przeparowaniu zmienił się Local Key),
+  // sterownik prosi o pobranie aktualnych kluczy z chmury (z wbudowanym debounce).
+  tuya.onConnectTrouble = () => tuyaCloud.onDeviceTrouble();
   const tv = new TvDriver(registry);
   registry.registerDriver(z2m);
   registry.registerDriver(sonoff);
@@ -634,6 +640,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     z2m,
     sonoff,
     tuya,
+    tuyaCloud,
     tv,
     watchdog,
     inverter,
@@ -672,6 +679,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       z2m.start();
       sonoff.start();
       tuya.start();
+      tuyaCloud.start();
       tv.start();
       watchdog.start();
       inverter.start();
@@ -736,6 +744,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       z2m.stop();
       sonoff.stop();
       tuya.stop();
+      tuyaCloud.stop();
       tv.stop();
       registry.stopEnergyIntegration();
       registry.flush();

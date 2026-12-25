@@ -39,6 +39,9 @@ export class TuyaDriver implements Driver {
   private conns = new Map<string, Conn>();
   private running = false;
 
+  /** Wywoływane, gdy urządzenie uporczywie nie łączy (podejrzenie zmienionego Local Key po przeparowaniu). */
+  onConnectTrouble?: () => void;
+
   constructor(
     private readonly registry: DeviceRegistry,
     /** Wywoływane, gdy urządzenie odnaleziono pod nowym adresem IP (powiadomienie o DHCP). */
@@ -172,6 +175,15 @@ export class TuyaDriver implements Driver {
       const msg = err instanceof Error ? err.message : String(err);
       this.registry.upsert(id, { last_error: `Brak połączenia z urządzeniem Tuya: ${msg}`, connection_status: 'offline' });
       this.scheduleReconnect(id);
+      // Po próbie ponownego odnalezienia (rediscover) i dalszym braku łączności: podejrzenie
+      // zmienionego Local Key (np. po przeparowaniu) — poproś o odświeżenie kluczy z chmury.
+      if (conn.fails >= FAILS_BEFORE_REDISCOVER) {
+        try {
+          this.onConnectTrouble?.();
+        } catch {
+          /* nieistotne dla połączenia */
+        }
+      }
     }
   }
 

@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, input, output, signal } from '@angular/core';
 import { JsonPipe } from '@angular/common';
 import { Icon } from '../../utils/icon';
-import { Device } from '../../models/telemetry.models';
+import { Device, TuyaCloudStatus } from '../../models/telemetry.models';
 import { SonoffDiagnostics, Telemetry } from '../../services/telemetry';
 
 type Brand = 'sonoff' | 'tuya';
@@ -255,6 +255,31 @@ type Brand = 'sonoff' | 'tuya';
               }
             </section>
 
+<!-- Automatyczne odświeżanie kluczy z chmury (bez ponownego skanu QR) -->
+            <section class="space-y-3 p-4 rounded-2xl bg-slate-950/60 border border-slate-800">
+              <h3 class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Chmura Tuya — automatyczne klucze</h3>
+              @if (cloudStatus(); as c) {
+                @if (c.connected) {
+                  <p class="text-slate-400">
+                    Połączono z chmurą Tuya{{ c.username ? ' jako ' + c.username : '' }}. Panel sam odświeża Local Key (co kilka godzin i gdy urządzenie przestaje odpowiadać), więc po przeparowaniu urządzenie wraca bez skanowania kodu QR.
+                  </p>
+                  @if (c.lastResult) {
+                    <p class="text-slate-500 text-xs">{{ c.lastResult }}{{ c.lastSyncAt ? ' · ' + cloudWhen(c.lastSyncAt) : '' }}</p>
+                  }
+                } @else if (c.needsLogin) {
+                  <p class="text-amber-300">Sesja chmury Tuya wygasła — zaloguj się ponownie kodem QR powyżej, aby wznowić automatyczne odświeżanie kluczy.</p>
+                } @else {
+                  <p class="text-slate-400">Jeszcze nie połączono z chmurą. Zaimportuj urządzenia kodem QR powyżej — logowanie zostanie zapamiętane, a klucze będą odświeżane automatycznie.</p>
+                }
+                <button (click)="refreshCloudKeys()" [disabled]="busy() || !c.connected" class="btn-secondary">{{ cloudBusy() ? 'Odświeżanie…' : 'Odśwież klucze z chmury teraz' }}</button>
+              }
+              @if (cloudMsg(); as m) {
+                <div class="p-3 rounded-xl border text-xs leading-relaxed break-words" [class]="m.ok ? 'bg-emerald-950/40 border-emerald-800 text-emerald-300' : 'bg-rose-950/40 border-rose-800 text-rose-300'" role="status">
+                  {{ m.message }}
+                </div>
+              }
+            </section>
+
             <!-- Ręczne dodanie Tuya -->
             <section class="space-y-3 p-4 rounded-2xl bg-slate-950/60 border border-slate-800">
               <h3 class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Dodaj ręcznie</h3>
@@ -355,6 +380,11 @@ export class DeviceConfigModal implements OnInit {
   readonly qrBusy = signal(false);
   private qrTimer: ReturnType<typeof setInterval> | null = null;
 
+  // Chmura Tuya — automatyczne odświeżanie Local Key (bez ponownego skanu QR)
+  readonly cloudStatus = signal<TuyaCloudStatus | null>(null);
+  readonly cloudBusy = signal(false);
+  readonly cloudMsg = signal<{ ok: boolean; message: string } | null>(null);
+
   readonly brandDevices = computed(() => {
     const driver = this.brand();
     return this.telemetry.allDevices().filter((d) => d.driver === driver && !d.is_deleted);
@@ -375,6 +405,7 @@ export class DeviceConfigModal implements OnInit {
       this.ewRedirect.set(s.redirect_url || `${window.location.origin}/api/sonoff/ewelink/oauth/callback`);
     });
     if (this.brand() === 'sonoff') void this.loadDiagnostics();
+    void this.loadCloudStatus();
     this.destroyRef.onDestroy(() => this.cancelQr());
   }
 
@@ -553,6 +584,7 @@ export class DeviceConfigModal implements OnInit {
           this.cancelQr();
           this.qrMsg.set({ ok: status.status === 'authorized', message: status.message });
           this.telemetry.fetchDevices();
+          void this.loadCloudStatus();
         },
         error: (err) => {
           this.cancelQr();
@@ -570,5 +602,30 @@ export class DeviceConfigModal implements OnInit {
   cancelQr(): void {
     this.stopPolling();
     this.qrDataUrl.set('');
+  }
+
+  private async loadCloudStatus(): Promise<void> {
+    this.cloudStatus.set(await this.telemetry.getTuyaCloudStatus());
+  }
+
+  refreshCloudKeys(): void {
+    this.cloudBusy.set(true);
+    this.busy.set(true);
+    this.cloudMsg.set(null);
+    this.telemetry.refreshTuyaKeys().then((r) => {
+      this.cloudBusy.set(false);
+      this.busy.set(false);
+      this.cloudMsg.set({ ok: r.ok, message: r.message });
+      void this.loadCloudStatus();
+    });
+  }
+
+  /** Czytelny czas ostatniego odświeżenia kluczy. */
+  cloudWhen(ts: number): string {
+    try {
+      return new Date(ts).toLocaleString('pl-PL', { dateStyle: 'short', timeStyle: 'short' });
+    } catch {
+      return '';
+    }
   }
 }

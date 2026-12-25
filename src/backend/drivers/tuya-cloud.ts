@@ -8,7 +8,7 @@ import * as https from 'https';
 import * as crypto from 'crypto';
 import QRCode from 'qrcode';
 import { dpMapFromCloud, dpMapFromSpecification, hasDpMap } from './tuya-protocol';
-import type { TuyaDpSpec } from '../../app/models/telemetry.models';
+import type { TuyaDpSpec, DeviceCategory } from '../../app/models/telemetry.models';
 
 const URL_PATH = 'apigw.iotbing.com';
 const CONF_CLIENT_ID = 'HA_3y9q4ak7g4ephrvke';
@@ -26,6 +26,49 @@ export interface TuyaDeviceExtracted {
   ip?: string;
   online?: boolean;
   dp_map?: Record<string, TuyaDpSpec>;
+}
+
+/**
+ * Zapisane w panelu logowanie do chmury Tuya (SEKRET) — pozwala odświeżać Local Key
+ * bez ponownego skanu kodu QR. Trzymane w ustawieniach panelu, nigdy nie wysyłane do przeglądarki.
+ */
+export interface TuyaAuth {
+  endpoint?: string;
+  access_token: string;
+  refresh_token: string;
+  uid?: string;
+  username?: string;
+  /** Epoch ms wygaśnięcia access_token (0/undefined = nieznane — odświeżymy leniwie przy błędzie). */
+  expire_at?: number;
+  [k: string]: unknown;
+}
+
+/** Kategoria Tuya (z chmury) -> kafelek panelu. */
+export function tuyaCategory(cat: string | undefined): DeviceCategory {
+  switch (cat) {
+    case 'cz':
+    case 'pc':
+      return 'plug';
+    case 'kg':
+    case 'tdq':
+      return 'switch';
+    case 'fs':
+    case 'fsd':
+      return 'fan';
+    case 'ywbj':
+      return 'smoke';
+    case 'wsdcg':
+    case 'wk':
+      return 'sensor';
+    case 'mcs':
+      return 'contact';
+    case 'pir':
+      return 'occupancy';
+    case 'sj':
+      return 'water_leak';
+    default:
+      return 'switch';
+  }
 }
 
 export interface PendingQrSession {
@@ -252,6 +295,8 @@ export async function checkTuyaQrStatus(
   message: string;
   username?: string;
   devices?: TuyaDeviceExtracted[];
+  /** Surowe logowanie do chmury (TYLKO po stronie serwera — NIE wysyłać do przeglądarki). */
+  auth?: Record<string, unknown>;
 }> {
   const session = pendingSessions.get(token);
   const activeUserCode = userCode || session?.user_code;
@@ -312,6 +357,7 @@ export async function checkTuyaQrStatus(
         (fetchError ? `. Część danych nie dotarła: ${fetchError}` : '.'),
       username: authResult.username,
       devices: extractedDevices,
+      auth: authResult,
     };
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : String(err);
@@ -386,6 +432,41 @@ async function customerApiRequest(
 }
 
 /**
+ * Odświeża wygasły access_token: GET /v1.0/m/token/{refresh_token}. Używa dokładnie tego samego
+ * podpisu AES-GCM co pozostałe wywołania Customer API (hashKey = md5(rid + refresh_token)), więc
+ * reużywa customerApiRequest. Zwraca NOWY obiekt auth albo null, gdy refresh_token też wygasł
+ * (wtedy trzeba ponownie zalogować się kodem QR). Zgodne z tuya-device-sharing-sdk.
+ */
+export async function refreshTuyaToken(auth: TuyaAuth): Promise<TuyaAuth | null> {
+  const refreshToken = String(auth?.refresh_token || '');
+  if (!refreshToken) return null;
+  try {
+    const resp = await customerApiRequest(auth, `/v1.0/m/token/${encodeURIComponent(refreshToken)}`);
+    if (!resp?.['success']) {
+      console.warn('[TUYA] Odświeżenie tokenu nieudane:', tuyaError(resp ?? {}, 'brak szczegółów'));
+      return null;
+    }
+    const result = (resp['result'] ?? {}) as Record<string, unknown>;
+    const serverT = Number(resp['t']) || Date.now();
+    const expSec = Number(result['expireTime'] ?? result['expire_time'] ?? 0);
+    const access = String(result['accessToken'] ?? result['access_token'] ?? '');
+    const refresh = String(result['refreshToken'] ?? result['refresh_token'] ?? refreshToken);
+    if (!access) return null;
+    return {
+      ...auth,
+      access_token: access,
+      refresh_token: refresh,
+      uid: result['uid'] != null ? String(result['uid']) : auth.uid,
+      // expireTime jest w SEKUNDACH, t to czas serwera w ms -> bezwzględny epoch ms
+      expire_at: expSec ? serverT + expSec * 1000 : auth.expire_at,
+    };
+  } catch (err) {
+    console.warn('[TUYA] Błąd odświeżania tokenu:', err instanceof Error ? err.message : String(err));
+    return null;
+  }
+}
+
+/**
  * Mapa DP urządzenia (dpId -> kod funkcji, typ, zakres/skala) — dzięki niej wiadomo np.,
  * który DP wentylatora to prędkość, a który oscylacja.
  */
@@ -416,7 +497,7 @@ async function fetchDpMap(authResult: Record<string, unknown>, deviceId: string)
 /**
  * Pobranie urządzeń i wyciągnięcie Local Key z zarejestrowanych domów w Tuya
  */
-async function fetchTuyaDevices(
+export async function fetchTuyaDevices(
   authResult: Record<string, unknown>,
 ): Promise<{ devices: TuyaDeviceExtracted[]; error?: string }> {
   const devicesList: TuyaDeviceExtracted[] = [];
