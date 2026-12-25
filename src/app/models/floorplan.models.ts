@@ -1,6 +1,7 @@
 /**
- * Plan domu: wielokąty pomieszczeń rysowane w Ustawieniach → Pomieszczenia i pokazywane na Pulpicie
- * zamiast grafu urządzeń. Współrzędne są znormalizowane (0..1), więc skalują się do dowolnego rozmiaru.
+ * Plan domu: wielokąty pomieszczeń oraz elementy (okna, wyjścia, schody) rysowane w Ustawieniach →
+ * Pomieszczenia i pokazywane na Pulpicie zamiast grafu urządzeń. Współrzędne są znormalizowane (0..1),
+ * więc skalują się do dowolnego rozmiaru i do przybliżenia (zoom).
  */
 export interface FloorPlanPoint {
   x: number; // 0..1 (lewo→prawo)
@@ -19,10 +20,27 @@ export interface FloorPlanRoom {
   cameras?: string[];
 }
 
+/** Rodzaj elementu architektonicznego na planie. */
+export type FloorPlanFeatureType = 'window' | 'door' | 'stairs';
+
+export const FEATURE_TYPES: FloorPlanFeatureType[] = ['window', 'door', 'stairs'];
+
+/** Okno / wyjście / schody: element stawiany w punkcie, z opcjonalnym obrotem (stopnie). */
+export interface FloorPlanFeature {
+  floor: string;
+  type: FloorPlanFeatureType;
+  x: number; // 0..1 środek
+  y: number; // 0..1 środek
+  /** Obrót w stopniach (0 = poziomo). */
+  rot?: number;
+}
+
 export interface FloorPlan {
   rooms: FloorPlanRoom[];
+  features?: FloorPlanFeature[];
 }
 
 export const MAX_PLAN_ROOMS = 200;
 export const MAX_PLAN_POINTS = 60;
 export const MIN_PLAN_POINTS = 3;
+export const MAX_PLAN_FEATURES = 400;

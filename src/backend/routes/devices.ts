@@ -6,7 +6,7 @@ import type { Backend } from '../context';
 import { PANEL_SETTING_KEYS } from '../registry';
 import { sanitizeSchedule } from '../cctv/schedule';
 import type { Device, DeviceCategory, TuyaDpSpec } from '../../app/models/telemetry.models';
-import { MAX_PLAN_POINTS, MAX_PLAN_ROOMS, MIN_PLAN_POINTS, type FloorPlanRoom } from '../../app/models/floorplan.models';
+import { FEATURE_TYPES, MAX_PLAN_FEATURES, MAX_PLAN_POINTS, MAX_PLAN_ROOMS, MIN_PLAN_POINTS, type FloorPlanFeature, type FloorPlanFeatureType, type FloorPlanRoom } from '../../app/models/floorplan.models';
 
 const id = (req: Request) => String(req.params['id'] ?? '');
 
@@ -33,6 +33,19 @@ function normalizePlanRoom(v: unknown): FloorPlanRoom | null {
     : undefined;
   const out: FloorPlanRoom = { floor, room, points };
   if (cameras && cameras.length) out.cameras = cameras;
+  return out;
+}
+
+/** Jeden element planu (okno/wyjście/schody): waliduje typ, położenie (0..1) i obrót. */
+function normalizePlanFeature(v: unknown): FloorPlanFeature | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  const floor = typeof o['floor'] === 'string' ? o['floor'].trim() : '';
+  const type = o['type'] as FloorPlanFeatureType;
+  if (!floor || !FEATURE_TYPES.includes(type)) return null;
+  if (typeof o['x'] !== 'number' || typeof o['y'] !== 'number' || !Number.isFinite(o['x'] as number) || !Number.isFinite(o['y'] as number)) return null;
+  const out: FloorPlanFeature = { floor, type, x: clamp01(o['x'] as number), y: clamp01(o['y'] as number) };
+  if (typeof o['rot'] === 'number' && Number.isFinite(o['rot'] as number)) out.rot = ((o['rot'] as number) % 360 + 360) % 360;
   return out;
 }
 
@@ -144,22 +157,27 @@ export function devicesRouter(b: Backend): Router {
 
   /** Plan domu: wielokąty pomieszczeń per piętro (rysowane w Ustawieniach, pokazywane na Pulpicie). */
   r.get('/api/floorplan', (req, res) => {
-    const stored = b.db.getSetting<{ rooms?: unknown } | null>(FLOORPLAN_KEY, null);
-    const list = Array.isArray(stored?.rooms) ? (stored!.rooms as unknown[]) : [];
+    const stored = b.db.getSetting<{ rooms?: unknown; features?: unknown } | null>(FLOORPLAN_KEY, null);
+    const roomList = Array.isArray(stored?.rooms) ? (stored!.rooms as unknown[]) : [];
+    const featList = Array.isArray(stored?.features) ? (stored!.features as unknown[]) : [];
     const access = req.account?.access;
-    const rooms = list
+    const rooms = roomList
       .map(normalizePlanRoom)
       .filter((x): x is FloorPlanRoom => !!x && (!access || roomAllowed(access, x.room)));
-    res.json({ rooms });
+    const features = featList.map(normalizePlanFeature).filter((x): x is FloorPlanFeature => !!x);
+    res.json({ rooms, features });
   });
   r.put('/api/floorplan', (req, res) => {
-    const body = (req.body ?? {}) as { rooms?: unknown };
-    const input = Array.isArray(body.rooms) ? body.rooms : [];
-    if (input.length > MAX_PLAN_ROOMS) return void res.status(400).json({ success: false, message: `Najwyżej ${MAX_PLAN_ROOMS} pomieszczeń na planie.` });
-    const rooms = input.map(normalizePlanRoom).filter((x): x is FloorPlanRoom => !!x);
-    b.db.setSetting(FLOORPLAN_KEY, { rooms });
-    b.registry.audit('control', { ieee_address: 'floorplan', friendly_name: 'Plan domu' }, `Zapisano plan domu (pomieszczeń: ${rooms.length})`);
-    res.json({ success: true, rooms });
+    const body = (req.body ?? {}) as { rooms?: unknown; features?: unknown };
+    const roomInput = Array.isArray(body.rooms) ? body.rooms : [];
+    const featInput = Array.isArray(body.features) ? body.features : [];
+    if (roomInput.length > MAX_PLAN_ROOMS) return void res.status(400).json({ success: false, message: `Najwyżej ${MAX_PLAN_ROOMS} pomieszczeń na planie.` });
+    if (featInput.length > MAX_PLAN_FEATURES) return void res.status(400).json({ success: false, message: `Najwyżej ${MAX_PLAN_FEATURES} elementów na planie.` });
+    const rooms = roomInput.map(normalizePlanRoom).filter((x): x is FloorPlanRoom => !!x);
+    const features = featInput.map(normalizePlanFeature).filter((x): x is FloorPlanFeature => !!x);
+    b.db.setSetting(FLOORPLAN_KEY, { rooms, features });
+    b.registry.audit('control', { ieee_address: 'floorplan', friendly_name: 'Plan domu' }, `Zapisano plan domu (pomieszczeń: ${rooms.length}, elementów: ${features.length})`);
+    res.json({ success: true, rooms, features });
   });
 
   r.post('/api/devices/:id/set', async (req, res) => {
