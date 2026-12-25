@@ -116,6 +116,13 @@ export class App {
   /** Konto ograniczone do pomieszczeń (np. dziecka): bez ustawień, automatyzacji i parowania. */
   readonly restricted = computed(() => !!this.auth.user()?.access);
   readonly showAllWarnings = signal(false);
+  /** Panel działa w apce (skorupa Capacitora nawiguje do panelu z ?apphome). */
+  readonly inApp = this.detectInApp();
+  /** Pomarańczowy baner „Ostrzeżenia systemu": w apce startuje zwinięty (klik rozwija), w przeglądarce rozwinięty. */
+  readonly warningsCollapsed = signal(this.inApp);
+  toggleWarnings(): void {
+    this.warningsCollapsed.update((v) => !v);
+  }
 
   ackWarnings(list: { ids: number[] }[]): void {
     this.telemetry.acknowledgeAlarms(list.flatMap((w) => w.ids));
@@ -124,6 +131,17 @@ export class App {
 
   warnTime(ts: string): string {
     return new Date(ts).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+
+  /** „Jestem w apce" — skorupa dokleja ?apphome do adresu panelu; zapamiętane też w sessionStorage. */
+  private detectInApp(): boolean {
+    if (!isPlatformBrowser(this.platformId)) return false;
+    try {
+      if (new URL(location.href).searchParams.get('apphome')) return true;
+      return typeof sessionStorage !== 'undefined' && !!sessionStorage.getItem('apphome');
+    } catch {
+      return false;
+    }
   }
   readonly settingsSubTab = signal<ServerSubTab | undefined>(undefined);
   readonly weather = inject(Weather);
