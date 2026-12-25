@@ -143,7 +143,7 @@ export class Auth {
     return res;
   }
 
-  updateUser(id: number, patch: { role?: AccountRole; password?: string; access?: AccountAccess | null }): Promise<ActionResult> {
+  updateUser(id: number, patch: { role?: AccountRole; password?: string; access?: AccountAccess | null; username?: string }): Promise<ActionResult> {
     return this.call(this.http.patch<ActionResult>(`/api/auth/users/${id}`, patch));
   }
 

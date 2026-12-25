@@ -43,6 +43,24 @@ describe('AccountStore', () => {
     expect(store.list().map((u) => u.username)).toEqual(['dom']);
   });
 
+  it('zmienia login: waliduje, pilnuje unikalności (bez wielkości liter), zachowuje sesję', async () => {
+    await store.create('admin', 'tajnehaslo', 'admin');
+    const dom = await store.create('dom', 'haslodomu1', 'user');
+    const s = store.createSession(dom.id, { remember: true });
+
+    expect(() => store.setUsername(dom.id, 'a')).toThrow(/Login/); // za krótki
+    expect(() => store.setUsername(dom.id, 'ADMIN')).toThrow(/już istnieje/); // zajęty (bez wielkości liter)
+    expect(() => store.setUsername(999, 'ktos')).toThrow(/Nie ma takiego konta/);
+
+    const renamed = store.setUsername(dom.id, 'emil');
+    expect(renamed).toMatchObject({ id: dom.id, username: 'emil' });
+    expect(await store.verify('emil', 'haslodomu1')).toMatchObject({ id: dom.id }); // nowy login działa
+    expect(await store.verify('dom', 'haslodomu1')).toBeNull(); // stary już nie
+    expect(store.sessionUser(s.token)?.id).toBe(dom.id); // sesja trzyma się po id konta
+
+    expect(store.setUsername(dom.id, 'Emil').username).toBe('Emil'); // sama wielkość liter własnego loginu — wolno
+  });
+
   it('sesje: wygasają, przedłużają się przy użyciu i znikają po zmianie hasła', async () => {
     const u = await store.create('admin', 'tajnehaslo', 'admin');
     const short = store.createSession(u.id, { remember: false });
@@ -230,6 +248,21 @@ describe('logowanie HTTP', () => {
     expect(me).toMatchObject({ auth_enabled: true, user: { username: 'dom', role: 'user' } });
     const csrf = await fetch(`${base}/api/auth/logout`, { method: 'POST', headers: { cookie, origin: 'http://evil.example' } });
     expect(csrf.status).toBe(403);
+  });
+
+  it('administrator zmienia login konta przez PATCH, konto loguje się nową nazwą', async () => {
+    await store.create('admin', 'tajnehaslo', 'admin');
+    const dom = await store.create('dom', 'haslodomu1', 'user');
+    const cookie = cookieOf(await login('admin', 'tajnehaslo'));
+    const res = await fetch(`${base}/api/auth/users/${dom.id}`, {
+      method: 'PATCH',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'emil' }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ success: true, user: { id: dom.id, username: 'emil' } });
+    expect((await login('emil', 'haslodomu1')).status).toBe(303); // nowy login działa
+    expect((await login('dom', 'haslodomu1')).status).toBe(401); // stary już nie
   });
 
   it('token API (Bearer) loguje bez ciasteczka i bez ochrony CSRF; odwołanie odcina', async () => {

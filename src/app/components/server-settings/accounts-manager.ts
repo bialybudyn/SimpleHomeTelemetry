@@ -202,6 +202,7 @@ type NewRole = AccountRole | 'restricted';
                         <mat-icon class="!text-sm !w-3.5 !h-3.5">meeting_room</mat-icon>Dostęp
                       </button>
                     }
+                    <button (click)="startRename(u)" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200 cursor-pointer">Zmień login</button>
                     <button (click)="resetFor.set(resetFor() === u.id ? null : u.id)" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200 cursor-pointer">Nowe hasło</button>
                     @if (u.id !== auth.user()?.id) {
                       <button (click)="remove(u)" class="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/60 border border-slate-700 text-rose-300 cursor-pointer" title="Usuń konto">
@@ -251,6 +252,12 @@ type NewRole = AccountRole | 'restricted';
                     <div class="flex items-end gap-2 flex-wrap pt-1">
                       <div class="flex-1 min-w-[12rem]"><span class="lbl">Nowe hasło dla {{ u.username }} (min. {{ auth.minPassword() }})</span><input class="inp" type="password" autocomplete="new-password" [value]="resetPass()" (input)="resetPass.set($any($event.target).value)" /></div>
                       <button (click)="resetPassword(u)" [disabled]="busy()" class="px-3 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">Ustaw</button>
+                    </div>
+                  }
+                  @if (renameFor() === u.id) {
+                    <div class="flex items-end gap-2 flex-wrap pt-1">
+                      <div class="flex-1 min-w-[12rem]"><span class="lbl">Nowy login dla „{{ u.username }}” (2–32 znaki: litery, cyfry, . _ -)</span><input class="inp" autocomplete="off" [value]="renameVal()" (input)="renameVal.set($any($event.target).value)" (keydown.enter)="rename(u)" /></div>
+                      <button (click)="rename(u)" [disabled]="busy()" class="px-3 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">Zapisz login</button>
                     </div>
                   }
                 </div>
@@ -316,6 +323,8 @@ export class AccountsManager {
   readonly myPass2 = signal('');
   readonly resetFor = signal<number | null>(null);
   readonly resetPass = signal('');
+  readonly renameFor = signal<number | null>(null);
+  readonly renameVal = signal('');
 
   readonly isAdmin = computed(() => this.auth.user()?.role === 'admin');
 
@@ -441,6 +450,21 @@ export class AccountsManager {
     if (!ok) return;
     this.resetPass.set('');
     this.resetFor.set(null);
+    await this.reload();
+  }
+
+  startRename(u: PanelAccount): void {
+    if (this.renameFor() === u.id) return this.renameFor.set(null);
+    this.renameVal.set(u.username);
+    this.renameFor.set(u.id);
+  }
+
+  async rename(u: PanelAccount): Promise<void> {
+    const name = this.renameVal().trim();
+    if (!name || name === u.username) return this.renameFor.set(null);
+    const ok = await this.run(() => this.auth.updateUser(u.id, { username: name }), `Login „${u.username}” zmieniony na „${name}”.`);
+    if (!ok) return;
+    this.renameFor.set(null);
     await this.reload();
   }
 

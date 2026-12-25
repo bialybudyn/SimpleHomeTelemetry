@@ -446,11 +446,12 @@ export function accountsRouter(auth: PanelAuth): Router {
 
   r.patch('/api/auth/users/:id', async (req, res) => {
     const id = Number(req.params['id']);
-    const body = (req.body ?? {}) as { role?: Role; password?: string; access?: unknown };
-    const { role, password } = body;
+    const body = (req.body ?? {}) as { role?: Role; password?: string; access?: unknown; username?: string };
+    const { role, password, username } = body;
     try {
       let user = a.get(id);
       if (!user) return void res.status(404).json({ success: false, message: 'Nie ma takiego konta.' });
+      if (typeof username === 'string' && username.trim() && username.trim() !== user.username) user = a.setUsername(id, username);
       if (role && role !== user.role) user = a.setRole(id, role);
       if ('access' in body) user = a.setAccess(id, normalizeAccess(body.access));
       if (password) await a.setPassword(id, password, id === req.account?.id ? req.sessionToken : undefined);

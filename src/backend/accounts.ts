@@ -222,6 +222,19 @@ export class AccountStore {
     return this.get(id)!;
   }
 
+  /** Zmienia login konta (unikalny, bez rozróżniania wielkości liter). Nie wylogowuje — sesje trzymają się po id konta. */
+  setUsername(id: number, username: string): Account {
+    const name = (username ?? '').trim();
+    if (!USERNAME_RE.test(name)) throw new AccountError('Login: 2–32 znaki, litery, cyfry, kropka, myślnik lub podkreślnik.');
+    if (!this.get(id)) throw new AccountError('Nie ma takiego konta.');
+    // Zajętość sprawdzamy z pominięciem własnego konta — pozwala zmienić samą wielkość liter (np. „jan” → „Jan”).
+    if (this.db.sql.prepare('SELECT 1 FROM users WHERE username = ? AND id != ?').get(name, id)) {
+      throw new AccountError('Konto o tym loginie już istnieje.');
+    }
+    this.db.sql.prepare('UPDATE users SET username = ? WHERE id = ?').run(name, id);
+    return this.get(id)!;
+  }
+
   remove(id: number): void {
     const acc = this.get(id);
     if (!acc) throw new AccountError('Nie ma takiego konta.');
