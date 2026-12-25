@@ -185,6 +185,38 @@ EOF
 fi
 
 # ------------------------------------------------------------------------------
+# 3b. Watchdog Zigbee2MQTT — restart, gdy padnie radio (proces żyje, radio martwe)
+# ------------------------------------------------------------------------------
+if [ -d /opt/zigbee2mqtt ] || systemctl list-unit-files zigbee2mqtt.service --no-legend 2>/dev/null | grep -q zigbee2mqtt; then
+  apt-get install -y --no-install-recommends mosquitto-clients >/dev/null 2>&1 || true
+  install -D -m 755 "$SRC_DIR/ops/z2m-watchdog.sh" /usr/local/sbin/simplehome-z2m-watchdog
+  cat > /etc/systemd/system/z2m-watchdog.service <<'WD_EOF'
+[Unit]
+Description=Watchdog Zigbee2MQTT (SimpleHome) — restart gdy padnie radio
+After=zigbee2mqtt.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/simplehome-z2m-watchdog
+WD_EOF
+  cat > /etc/systemd/system/z2m-watchdog.timer <<'WD_EOF'
+[Unit]
+Description=Watchdog Zigbee2MQTT (SimpleHome) — sprawdzanie co 3 min
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=3min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
+WD_EOF
+  systemctl daemon-reload
+  systemctl enable --now z2m-watchdog.timer >/dev/null 2>&1 || true
+  c_ok "Watchdog Zigbee2MQTT aktywny (timer co 3 min)."
+fi
+
+# ------------------------------------------------------------------------------
 # 4. Budowanie panelu
 # ------------------------------------------------------------------------------
 c_info "Budowanie panelu (npm ci + ng build)..."
