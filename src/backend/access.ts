@@ -25,6 +25,9 @@ const RULES: Rule[] = [
   // Stan panelu (bez szczegółów urządzeń)
   { method: 'GET', path: re('/api/health') },
   { method: 'GET', path: re('/api/net/lan-ips') },
+  // Aplikacja mobilna: sprawdzenie wersji i pobranie APK (plik jawnie nietajny) — dla każdego domownika
+  { method: 'GET', path: re('/api/app/latest') },
+  { method: 'GET', path: re('/api/app/download') },
   { method: 'GET', path: re('/api/system/version') },
   { method: 'GET', path: re('/api/system/status') },
   { method: 'GET', path: re('/api/mqtt/status') },
