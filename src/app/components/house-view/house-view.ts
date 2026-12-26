@@ -18,7 +18,9 @@ import { FloorPlan } from '../../services/floorplan';
 import { CctvCameras } from '../../services/cctv-cameras';
 import { Heating } from '../../services/heating';
 import { ConfirmDialog } from '../../services/confirm-dialog';
+import { HeatingModal } from '../heating-modal/heating-modal';
 import { Device } from '../../models/telemetry.models';
+import type { HeatingController } from '../../models/heating.models';
 import type { FloorPlanFeature, FloorPlanRoom } from '../../models/floorplan.models';
 
 const clamp = (n: number, lo: number, hi: number) => (n < lo ? lo : n > hi ? hi : n);
@@ -63,7 +65,7 @@ interface RoomInfo {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-house-view',
-  imports: [Icon],
+  imports: [Icon, HeatingModal],
   template: `
     <div class="rounded-2xl bg-slate-900/90 border border-slate-800 shadow-2xl relative overflow-hidden" [class]="collapsed() ? 'p-4 md:px-6' : 'p-6 space-y-4'">
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3" [class]="collapsed() ? '' : 'border-b border-slate-800/80 pb-4'">
@@ -160,7 +162,7 @@ interface RoomInfo {
                 </button>
               }
               @for (h of ri.heaters; track h.id) {
-                <div class="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left">
+                <button type="button" (click)="openHeater(h.id)" class="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-800 cursor-pointer text-left">
                   <span class="w-7 h-7 rounded-full flex items-center justify-center border shrink-0"
                     [class.bg-orange-600]="h.on" [class.border-orange-300]="h.on" [class.bg-slate-700]="!h.on" [class.border-slate-500]="!h.on">
                     <mat-icon class="text-white text-base !w-4 !h-4">{{ h.on ? 'local_fire_department' : 'thermostat' }}</mat-icon>
@@ -169,7 +171,8 @@ interface RoomInfo {
                     <span class="block text-xs font-semibold text-slate-100 truncate">{{ h.name }}</span>
                     <span class="block text-[11px] text-slate-400 truncate">{{ h.state }}</span>
                   </span>
-                </div>
+                  <mat-icon class="text-sm !w-4 !h-4 text-orange-400 shrink-0">show_chart</mat-icon>
+                </button>
               }
               @for (c of ri.cameras; track c.id) {
                 <button type="button" (click)="openSnapshot(c.id, c.name)" class="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-800 cursor-pointer text-left">
@@ -189,14 +192,26 @@ interface RoomInfo {
               <div><h4 class="text-sm font-bold text-white">{{ d.friendly_name || d.model }}</h4>@if (d.room) { <span class="text-[11px] text-slate-400">{{ d.room }}</span> }</div>
               <button (click)="selectedDevice.set(null)" class="text-slate-400 hover:text-white cursor-pointer"><mat-icon class="text-sm !w-4 !h-4">close</mat-icon></button>
             </div>
+            @if (isDinSwitch(d)) { <p class="text-[11px] text-amber-300/90 flex items-center gap-1"><mat-icon class="text-sm !w-3.5 !h-3.5">bolt</mat-icon>Przekaźnik na szynie DIN</p> }
             <div class="space-y-1 font-mono text-xs">
-              @if (d.state) { <div class="flex justify-between"><span class="text-slate-500">Stan</span><span class="text-emerald-400 font-bold">{{ d.state }}</span></div> }
+              @if (d.state) { <div class="flex justify-between"><span class="text-slate-500">Stan</span><span class="font-bold" [class.text-emerald-400]="d.state === 'ON'" [class.text-slate-400]="d.state !== 'ON'">{{ d.state }}</span></div> }
+              @if (d.voltage != null) { <div class="flex justify-between"><span class="text-slate-500">Napięcie</span><span class="text-slate-200 font-bold">{{ d.voltage }} V</span></div> }
+              @if (d.current != null) { <div class="flex justify-between"><span class="text-slate-500">Natężenie</span><span class="text-slate-200 font-bold">{{ d.current }} A</span></div> }
+              @if (d.power != null) { <div class="flex justify-between"><span class="text-slate-500">Pobór mocy</span><span class="text-amber-300 font-bold">{{ d.power }} W</span></div> }
+              @if (d.energy != null) { <div class="flex justify-between"><span class="text-slate-500">Energia (łącznie)</span><span class="text-slate-200">{{ d.energy }} kWh</span></div> }
+              @if (d.energy_today != null) { <div class="flex justify-between"><span class="text-slate-500">Energia dziś</span><span class="text-slate-200">{{ d.energy_today }} kWh</span></div> }
               @if (d.last_temperature != null) { <div class="flex justify-between"><span class="text-slate-500">Temperatura</span><span class="text-amber-400 font-bold">{{ d.last_temperature }}°C</span></div> }
               @if (d.last_humidity != null) { <div class="flex justify-between"><span class="text-slate-500">Wilgotność</span><span class="text-cyan-400 font-bold">{{ d.last_humidity }}%</span></div> }
               @if (d.battery != null) { <div class="flex justify-between"><span class="text-slate-500">Bateria</span><span [class.text-rose-400]="d.battery <= 15" [class.text-emerald-400]="d.battery > 15">{{ d.battery }}%</span></div> }
               @if (d.linkquality != null) { <div class="flex justify-between"><span class="text-slate-500">LQI</span><span class="text-slate-300">{{ d.linkquality }}</span></div> }
             </div>
-            <div class="pt-1 flex justify-end"><button (click)="inspect(d)" class="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold cursor-pointer">Konfiguruj →</button></div>
+            <div class="pt-1 flex justify-between items-center gap-2">
+              @if (isSwitchable(d)) {
+                <button (click)="toggleFromPopup(d)" class="px-3 py-1.5 rounded-lg text-white text-xs font-bold cursor-pointer"
+                  [class.bg-rose-600]="isOn(d)" [class.hover:bg-rose-500]="isOn(d)" [class.bg-emerald-600]="!isOn(d)" [class.hover:bg-emerald-500]="!isOn(d)">{{ isOn(d) ? 'Wyłącz' : 'Włącz' }}</button>
+              } @else { <span></span> }
+              <button (click)="inspect(d)" class="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold cursor-pointer">Konfiguruj →</button>
+            </div>
           </div>
         }
 
@@ -215,6 +230,10 @@ interface RoomInfo {
             </div>
           </div>
         }
+      }
+
+      @if (selectedHeater(); as sh) {
+        <app-heating-modal [controller]="sh" [status]="heaterStatus(sh.id)" (closed)="selectedHeater.set(null)" (changed)="onHeaterChanged()" />
       }
     </div>
   `,
@@ -239,6 +258,7 @@ export class HouseView implements OnInit {
   readonly activeFloor = signal<string>('');
   readonly expandedRoom = signal<string | null>(null);
   readonly selectedDevice = signal<Device | null>(null);
+  readonly selectedHeater = signal<HeatingController | null>(null);
   readonly snapshot = signal<{ id: string; name: string; url: string; error: boolean } | null>(null);
 
   readonly view = signal({ x: 0, y: 0, w: W, h: H });
@@ -404,18 +424,40 @@ export class HouseView implements OnInit {
     return d.category === 'switch' && (d.power !== undefined || d.voltage !== undefined || d.current !== undefined || d.energy !== undefined);
   }
 
-  async onDevice(d: Device): Promise<void> {
+  onDevice(d: Device): void {
     this.snapshot.set(null);
-    if (!this.isSwitchable(d)) {
-      this.selectedDevice.set(d);
+    // Zwykły przełącznik (światło, gniazdko) — przełącz od razu. Przekaźnik DIN i czujniki — pokaż dane w panelu.
+    if (this.isSwitchable(d) && !this.isDinSwitch(d)) {
+      void this.telemetry.sendDeviceCommand(d.ieee_address, { state: this.isOn(d) ? 'OFF' : 'ON' });
       return;
     }
-    const next = d.state === 'ON' ? 'OFF' : 'ON';
-    // Wyłączenie przekaźnika DIN odcina zasilanie obwodu — wymaga dwóch potwierdzeń.
+    this.selectedDevice.set(d);
+  }
+
+  /** Przełączenie z panelu danych; wyłączenie przekaźnika DIN wymaga dwóch potwierdzeń. */
+  async toggleFromPopup(d: Device): Promise<void> {
+    const next = this.isOn(d) ? 'OFF' : 'ON';
     if (next === 'OFF' && this.isDinSwitch(d)) {
       if (!(await this.confirmDialog.confirmDinOff(d.friendly_name || d.model))) return;
     }
     void this.telemetry.sendDeviceCommand(d.ieee_address, { state: next });
+    this.selectedDevice.set(null);
+  }
+
+  openHeater(id: string): void {
+    const c = this.heatingSvc.controllers().find((x) => x.id === id);
+    if (!c) return;
+    this.selectedDevice.set(null);
+    this.snapshot.set(null);
+    this.selectedHeater.set(c);
+  }
+
+  heaterStatus(id: string) {
+    return this.heatingSvc.statusOf(id);
+  }
+
+  onHeaterChanged(): void {
+    void this.heatingSvc.load(true);
   }
 
   inspect(d: Device): void {
