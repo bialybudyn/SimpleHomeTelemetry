@@ -253,6 +253,32 @@ chown -R root:root "$APP_DIR"
 chown -R "$APP_USER:$APP_USER" "$DATA_DIR"
 chmod 750 "$DATA_DIR"
 
+# Aplikacja mobilna: wsiew gotowego APK z repo (mobile/dist) do katalogu serwowanego przez panel
+# (<DATA_DIR>/app), żeby po samej instalacji serwera dało się pobrać apkę (/api/app/download) bez
+# Android SDK. Nie nadpisujemy, jeśli operator ma już nowszą wersję (większy versionCode) — np. po
+# własnym publish-apk.sh. latest.json: {versionCode, versionName, notes}.
+APK_SRC="$SRC_DIR/mobile/dist/simplehome.apk"
+APK_META="$SRC_DIR/mobile/dist/latest.json"
+if [ -f "$APK_SRC" ] && [ -f "$APK_META" ]; then
+  APP_PUB_DIR="$DATA_DIR/app"
+  vc_of() { "$NODE_BIN" -e 'try{process.stdout.write(String(require(process.argv[1]).versionCode||0))}catch{process.stdout.write("0")}' "$1"; }
+  repo_vc="$(vc_of "$APK_META")"
+  cur_vc=0
+  if [ -f "$APP_PUB_DIR/latest.json" ] && [ -f "$APP_PUB_DIR/simplehome.apk" ]; then
+    cur_vc="$(vc_of "$APP_PUB_DIR/latest.json")"
+  fi
+  if [ "${repo_vc:-0}" -gt "${cur_vc:-0}" ]; then
+    mkdir -p "$APP_PUB_DIR"
+    cp "$APK_SRC" "$APP_PUB_DIR/simplehome.apk"
+    cp "$APK_META" "$APP_PUB_DIR/latest.json"
+    chown -R "$APP_USER:$APP_USER" "$APP_PUB_DIR"
+    chmod -R a+rX "$APP_PUB_DIR"
+    echo "== Aplikacja mobilna: wsiano APK z repo (versionCode ${repo_vc}) do ${APP_PUB_DIR}"
+  else
+    echo "== Aplikacja mobilna: pomijam wsiew (w ${APP_PUB_DIR} jest versionCode ${cur_vc} >= repo ${repo_vc})"
+  fi
+fi
+
 NEW_PASSWORD=""
 if [ ! -f "$ENV_FILE" ]; then
   NEW_PASSWORD="$(gen_secret)"

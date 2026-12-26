@@ -21,9 +21,20 @@ APK="$HERE/android/app/build/outputs/apk/debug/app-debug.apk"
 VNAME=$(sed -nE 's/.*versionName "([^"]+)".*/\1/p' android/app/build.gradle)
 VCODE=$(sed -nE 's/.*versionCode ([0-9]+).*/\1/p' android/app/build.gradle)
 
+# NOTES może zawierać cudzysłowy/ukośniki — kodujemy przez JSON.stringify, inaczej psujemy latest.json.
+META="$(node -e 'const [vc,vn,notes]=process.argv.slice(1);process.stdout.write(JSON.stringify({versionCode:Number(vc),versionName:vn,notes})+"\n")' "$VCODE" "$VNAME" "${NOTES:-}")"
+
+# 1) Katalog serwowany na żywo przez panel (ten działający serwer może od razu podać nowy APK).
 sudo mkdir -p "$DIST"
 sudo cp "$APK" "$DIST/simplehome.apk"
-# NOTES może zawierać cudzysłowy/ukośniki — kodujemy przez JSON.stringify, inaczej psujemy latest.json.
-node -e 'const [vc,vn,notes]=process.argv.slice(1);process.stdout.write(JSON.stringify({versionCode:Number(vc),versionName:vn,notes})+"\n")' "$VCODE" "$VNAME" "${NOTES:-}" | sudo tee "$DIST/latest.json" >/dev/null
+printf '%s' "$META" | sudo tee "$DIST/latest.json" >/dev/null
 sudo chmod -R a+rX "$DIST"
-echo "Opublikowano $VNAME (code $VCODE) -> $DIST/simplehome.apk"
+
+# 2) Kopia w repo (mobile/dist) — wersjonowany artefakt, który install.sh wsiewa do <dataDir>/app
+# na świeżej instalacji/aktualizacji, żeby apka była do pobrania bez Android SDK. Zacommituj go.
+REPO_DIST="$HERE/dist"
+mkdir -p "$REPO_DIST"
+cp "$APK" "$REPO_DIST/simplehome.apk"
+printf '%s' "$META" > "$REPO_DIST/latest.json"
+
+echo "Opublikowano $VNAME (code $VCODE) -> $DIST/simplehome.apk oraz repo $REPO_DIST/ (zacommituj mobile/dist/)"
