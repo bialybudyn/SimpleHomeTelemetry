@@ -13,7 +13,27 @@ const id = (req: Request) => String(req.params['id'] ?? '');
 const CATEGORIES: DeviceCategory[] = ['climate', 'fan', 'plug', 'switch', 'sensor', 'smoke', 'contact', 'occupancy', 'water_leak', 'tv', 'valve'];
 
 const FLOORPLAN_KEY = 'floorplan';
-const clamp01 = (n: number) => (n < 0 ? 0 : n > 1 ? 1 : n);
+/** Zakres współrzędnych planu: luźniejszy niż 0..1, by plan mógł „rosnąć” poza bazowy obszar. */
+const clampCoord = (n: number) => (n < -9 ? -9 : n > 10 ? 10 : n);
+
+/** Jeden punkt {x,y} z żądania (0..1 z zapasem); null gdy niepoprawny. */
+function normPoint(v: unknown): { x: number; y: number } | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o['x'] !== 'number' || typeof o['y'] !== 'number' || !Number.isFinite(o['x'] as number) || !Number.isFinite(o['y'] as number)) return null;
+  return { x: clampCoord(o['x'] as number), y: clampCoord(o['y'] as number) };
+}
+
+/** Mapa id kamery → punkt (pozycje ikon kamer na planie). */
+function normCamPos(v: unknown): Record<string, { x: number; y: number }> | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const out: Record<string, { x: number; y: number }> = {};
+  for (const [id, pt] of Object.entries(v as Record<string, unknown>)) {
+    const p = normPoint(pt);
+    if (id && p) out[id] = p;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
 
 /** Jedno pomieszczenie planu z żądania: przycina, waliduje wierzchołki (0..1, min. 3) i kamery. */
 function normalizePlanRoom(v: unknown): FloorPlanRoom | null {
@@ -26,13 +46,17 @@ function normalizePlanRoom(v: unknown): FloorPlanRoom | null {
     .map((p) => (p && typeof p === 'object' ? (p as Record<string, unknown>) : null))
     .filter((p): p is Record<string, number> => !!p && typeof p['x'] === 'number' && typeof p['y'] === 'number' && Number.isFinite(p['x'] as number) && Number.isFinite(p['y'] as number))
     .slice(0, MAX_PLAN_POINTS)
-    .map((p) => ({ x: clamp01(p['x']), y: clamp01(p['y']) }));
+    .map((p) => ({ x: clampCoord(p['x']), y: clampCoord(p['y']) }));
   if (points.length < MIN_PLAN_POINTS) return null;
   const cameras = Array.isArray(o['cameras'])
     ? [...new Set((o['cameras'] as unknown[]).filter((c): c is string => typeof c === 'string' && c.trim().length > 0))].slice(0, 20)
     : undefined;
   const out: FloorPlanRoom = { floor, room, points };
   if (cameras && cameras.length) out.cameras = cameras;
+  const label = normPoint(o['label']);
+  if (label) out.label = label;
+  const camPos = normCamPos(o['camPos']);
+  if (camPos) out.camPos = camPos;
   return out;
 }
 
@@ -44,7 +68,7 @@ function normalizePlanFeature(v: unknown): FloorPlanFeature | null {
   const type = o['type'] as FloorPlanFeatureType;
   if (!floor || !FEATURE_TYPES.includes(type)) return null;
   if (typeof o['x'] !== 'number' || typeof o['y'] !== 'number' || !Number.isFinite(o['x'] as number) || !Number.isFinite(o['y'] as number)) return null;
-  const out: FloorPlanFeature = { floor, type, x: clamp01(o['x'] as number), y: clamp01(o['y'] as number) };
+  const out: FloorPlanFeature = { floor, type, x: clampCoord(o['x'] as number), y: clampCoord(o['y'] as number) };
   if (typeof o['rot'] === 'number' && Number.isFinite(o['rot'] as number)) out.rot = ((o['rot'] as number) % 360 + 360) % 360;
   return out;
 }

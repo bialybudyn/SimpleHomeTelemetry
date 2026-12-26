@@ -19,7 +19,6 @@ import { CctvCameras } from '../../services/cctv-cameras';
 import { Device } from '../../models/telemetry.models';
 import type { FloorPlanFeature, FloorPlanRoom } from '../../models/floorplan.models';
 
-const clamp01 = (n: number) => (n < 0 ? 0 : n > 1 ? 1 : n);
 const clamp = (n: number, lo: number, hi: number) => (n < lo ? lo : n > hi ? hi : n);
 const COLLAPSE_KEY = 'houseViewCollapsed';
 const W = 1000;
@@ -41,23 +40,16 @@ const ICON: Record<string, string> = {
   tv: 'tv',
 };
 
-interface Marker {
-  key: string;
+interface RoomInfo {
+  room: string;
   x: number;
   y: number;
-  kind: 'device' | 'camera';
-  device?: Device;
-  cameraId?: string;
-  cameraName?: string;
-  icon: string;
-  on: boolean;
-  sensor: boolean;
-  switchable: boolean;
+  devices: Device[];
+  cameras: { id: string; name: string }[];
   alarm: boolean;
-  label: string;
 }
 
-/** Widok domu na Pulpicie: plan pięter z klikalnymi ikonami urządzeń, alarmem, podglądem kamer i zoomem. */
+/** Widok domu na Pulpicie: plan pięter; każde pomieszczenie to kafelek rozwijający listę urządzeń i kamer. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-house-view',
@@ -69,28 +61,22 @@ interface Marker {
           <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-xs font-semibold bg-gradient-to-r from-cyan-500/10 to-indigo-500/10 text-cyan-300 border border-cyan-500/20">
             <mat-icon class="text-sm !w-4 !h-4">home</mat-icon><span>Dom</span>
           </div>
-          <h3 class="text-xl font-bold text-white tracking-tight flex items-center gap-2">
-            Plan domu
-            <mat-icon class="text-slate-400 group-hover:text-white transition-transform" [class.rotate-180]="!collapsed()">expand_more</mat-icon>
-          </h3>
+          <h3 class="text-xl font-bold text-white tracking-tight flex items-center gap-2">Plan domu <mat-icon class="text-slate-400 group-hover:text-white transition-transform" [class.rotate-180]="!collapsed()">expand_more</mat-icon></h3>
         </button>
 
         @if (!collapsed()) {
           <div class="flex flex-wrap items-center gap-1.5 shrink-0">
             @if (planFloors().length > 1) {
               @for (f of planFloors(); track f) {
-                <button type="button" (click)="setFloor(f)"
-                  class="px-3 py-1.5 rounded-lg text-sm font-semibold border transition-colors cursor-pointer"
+                <button type="button" (click)="setFloor(f)" class="px-3 py-1.5 rounded-lg text-sm font-semibold border transition-colors cursor-pointer"
                   [class.bg-cyan-600]="currentFloor() === f" [class.text-white]="currentFloor() === f" [class.border-cyan-500]="currentFloor() === f"
-                  [class.bg-slate-950]="currentFloor() !== f" [class.text-slate-300]="currentFloor() !== f" [class.border-slate-800]="currentFloor() !== f">
-                  {{ f }}
-                </button>
+                  [class.bg-slate-950]="currentFloor() !== f" [class.text-slate-300]="currentFloor() !== f" [class.border-slate-800]="currentFloor() !== f">{{ f }}</button>
               }
             }
             @if (planFloors().length) {
               <button type="button" (click)="zoomBy(1.25)" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer" title="Przybliż"><mat-icon class="text-sm !w-4 !h-4">zoom_in</mat-icon></button>
               <button type="button" (click)="zoomBy(0.8)" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer" title="Oddal"><mat-icon class="text-sm !w-4 !h-4">zoom_out</mat-icon></button>
-              <button type="button" (click)="resetView()" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer" title="Dopasuj"><mat-icon class="text-sm !w-4 !h-4">center_focus_strong</mat-icon></button>
+              <button type="button" (click)="fitView()" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer" title="Dopasuj"><mat-icon class="text-sm !w-4 !h-4">center_focus_strong</mat-icon></button>
             }
           </div>
         }
@@ -108,60 +94,77 @@ interface Marker {
             <svg #canvas [attr.viewBox]="viewBox()" class="absolute inset-0 w-full h-full select-none cursor-grab active:cursor-grabbing" style="touch-action: none;"
               (pointerdown)="onPointerDown($event)" (pointermove)="onPointerMove($event)" (pointerup)="onPointerUp($event)" (pointerleave)="onPointerUp($event)" (wheel)="onWheel($event)">
               @for (r of activePolys(); track r.room) {
-                <polygon [attr.points]="svgPoints(r)"
-                  [attr.fill]="roomAlarm(r) ? 'rgba(239,68,68,0.28)' : 'rgba(6,182,212,0.10)'"
-                  [attr.stroke]="roomAlarm(r) ? '#f87171' : '#22d3ee'" stroke-width="2" [class.animate-pulse]="roomAlarm(r)" />
-                <text [attr.x]="cx(r)" [attr.y]="cy(r)" text-anchor="middle" [attr.fill]="roomAlarm(r) ? '#fecaca' : '#64748b'" font-size="16" font-weight="bold" font-family="sans-serif" class="pointer-events-none select-none">{{ r.room }}</text>
+                <polygon [attr.points]="svgPoints(r)" [attr.fill]="roomAlarm(r) ? 'rgba(239,68,68,0.28)' : 'rgba(6,182,212,0.10)'" [attr.stroke]="roomAlarm(r) ? '#f87171' : '#22d3ee'" stroke-width="2" [class.animate-pulse]="roomAlarm(r)" />
               }
               @for (f of activeFeatures(); track $index) {
                 <g [attr.transform]="featTransform(f)" class="pointer-events-none">
                   @switch (f.type) {
-                    @case ('window') {
-                      <rect x="-22" y="-5" width="44" height="10" fill="#1e3a8a" stroke="#60a5fa" stroke-width="2" />
-                      <line x1="0" y1="-5" x2="0" y2="5" stroke="#60a5fa" stroke-width="1.5" />
-                    }
-                    @case ('door') {
-                      <line x1="-22" y1="0" x2="22" y2="0" stroke="#34d399" stroke-width="3" />
-                      <path d="M 22 0 A 44 44 0 0 1 -18 30" fill="none" stroke="#34d399" stroke-width="1.5" opacity="0.6" />
-                    }
-                    @case ('stairs') {
-                      <rect x="-24" y="-18" width="48" height="36" fill="rgba(148,163,184,0.12)" stroke="#94a3b8" stroke-width="1.5" />
-                      @for (s of stairLines; track s) { <line x1="-24" [attr.y1]="s" x2="24" [attr.y2]="s" stroke="#94a3b8" stroke-width="1.5" /> }
-                    }
+                    @case ('window') { <rect x="-22" y="-5" width="44" height="10" fill="#1e3a8a" stroke="#60a5fa" stroke-width="2" /><line x1="0" y1="-5" x2="0" y2="5" stroke="#60a5fa" stroke-width="1.5" /> }
+                    @case ('door') { <line x1="-22" y1="0" x2="22" y2="0" stroke="#34d399" stroke-width="3" /><path d="M 22 0 A 44 44 0 0 1 -18 30" fill="none" stroke="#34d399" stroke-width="1.5" opacity="0.6" /> }
+                    @case ('stairs') { <rect x="-24" y="-18" width="48" height="36" fill="rgba(148,163,184,0.12)" stroke="#94a3b8" stroke-width="1.5" />@for (s of stairLines; track s) { <line x1="-24" [attr.y1]="s" x2="24" [attr.y2]="s" stroke="#94a3b8" stroke-width="1.5" /> } }
                   }
                 </g>
               }
             </svg>
 
-            @for (m of markers(); track m.key) {
-              <button type="button"
-                class="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5 cursor-pointer group"
-                [style.left.%]="px(m.x)" [style.top.%]="py(m.y)" [title]="m.label" (click)="onMarker(m)">
-                <span class="w-9 h-9 rounded-full flex items-center justify-center border-2 shadow-lg transition-transform group-hover:scale-110"
-                  [class.animate-pulse]="m.alarm"
-                  [class.bg-rose-600]="m.alarm" [class.border-rose-300]="m.alarm"
-                  [class.bg-amber-500]="!m.alarm && m.kind === 'camera'" [class.border-amber-300]="!m.alarm && m.kind === 'camera'"
-                  [class.bg-emerald-600]="!m.alarm && m.kind === 'device' && m.switchable && m.on" [class.border-emerald-300]="!m.alarm && m.kind === 'device' && m.switchable && m.on"
-                  [class.bg-slate-700]="!m.alarm && m.kind === 'device' && m.switchable && !m.on" [class.border-slate-500]="!m.alarm && m.kind === 'device' && m.switchable && !m.on"
-                  [class.bg-cyan-900]="!m.alarm && m.kind === 'device' && !m.switchable" [class.border-cyan-500]="!m.alarm && m.kind === 'device' && !m.switchable">
-                  <mat-icon class="text-white text-lg !w-5 !h-5">{{ m.icon }}</mat-icon>
+            <!-- Kafelki pomieszczeń (rozwijają listę) -->
+            @for (ri of roomInfos(); track ri.room) {
+              <button type="button" class="absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer" [style.left.%]="px(ri.x)" [style.top.%]="py(ri.y)" (click)="toggleRoom(ri.room)">
+                <span class="px-2.5 py-1 rounded-full text-xs font-bold border flex items-center gap-1.5 shadow-lg backdrop-blur-sm whitespace-nowrap transition-transform hover:scale-105"
+                  [class.bg-rose-600]="ri.alarm" [class.border-rose-300]="ri.alarm" [class.text-white]="ri.alarm" [class.animate-pulse]="ri.alarm"
+                  [class.bg-slate-900]="!ri.alarm" [class.border-slate-600]="!ri.alarm" [class.text-slate-100]="!ri.alarm"
+                  [class.ring-2]="expandedRoom() === ri.room" [class.ring-cyan-400]="expandedRoom() === ri.room">
+                  {{ ri.room }}
+                  @if (ri.devices.length + ri.cameras.length) { <span class="px-1.5 rounded-full bg-cyan-500/30 text-cyan-100">{{ ri.devices.length + ri.cameras.length }}</span> }
+                  <mat-icon class="text-sm !w-4 !h-4">{{ expandedRoom() === ri.room ? 'expand_less' : 'expand_more' }}</mat-icon>
                 </span>
               </button>
             }
           </div>
 
-          @if (armed()) {
-            <div class="flex items-center gap-2 text-xs text-rose-300"><span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>Dom uzbrojony — alarm podświetla całe pomieszczenie</div>
-          }
+          @if (armed()) { <div class="flex items-center gap-2 text-xs text-rose-300"><span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>Dom uzbrojony — alarm podświetla całe pomieszczenie</div> }
+        }
+
+        <!-- Rozwinięta lista pomieszczenia -->
+        @if (expandedInfo(); as ri) {
+          <div class="absolute top-4 left-4 z-20 w-64 max-h-[75%] overflow-auto rounded-2xl bg-slate-900/95 border border-slate-700 shadow-2xl backdrop-blur-md">
+            <div class="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800 sticky top-0 bg-slate-900/95">
+              <span class="text-sm font-bold text-white">{{ ri.room }}</span>
+              <button (click)="expandedRoom.set(null)" class="text-slate-400 hover:text-white cursor-pointer"><mat-icon class="text-sm !w-4 !h-4">close</mat-icon></button>
+            </div>
+            <div class="p-1.5 space-y-1">
+              @for (d of ri.devices; track d.ieee_address) {
+                <button type="button" (click)="onDevice(d)" class="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-800 cursor-pointer text-left">
+                  <span class="w-7 h-7 rounded-full flex items-center justify-center border shrink-0"
+                    [class.bg-rose-600]="devAlarm(d)" [class.border-rose-300]="devAlarm(d)" [class.animate-pulse]="devAlarm(d)"
+                    [class.bg-emerald-600]="!devAlarm(d) && isSwitchable(d) && isOn(d)" [class.border-emerald-300]="!devAlarm(d) && isSwitchable(d) && isOn(d)"
+                    [class.bg-slate-700]="!devAlarm(d) && isSwitchable(d) && !isOn(d)" [class.border-slate-500]="!devAlarm(d) && isSwitchable(d) && !isOn(d)"
+                    [class.bg-cyan-900]="!devAlarm(d) && !isSwitchable(d)" [class.border-cyan-600]="!devAlarm(d) && !isSwitchable(d)">
+                    <mat-icon class="text-white text-base !w-4 !h-4">{{ iconFor(d) }}</mat-icon>
+                  </span>
+                  <span class="min-w-0 flex-1">
+                    <span class="block text-xs font-semibold text-slate-100 truncate">{{ d.friendly_name || d.model }}</span>
+                    <span class="block text-[11px] text-slate-400 truncate">{{ devState(d) }}</span>
+                  </span>
+                  @if (isSwitchable(d)) { <mat-icon class="text-sm !w-4 !h-4 shrink-0" [class.text-emerald-400]="isOn(d)" [class.text-slate-500]="!isOn(d)">{{ isOn(d) ? 'toggle_on' : 'toggle_off' }}</mat-icon> }
+                </button>
+              }
+              @for (c of ri.cameras; track c.id) {
+                <button type="button" (click)="openSnapshot(c.id, c.name)" class="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-800 cursor-pointer text-left">
+                  <span class="w-7 h-7 rounded-full flex items-center justify-center border bg-amber-500 border-amber-300 shrink-0"><mat-icon class="text-white text-base !w-4 !h-4">videocam</mat-icon></span>
+                  <span class="block text-xs font-semibold text-slate-100 truncate flex-1">{{ c.name }}</span>
+                  <mat-icon class="text-sm !w-4 !h-4 text-amber-400 shrink-0">photo_camera</mat-icon>
+                </button>
+              }
+              @if (!ri.devices.length && !ri.cameras.length) { <p class="px-2 py-3 text-xs text-slate-500 text-center">Brak urządzeń w tym pomieszczeniu.</p> }
+            </div>
+          </div>
         }
 
         @if (selectedDevice(); as d) {
-          <div class="absolute top-4 right-4 z-20 w-72 p-4 rounded-2xl bg-slate-900/95 border border-slate-700 shadow-2xl backdrop-blur-md space-y-2">
+          <div class="absolute top-4 right-4 z-30 w-72 p-4 rounded-2xl bg-slate-900/95 border border-slate-700 shadow-2xl backdrop-blur-md space-y-2">
             <div class="flex items-start justify-between gap-2 border-b border-slate-800 pb-2">
-              <div>
-                <h4 class="text-sm font-bold text-white">{{ d.friendly_name || d.model }}</h4>
-                @if (d.room) { <span class="text-[11px] text-slate-400">{{ d.room }}</span> }
-              </div>
+              <div><h4 class="text-sm font-bold text-white">{{ d.friendly_name || d.model }}</h4>@if (d.room) { <span class="text-[11px] text-slate-400">{{ d.room }}</span> }</div>
               <button (click)="selectedDevice.set(null)" class="text-slate-400 hover:text-white cursor-pointer"><mat-icon class="text-sm !w-4 !h-4">close</mat-icon></button>
             </div>
             <div class="space-y-1 font-mono text-xs">
@@ -171,9 +174,7 @@ interface Marker {
               @if (d.battery != null) { <div class="flex justify-between"><span class="text-slate-500">Bateria</span><span [class.text-rose-400]="d.battery <= 15" [class.text-emerald-400]="d.battery > 15">{{ d.battery }}%</span></div> }
               @if (d.linkquality != null) { <div class="flex justify-between"><span class="text-slate-500">LQI</span><span class="text-slate-300">{{ d.linkquality }}</span></div> }
             </div>
-            <div class="pt-1 flex justify-end">
-              <button (click)="inspect(d)" class="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold cursor-pointer">Konfiguruj →</button>
-            </div>
+            <div class="pt-1 flex justify-end"><button (click)="inspect(d)" class="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold cursor-pointer">Konfiguruj →</button></div>
           </div>
         }
 
@@ -187,11 +188,8 @@ interface Marker {
               </div>
             </div>
             <div class="relative bg-black" style="aspect-ratio: 16 / 9;">
-              @if (s.error) {
-                <div class="absolute inset-0 flex items-center justify-center text-amber-300 text-sm">Brak obrazu z kamery</div>
-              } @else {
-                <img [src]="s.url" [alt]="s.name" class="w-full h-full object-contain" (error)="onSnapshotError()" />
-              }
+              @if (s.error) { <div class="absolute inset-0 flex items-center justify-center text-amber-300 text-sm">Brak obrazu z kamery</div> }
+              @else { <img [src]="s.url" [alt]="s.name" class="w-full h-full object-contain" (error)="onSnapshotError()" /> }
             </div>
           </div>
         }
@@ -215,6 +213,7 @@ export class HouseView implements OnInit {
 
   readonly collapsed = signal(false);
   readonly activeFloor = signal<string>('');
+  readonly expandedRoom = signal<string | null>(null);
   readonly selectedDevice = signal<Device | null>(null);
   readonly snapshot = signal<{ id: string; name: string; url: string; error: boolean } | null>(null);
 
@@ -229,10 +228,8 @@ export class HouseView implements OnInit {
   });
 
   readonly armed = computed(() => this.telemetry.armState()?.armed ?? false);
-
   private readonly alarmDeviceIds = computed(() => new Set(this.telemetry.activeAlarms().map((a) => a.device_ieee)));
-
-  private readonly alarmRooms = computed(() => {
+  private readonly alarmRoomSet = computed(() => {
     const devs = this.telemetry.devices();
     const set = new Set<string>();
     for (const a of this.telemetry.activeAlarms()) {
@@ -258,55 +255,30 @@ export class HouseView implements OnInit {
   readonly activePolys = computed(() => this.planSvc.rooms().filter((r) => r.floor === this.currentFloor()));
   readonly activeFeatures = computed(() => this.planSvc.features().filter((f) => f.floor === this.currentFloor()));
 
-  readonly markers = computed<Marker[]>(() => {
-    const out: Marker[] = [];
+  readonly roomInfos = computed<RoomInfo[]>(() => {
     const devs = this.telemetry.devices().filter((d) => !d.is_deleted);
     const cams = this.cctv.cameras();
     const armed = this.armed();
     const alarmIds = this.alarmDeviceIds();
-    for (const r of this.activePolys()) {
-      const cx = this.centroidX(r);
-      const cy = this.centroidY(r);
+    return this.activePolys().map((r) => {
       const roomDevs = devs.filter((d) => d.room === r.room);
-      const perRow = 4;
-      const rows = Math.max(1, Math.ceil(roomDevs.length / perRow));
-      roomDevs.forEach((d, i) => {
-        const row = Math.floor(i / perRow);
-        const col = i % perRow;
-        const inRow = Math.min(perRow, roomDevs.length - row * perRow);
-        const x = clamp01(cx + (col - (inRow - 1) / 2) * 0.055);
-        const y = clamp01(cy + (row - (rows - 1) / 2) * 0.09 + 0.03);
-        const sensor = SENSOR_CATS.has(d.category ?? '');
-        const switchable = (d.state === 'ON' || d.state === 'OFF') && !sensor;
-        out.push({
-          key: 'd:' + d.ieee_address,
-          x, y,
-          kind: 'device',
-          device: d,
-          icon: ICON[d.category ?? ''] ?? 'memory',
-          on: d.state === 'ON',
-          sensor,
-          switchable,
-          alarm: !armed && alarmIds.has(d.ieee_address),
-          label: `${d.friendly_name || d.model}${d.state ? ' — ' + d.state : ''}`,
-        });
-      });
-      const roomCams = r.cameras ?? [];
-      roomCams.forEach((cid, i) => {
-        const cam = cams.find((c) => c.id === cid);
-        const x = clamp01(cx + (i - (roomCams.length - 1) / 2) * 0.06);
-        const y = clamp01(cy - 0.13);
-        out.push({ key: 'c:' + r.room + ':' + cid, x, y, kind: 'camera', cameraId: cid, cameraName: cam?.name ?? 'Kamera', icon: 'videocam', on: false, sensor: false, switchable: false, alarm: false, label: cam?.name ?? 'Kamera' });
-      });
-    }
-    return out;
+      const roomCams = (r.cameras ?? []).map((id) => ({ id, name: cams.find((c) => c.id === id)?.name ?? 'Kamera' }));
+      return {
+        room: r.room,
+        x: r.label?.x ?? this.centroidX(r),
+        y: r.label?.y ?? this.centroidY(r),
+        devices: roomDevs,
+        cameras: roomCams,
+        alarm: !armed && roomDevs.some((d) => alarmIds.has(d.ieee_address)),
+      };
+    });
   });
+
+  readonly expandedInfo = computed(() => this.roomInfos().find((ri) => ri.room === this.expandedRoom()) ?? null);
 
   ngOnInit(): void {
     if (this.browser) this.collapsed.set(localStorage.getItem(COLLAPSE_KEY) === '1');
-    void this.roomsSvc.load();
-    void this.planSvc.load();
-    void this.cctv.load();
+    void Promise.all([this.roomsSvc.load(), this.planSvc.load(), this.cctv.load()]).then(() => this.fitView());
   }
 
   toggle(): void {
@@ -316,28 +288,29 @@ export class HouseView implements OnInit {
     if (next) {
       this.selectedDevice.set(null);
       this.snapshot.set(null);
+      this.expandedRoom.set(null);
     }
   }
 
   setFloor(f: string): void {
     this.activeFloor.set(f);
-    this.resetView();
+    this.expandedRoom.set(null);
+    this.fitView();
   }
 
+  toggleRoom(room: string): void {
+    this.expandedRoom.update((r) => (r === room ? null : room));
+    this.snapshot.set(null);
+    this.selectedDevice.set(null);
+  }
+
+  // ---- geometria ----
   roomAlarm(r: FloorPlanRoom): boolean {
-    return this.armed() && this.alarmRooms().has(r.room);
+    return this.armed() && this.alarmRoomSet().has(r.room);
   }
 
   svgPoints(r: FloorPlanRoom): string {
     return r.points.map((p) => `${(p.x * W).toFixed(1)},${(p.y * H).toFixed(1)}`).join(' ');
-  }
-
-  cx(r: FloorPlanRoom): number {
-    return this.centroidX(r) * W;
-  }
-
-  cy(r: FloorPlanRoom): number {
-    return this.centroidY(r) * H;
   }
 
   private centroidX(r: FloorPlanRoom): number {
@@ -352,7 +325,6 @@ export class HouseView implements OnInit {
     return `translate(${(f.x * W).toFixed(1)} ${(f.y * H).toFixed(1)}) rotate(${f.rot ?? 0})`;
   }
 
-  /** Procentowa pozycja markera (HTML) z uwzględnieniem aktualnego kadru (zoom/panorama). */
   px(nx: number): number {
     const v = this.view();
     return ((nx * W - v.x) / v.w) * 100;
@@ -363,7 +335,58 @@ export class HouseView implements OnInit {
     return ((ny * H - v.y) / v.h) * 100;
   }
 
-  // ---- zoom / panorama ----
+  // ---- urządzenia ----
+  iconFor(d: Device): string {
+    return ICON[d.category ?? ''] ?? 'memory';
+  }
+
+  isSwitchable(d: Device): boolean {
+    return (d.state === 'ON' || d.state === 'OFF') && !SENSOR_CATS.has(d.category ?? '');
+  }
+
+  isOn(d: Device): boolean {
+    return d.state === 'ON';
+  }
+
+  devAlarm(d: Device): boolean {
+    return !this.armed() && this.alarmDeviceIds().has(d.ieee_address);
+  }
+
+  devState(d: Device): string {
+    if (d.state) return d.state;
+    const parts: string[] = [];
+    if (d.last_temperature != null) parts.push(`${d.last_temperature}°C`);
+    if (d.last_humidity != null) parts.push(`${d.last_humidity}%`);
+    if (d.battery != null) parts.push(`${d.battery}%`);
+    return parts.join(' · ') || '—';
+  }
+
+  onDevice(d: Device): void {
+    this.snapshot.set(null);
+    if (this.isSwitchable(d)) void this.telemetry.sendDeviceCommand(d.ieee_address, { state: d.state === 'ON' ? 'OFF' : 'ON' });
+    else this.selectedDevice.set(d);
+  }
+
+  inspect(d: Device): void {
+    this.selectedDevice.set(null);
+    this.selectDevice.emit(d);
+  }
+
+  openSnapshot(id: string, name: string): void {
+    this.selectedDevice.set(null);
+    this.snapshot.set({ id, name, url: `/api/cctv/cameras/${encodeURIComponent(id)}/snapshot?t=${Date.now()}`, error: false });
+  }
+
+  refreshSnapshot(): void {
+    const s = this.snapshot();
+    if (s) this.openSnapshot(s.id, s.name);
+  }
+
+  onSnapshotError(): void {
+    this.snapshot.update((s) => (s ? { ...s, error: true } : s));
+  }
+
+  // ---- zoom / panorama / dopasowanie ----
   private baseFromEvent(event: MouseEvent): { bx: number; by: number } | null {
     const svg = this.canvas()?.nativeElement;
     if (!svg) return null;
@@ -375,7 +398,7 @@ export class HouseView implements OnInit {
 
   zoomBy(factor: number, bx?: number, by?: number): void {
     const v = this.view();
-    const w = clamp(v.w * factor, 250, 2500);
+    const w = clamp(v.w * factor, 200, 6000);
     const h = (w * H) / W;
     const px = bx ?? v.x + v.w / 2;
     const py = by ?? v.y + v.h / 2;
@@ -384,8 +407,34 @@ export class HouseView implements OnInit {
     this.view.set({ x: px - rx * w, y: py - ry * h, w, h });
   }
 
-  resetView(): void {
-    this.view.set({ x: 0, y: 0, w: W, h: H });
+  fitView(): void {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    const add = (nx: number, ny: number) => {
+      minX = Math.min(minX, nx * W);
+      minY = Math.min(minY, ny * H);
+      maxX = Math.max(maxX, nx * W);
+      maxY = Math.max(maxY, ny * H);
+    };
+    for (const r of this.activePolys()) for (const p of r.points) add(p.x, p.y);
+    for (const f of this.activeFeatures()) add(f.x, f.y);
+    if (!Number.isFinite(minX)) {
+      this.view.set({ x: 0, y: 0, w: W, h: H });
+      return;
+    }
+    const padX = (maxX - minX) * 0.1 + 60;
+    const padY = (maxY - minY) * 0.1 + 60;
+    minX -= padX;
+    minY -= padY;
+    maxX += padX;
+    maxY += padY;
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const w = clamp(Math.max(maxX - minX, ((maxY - minY) * W) / H), 200, 6000);
+    const h = (w * H) / W;
+    this.view.set({ x: cx - w / 2, y: cy - h / 2, w, h });
   }
 
   onWheel(event: WheelEvent): void {
@@ -398,17 +447,17 @@ export class HouseView implements OnInit {
     this.panning = true;
     this.lastX = event.clientX;
     this.lastY = event.clientY;
-    (event.target as Element).setPointerCapture?.(event.pointerId);
+    this.canvas()?.nativeElement.setPointerCapture?.(event.pointerId);
   }
 
   onPointerMove(event: PointerEvent): void {
     if (!this.panning) return;
-    const dxPx = event.clientX - this.lastX;
-    const dyPx = event.clientY - this.lastY;
     const svg = this.canvas()?.nativeElement;
     if (!svg) return;
     const rect = svg.getBoundingClientRect();
     const v = this.view();
+    const dxPx = event.clientX - this.lastX;
+    const dyPx = event.clientY - this.lastY;
     this.view.set({ ...v, x: v.x - (dxPx / rect.width) * v.w, y: v.y - (dyPx / rect.height) * v.h });
     this.lastX = event.clientX;
     this.lastY = event.clientY;
@@ -416,40 +465,6 @@ export class HouseView implements OnInit {
 
   onPointerUp(event: PointerEvent): void {
     this.panning = false;
-    (event.target as Element).releasePointerCapture?.(event.pointerId);
-  }
-
-  onMarker(m: Marker): void {
-    if (m.kind === 'camera' && m.cameraId) {
-      this.selectedDevice.set(null);
-      this.openSnapshot(m.cameraId, m.cameraName ?? 'Kamera');
-      return;
-    }
-    const d = m.device;
-    if (!d) return;
-    this.snapshot.set(null);
-    if (m.switchable) {
-      void this.telemetry.sendDeviceCommand(d.ieee_address, { state: d.state === 'ON' ? 'OFF' : 'ON' });
-    } else {
-      this.selectedDevice.set(d);
-    }
-  }
-
-  inspect(d: Device): void {
-    this.selectedDevice.set(null);
-    this.selectDevice.emit(d);
-  }
-
-  openSnapshot(id: string, name: string): void {
-    this.snapshot.set({ id, name, url: `/api/cctv/cameras/${encodeURIComponent(id)}/snapshot?t=${Date.now()}`, error: false });
-  }
-
-  refreshSnapshot(): void {
-    const s = this.snapshot();
-    if (s) this.openSnapshot(s.id, s.name);
-  }
-
-  onSnapshotError(): void {
-    this.snapshot.update((s) => (s ? { ...s, error: true } : s));
+    this.canvas()?.nativeElement.releasePointerCapture?.(event.pointerId);
   }
 }

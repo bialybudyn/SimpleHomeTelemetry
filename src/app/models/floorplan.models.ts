@@ -16,8 +16,12 @@ export interface FloorPlanRoom {
   room: string;
   /** Wierzchołki wielokąta (min. 3). */
   points: FloorPlanPoint[];
-  /** Identyfikatory kamer przypisanych do pomieszczenia (kamery nie mają pola „pomieszczenie”). */
+  /** Identyfikatory kamer przypisanych do pomieszczenia (dodatkowo do przypisania w ustawieniach kamery). */
   cameras?: string[];
+  /** Pozycja etykiety (nazwy) pomieszczenia; brak = środek wielokąta. */
+  label?: FloorPlanPoint;
+  /** Pozycje ikon kamer na planie (id kamery → punkt); brak = automatycznie przy środku. */
+  camPos?: Record<string, FloorPlanPoint>;
 }
 
 /** Rodzaj elementu architektonicznego na planie. */
