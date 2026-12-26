@@ -270,6 +270,8 @@ export class HouseView implements OnInit {
   private panning = false;
   private lastX = 0;
   private lastY = 0;
+  private readonly pointers = new Map<number, { x: number; y: number }>();
+  private pinchDist = 0;
 
   readonly viewBox = computed(() => {
     const v = this.view();
@@ -509,13 +511,27 @@ export class HouseView implements OnInit {
   }
 
   // ---- zoom / panorama / dopasowanie ----
-  private baseFromEvent(event: MouseEvent): { bx: number; by: number } | null {
+  private baseFromClient(clientX: number, clientY: number): { bx: number; by: number } | null {
     const svg = this.canvas()?.nativeElement;
     if (!svg) return null;
     const rect = svg.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
     const v = this.view();
-    return { bx: v.x + ((event.clientX - rect.left) / rect.width) * v.w, by: v.y + ((event.clientY - rect.top) / rect.height) * v.h };
+    return { bx: v.x + ((clientX - rect.left) / rect.width) * v.w, by: v.y + ((clientY - rect.top) / rect.height) * v.h };
+  }
+
+  private baseFromEvent(event: MouseEvent): { bx: number; by: number } | null {
+    return this.baseFromClient(event.clientX, event.clientY);
+  }
+
+  private pinchGap(): number {
+    const p = [...this.pointers.values()];
+    return p.length < 2 ? 0 : Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+  }
+
+  private pinchMid(): { x: number; y: number } {
+    const p = [...this.pointers.values()];
+    return p.length < 2 ? { x: 0, y: 0 } : { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 };
   }
 
   zoomBy(factor: number, bx?: number, by?: number): void {
@@ -566,13 +582,35 @@ export class HouseView implements OnInit {
   }
 
   onPointerDown(event: PointerEvent): void {
-    this.panning = true;
-    this.lastX = event.clientX;
-    this.lastY = event.clientY;
+    this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     this.canvas()?.nativeElement.setPointerCapture?.(event.pointerId);
+    if (this.pointers.size >= 2) {
+      // Dwa palce → gest szczypania (zoom): przerwij panoramowanie.
+      this.panning = false;
+      this.pinchDist = this.pinchGap();
+    } else {
+      this.panning = true;
+      this.lastX = event.clientX;
+      this.lastY = event.clientY;
+    }
   }
 
   onPointerMove(event: PointerEvent): void {
+    const p = this.pointers.get(event.pointerId);
+    if (p) {
+      p.x = event.clientX;
+      p.y = event.clientY;
+    }
+    if (this.pointers.size >= 2) {
+      const gap = this.pinchGap();
+      if (this.pinchDist > 0 && gap > 0) {
+        const mid = this.pinchMid();
+        const at = this.baseFromClient(mid.x, mid.y);
+        this.zoomBy(gap / this.pinchDist, at?.bx, at?.by);
+      }
+      this.pinchDist = gap;
+      return;
+    }
     if (!this.panning) return;
     const svg = this.canvas()?.nativeElement;
     if (!svg) return;
@@ -586,7 +624,20 @@ export class HouseView implements OnInit {
   }
 
   onPointerUp(event: PointerEvent): void {
-    this.panning = false;
+    this.pointers.delete(event.pointerId);
     this.canvas()?.nativeElement.releasePointerCapture?.(event.pointerId);
+    if (this.pointers.size >= 2) {
+      this.pinchDist = this.pinchGap();
+    } else if (this.pointers.size === 1) {
+      // Po szczypaniu został jeden palec → wznów panoramowanie od jego pozycji.
+      const rem = [...this.pointers.values()][0];
+      this.panning = true;
+      this.lastX = rem.x;
+      this.lastY = rem.y;
+      this.pinchDist = 0;
+    } else {
+      this.panning = false;
+      this.pinchDist = 0;
+    }
   }
 }
