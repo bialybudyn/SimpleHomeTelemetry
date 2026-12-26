@@ -24,6 +24,7 @@ const RULES: Rule[] = [
   { method: 'DELETE', path: re(`/api/auth/tokens/${ID}`) },
   // Stan panelu (bez szczegółów urządzeń)
   { method: 'GET', path: re('/api/health') },
+  { method: 'GET', path: re('/api/net/lan-ips') },
   { method: 'GET', path: re('/api/system/version') },
   { method: 'GET', path: re('/api/system/status') },
   { method: 'GET', path: re('/api/mqtt/status') },

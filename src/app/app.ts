@@ -19,6 +19,7 @@ import { Telemetry } from './services/telemetry';
 import { Rooms } from './services/rooms';
 import { AppRefresh } from './services/app-refresh';
 import { AlarmPush } from './services/alarm-push';
+import { LocalSwitch } from './services/local-switch';
 import { Help } from './services/help';
 import { Weather } from './services/weather';
 import { Device, DeviceCategory } from './models/telemetry.models';
@@ -166,6 +167,9 @@ export class App {
     inject(AppRefresh).start();
     // W aplikacji mobilnej: po zalogowaniu skonfiguruj push/alarmy (ntfy) dla usługi w tle
     inject(AlarmPush).start();
+    // W aplikacji: po wejściu w domowe WiFi przełącz panel na lokalny adres (bez restartu apki).
+    const localSwitch = inject(LocalSwitch);
+    if (this.inApp) localSwitch.start();
     void this.roomsSvc.load();
     // Komunikator: odświeżaj listę wątków, by odznaka nieprzeczytanych w nawigacji była aktualna
     if (isPlatformBrowser(this.platformId)) {

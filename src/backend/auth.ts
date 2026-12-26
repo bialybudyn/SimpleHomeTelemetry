@@ -24,7 +24,7 @@ declare module 'express-serve-static-core' {
 }
 
 /** Ścieżki dostępne bez logowania: strona logowania i statyczne pliki PWA (manifest, ikony, fonty). */
-const PUBLIC_EXACT = new Set(['/login', '/manifest.webmanifest', '/sw.js', '/favicon.ico', '/simplehome-ca.crt', '/api/auth/login', '/api/health', '/api/app/latest', '/api/app/download']);
+const PUBLIC_EXACT = new Set(['/login', '/manifest.webmanifest', '/sw.js', '/favicon.ico', '/simplehome-ca.crt', '/api/auth/login', '/api/health', '/api/net/lan-ips', '/api/app/latest', '/api/app/download']);
 // /api/uptime/push/<token>: zgłoszenia monitorów push (Dostępność) z innych urządzeń, bez logowania
 const PUBLIC_PREFIX = ['/icons/', '/fonts/', '/api/uptime/push/'];
 

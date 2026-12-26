@@ -1,4 +1,4 @@
-import { hostname } from 'node:os';
+import { hostname, networkInterfaces } from 'node:os';
 import { Router } from 'express';
 import type { Backend, MqttSettings } from '../context';
 import { config } from '../config';
@@ -272,6 +272,19 @@ export function systemRouter(b: Backend): Router {
 
   r.get('/api/health', (_req, res) => {
     res.json({ ok: true, mqtt: b.z2m.status.connected, auth: b.accounts.enabled });
+  });
+
+  // Adresy IPv4 serwera w sieci DOMOWEJ (LAN) — bez ZeroTier (interfejsy ztXXXX) i pętli zwrotnej.
+  // Apka używa tego, by po wejściu w domowe WiFi samoczynnie przełączyć się na szybki lokalny adres.
+  r.get('/api/net/lan-ips', (_req, res) => {
+    const ips: string[] = [];
+    for (const [name, addrs] of Object.entries(networkInterfaces())) {
+      if (/^zt/i.test(name)) continue;
+      for (const a of addrs ?? []) {
+        if (a.family === 'IPv4' && !a.internal) ips.push(a.address);
+      }
+    }
+    res.json({ ips });
   });
 
   return r;
