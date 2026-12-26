@@ -132,19 +132,16 @@ interface RoomInfo {
                 </span>
               </button>
             }
-          </div>
 
-          @if (armed()) { <div class="flex items-center gap-2 text-xs text-rose-300"><span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>Dom uzbrojony — alarm podświetla całe pomieszczenie</div> }
-        }
-
-        <!-- Rozwinięta lista pomieszczenia -->
-        @if (expandedInfo(); as ri) {
-          <div class="absolute top-4 left-4 z-20 w-64 max-h-[75%] overflow-auto rounded-2xl bg-slate-900/95 border border-slate-700 shadow-2xl backdrop-blur-md">
-            <div class="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800 sticky top-0 bg-slate-900/95">
-              <span class="text-sm font-bold text-white">{{ ri.room }}</span>
-              <button (click)="expandedRoom.set(null)" class="text-slate-400 hover:text-white cursor-pointer"><mat-icon class="text-sm !w-4 !h-4">close</mat-icon></button>
-            </div>
-            <div class="p-1.5 space-y-1">
+            <!-- Rozwinięta lista pomieszczenia — kotwiczona przy pigułce -->
+            @if (expandedInfo(); as ri) {
+              <div class="absolute z-30 w-60 max-h-[70%] overflow-auto rounded-2xl bg-slate-900/95 border border-slate-700 shadow-2xl backdrop-blur-md"
+                [style.left.%]="panelX(ri)" [style.top.%]="panelY(ri)" [style.transform]="panelTransform(ri)">
+                <div class="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800 sticky top-0 bg-slate-900/95">
+                  <span class="text-sm font-bold text-white">{{ ri.room }}</span>
+                  <button (click)="expandedRoom.set(null)" class="text-slate-400 hover:text-white cursor-pointer"><mat-icon class="text-sm !w-4 !h-4">close</mat-icon></button>
+                </div>
+                <div class="p-1.5 space-y-1">
               @for (d of ri.devices; track d.ieee_address) {
                 <button type="button" (click)="onDevice(d)" class="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-800 cursor-pointer text-left">
                   <span class="w-7 h-7 rounded-full flex items-center justify-center border shrink-0"
@@ -182,8 +179,12 @@ interface RoomInfo {
                 </button>
               }
               @if (!ri.devices.length && !ri.cameras.length && !ri.heaters.length) { <p class="px-2 py-3 text-xs text-slate-500 text-center">Brak urządzeń w tym pomieszczeniu.</p> }
-            </div>
+                </div>
+              </div>
+            }
           </div>
+
+          @if (armed()) { <div class="flex items-center gap-2 text-xs text-rose-300"><span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>Dom uzbrojony — alarm podświetla całe pomieszczenie</div> }
         }
 
         @if (selectedDevice(); as d) {
@@ -388,6 +389,20 @@ export class HouseView implements OnInit {
   py(ny: number): number {
     const v = this.view();
     return ((ny * H - v.y) / v.h) * 100;
+  }
+
+  /** Panel listy kotwiczony przy pigułce: wyśrodkowany, otwiera się w dół lub (nisko) w górę; przycięty do widoku. */
+  panelX(ri: RoomInfo): number {
+    return clamp(this.px(ri.x), 24, 76);
+  }
+
+  panelY(ri: RoomInfo): number {
+    return clamp(this.py(ri.y), 4, 96);
+  }
+
+  panelTransform(ri: RoomInfo): string {
+    const below = this.py(ri.y) < 55;
+    return `translate(-50%, ${below ? '18px' : 'calc(-100% - 18px)'})`;
   }
 
   // ---- urządzenia ----
