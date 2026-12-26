@@ -67,7 +67,9 @@ interface RoomInfo {
   selector: 'app-house-view',
   imports: [Icon, HeatingModal],
   template: `
-    <div class="rounded-2xl bg-slate-900/90 border border-slate-800 shadow-2xl relative overflow-hidden" [class]="collapsed() ? 'p-4 md:px-6' : 'p-6 space-y-4'">
+    <div class="rounded-2xl bg-slate-900/90 border border-slate-800 shadow-2xl relative overflow-hidden"
+      [class]="(collapsed() ? 'p-4 md:px-6' : 'p-6 space-y-4') + (fullscreen() ? ' !fixed !inset-0 !z-[60] !rounded-none !overflow-auto flex flex-col' : '')"
+      [style.paddingTop]="fullscreen() ? 'calc(env(safe-area-inset-top, 0px) + 0.5rem)' : null">
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3" [class]="collapsed() ? '' : 'border-b border-slate-800/80 pb-4'">
         <button type="button" (click)="toggle()" [attr.aria-expanded]="!collapsed()" class="space-y-1 text-left cursor-pointer group min-w-0">
           <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-xs font-semibold bg-gradient-to-r from-cyan-500/10 to-indigo-500/10 text-cyan-300 border border-cyan-500/20">
@@ -89,6 +91,7 @@ interface RoomInfo {
               <button type="button" (click)="zoomBy(1.25)" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer" title="Przybliż"><mat-icon class="text-sm !w-4 !h-4">zoom_in</mat-icon></button>
               <button type="button" (click)="zoomBy(0.8)" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer" title="Oddal"><mat-icon class="text-sm !w-4 !h-4">zoom_out</mat-icon></button>
               <button type="button" (click)="fitView()" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer" title="Dopasuj"><mat-icon class="text-sm !w-4 !h-4">center_focus_strong</mat-icon></button>
+              <button type="button" (click)="toggleFullscreen()" class="p-2 rounded-lg cursor-pointer" [class.bg-cyan-600]="fullscreen()" [class.text-white]="fullscreen()" [class.bg-slate-800]="!fullscreen()" [class.hover:bg-slate-700]="!fullscreen()" [class.text-slate-300]="!fullscreen()" [title]="fullscreen() ? 'Zamknij pełny ekran' : 'Pełny ekran'"><mat-icon class="text-sm !w-4 !h-4">{{ fullscreen() ? 'close_fullscreen' : 'open_in_full' }}</mat-icon></button>
             }
           </div>
         }
@@ -102,7 +105,7 @@ interface RoomInfo {
             <p class="text-xs text-slate-500">Narysuj pomieszczenia w <span class="text-cyan-400 font-semibold">Ustawieniach → Pomieszczenia → Plan domu</span>.</p>
           </div>
         } @else {
-          <div class="relative w-full rounded-2xl border border-slate-800 overflow-hidden bg-slate-950" style="aspect-ratio: 1000 / 640;">
+          <div class="relative w-full rounded-2xl border border-slate-800 overflow-hidden bg-slate-950" [class.flex-1]="fullscreen()" [class.min-h-0]="fullscreen()" [style.aspectRatio]="fullscreen() ? 'auto' : '1000 / 640'">
             <svg #canvas [attr.viewBox]="viewBox()" class="absolute inset-0 w-full h-full select-none cursor-grab active:cursor-grabbing" style="touch-action: none;"
               (pointerdown)="onPointerDown($event)" (pointermove)="onPointerMove($event)" (pointerup)="onPointerUp($event)" (pointerleave)="onPointerUp($event)" (wheel)="onWheel($event)">
               @for (r of activePolys(); track r.room) {
@@ -256,6 +259,7 @@ export class HouseView implements OnInit {
   readonly stairLines = [-12, -4, 4, 12];
 
   readonly collapsed = signal(false);
+  readonly fullscreen = signal(false);
   readonly activeFloor = signal<string>('');
   readonly expandedRoom = signal<string | null>(null);
   readonly selectedDevice = signal<Device | null>(null);
@@ -342,10 +346,20 @@ export class HouseView implements OnInit {
     this.collapsed.set(next);
     if (this.browser) localStorage.setItem(COLLAPSE_KEY, next ? '1' : '0');
     if (next) {
+      this.fullscreen.set(false);
       this.selectedDevice.set(null);
       this.snapshot.set(null);
       this.expandedRoom.set(null);
     }
+  }
+
+  /** Pełny ekran: na telefonie plan jest wtedy duży i łatwo trafić w pokoje. */
+  toggleFullscreen(): void {
+    this.fullscreen.update((v) => !v);
+    this.expandedRoom.set(null);
+    this.selectedDevice.set(null);
+    this.snapshot.set(null);
+    setTimeout(() => this.fitView(), 0);
   }
 
   setFloor(f: string): void {
