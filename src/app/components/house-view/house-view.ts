@@ -59,6 +59,7 @@ interface RoomInfo {
   cameras: { id: string; name: string }[];
   heaters: RoomHeater[];
   alarm: boolean;
+  active: boolean;
 }
 
 /** Widok domu na Pulpicie: plan pięter; każde pomieszczenie to kafelek rozwijający listę urządzeń i kamer. */
@@ -127,7 +128,8 @@ interface RoomInfo {
               <button type="button" class="absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer" [style.left.%]="px(ri.x)" [style.top.%]="py(ri.y)" (click)="toggleRoom(ri.room)">
                 <span class="px-2.5 py-1 rounded-full text-xs font-bold border flex items-center gap-1.5 shadow-lg backdrop-blur-sm whitespace-nowrap transition-transform hover:scale-105"
                   [class.bg-rose-600]="ri.alarm" [class.border-rose-300]="ri.alarm" [class.text-white]="ri.alarm" [class.animate-pulse]="ri.alarm"
-                  [class.bg-slate-900]="!ri.alarm" [class.border-slate-600]="!ri.alarm" [class.text-slate-100]="!ri.alarm"
+                  [class.bg-emerald-600]="!ri.alarm && ri.active" [class.border-emerald-300]="!ri.alarm && ri.active" [class.text-white]="!ri.alarm && ri.active"
+                  [class.bg-slate-900]="!ri.alarm && !ri.active" [class.border-slate-600]="!ri.alarm && !ri.active" [class.text-slate-100]="!ri.alarm && !ri.active"
                   [class.ring-2]="expandedRoom() === ri.room" [class.ring-cyan-400]="expandedRoom() === ri.room">
                   {{ ri.room }}
                   @if (ri.devices.length + ri.cameras.length + ri.heaters.length) { <span class="px-1.5 rounded-full bg-cyan-500/30 text-cyan-100">{{ ri.devices.length + ri.cameras.length + ri.heaters.length }}</span> }
@@ -332,6 +334,8 @@ export class HouseView implements OnInit {
         cameras: roomCams,
         heaters,
         alarm: !armed && roomDevs.some((d) => alarmIds.has(d.ieee_address)),
+        // Zielona pigułka, gdy coś jest włączone (gniazdko/przekaźnik/światło) — z pominięciem przekaźników na szynie DIN.
+        active: roomDevs.some((d) => this.isSwitchable(d) && this.isOn(d) && !this.isDinSwitch(d)),
       };
     });
   });
