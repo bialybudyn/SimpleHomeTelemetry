@@ -534,10 +534,17 @@ export class HouseView implements OnInit {
     return p.length < 2 ? { x: 0, y: 0 } : { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 };
   }
 
+  /** Stosunek wys./szer. kontenera planu w px — viewBox musi go trzymać, inaczej SVG się „letterboxuje" i etykiety rozjeżdżają się (np. w pełnym ekranie na pionowym telefonie). */
+  private canvasRatio(): number {
+    const rect = this.canvas()?.nativeElement.getBoundingClientRect();
+    return rect && rect.width ? rect.height / rect.width : H / W;
+  }
+
   zoomBy(factor: number, bx?: number, by?: number): void {
     const v = this.view();
-    const w = clamp(v.w * factor, 200, 6000);
-    const h = (w * H) / W;
+    // factor > 1 = PRZYBLIŻ (mniejszy viewBox). Dzielimy, żeby kierunek był intuicyjny i spójny: przyciski, kółko myszy, szczypanie.
+    const w = clamp(v.w / factor, 200, 6000);
+    const h = w * this.canvasRatio();
     const px = bx ?? v.x + v.w / 2;
     const py = by ?? v.y + v.h / 2;
     const rx = (px - v.x) / v.w;
@@ -558,8 +565,9 @@ export class HouseView implements OnInit {
     };
     for (const r of this.activePolys()) for (const p of r.points) add(p.x, p.y);
     for (const f of this.activeFeatures()) add(f.x, f.y);
+    const ratio = this.canvasRatio();
     if (!Number.isFinite(minX)) {
-      this.view.set({ x: 0, y: 0, w: W, h: H });
+      this.view.set({ x: 0, y: 0, w: W, h: W * ratio });
       return;
     }
     const padX = (maxX - minX) * 0.1 + 60;
@@ -570,8 +578,9 @@ export class HouseView implements OnInit {
     maxY += padY;
     const cx = (minX + maxX) / 2;
     const cy = (minY + maxY) / 2;
-    const w = clamp(Math.max(maxX - minX, ((maxY - minY) * W) / H), 200, 6000);
-    const h = (w * H) / W;
+    // Dopasuj bbox do proporcji kontenera (w >= bboxW oraz h = w*ratio >= bboxH).
+    const w = clamp(Math.max(maxX - minX, (maxY - minY) / ratio), 200, 6000);
+    const h = w * ratio;
     this.view.set({ x: cx - w / 2, y: cy - h / 2, w, h });
   }
 
