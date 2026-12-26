@@ -12,6 +12,7 @@ import { Icon } from '../../utils/icon';
 import { Rooms } from '../../services/rooms';
 import { FloorPlan } from '../../services/floorplan';
 import { CctvCameras } from '../../services/cctv-cameras';
+import { Heating } from '../../services/heating';
 import { MIN_PLAN_POINTS, type FloorPlanFeature, type FloorPlanFeatureType, type FloorPlanPoint, type FloorPlanRoom } from '../../models/floorplan.models';
 
 const clampC = (n: number) => (n < -9 ? -9 : n > 10 ? 10 : n);
@@ -155,6 +156,18 @@ const FEATURE_LABEL: Record<FloorPlanFeatureType, string> = { window: 'Okno', do
                     }
                   </div>
                 }
+                @if (heaters().length) {
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="text-[11px] text-slate-500 mr-1">Piec:</span>
+                    @for (h of heaters(); track h.id) {
+                      <button type="button" (click)="toggleHeater(r.room, h.id)" class="px-2 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer inline-flex items-center gap-1"
+                        [class.bg-orange-500/20]="hasHeater(r, h.id)" [class.text-orange-300]="hasHeater(r, h.id)" [class.border-orange-500/30]="hasHeater(r, h.id)"
+                        [class.bg-slate-900]="!hasHeater(r, h.id)" [class.text-slate-400]="!hasHeater(r, h.id)" [class.border-slate-800]="!hasHeater(r, h.id)">
+                        <mat-icon class="text-sm !w-3.5 !h-3.5">local_fire_department</mat-icon>{{ h.name }}
+                      </button>
+                    }
+                  </div>
+                }
               </div>
             }
           </div>
@@ -186,6 +199,7 @@ export class FloorplanEditor implements OnInit {
   private readonly roomsSvc = inject(Rooms);
   private readonly planSvc = inject(FloorPlan);
   private readonly cctv = inject(CctvCameras);
+  private readonly heatingSvc = inject(Heating);
 
   readonly canvas = viewChild<ElementRef<SVGSVGElement>>('canvas');
 
@@ -196,6 +210,7 @@ export class FloorplanEditor implements OnInit {
 
   readonly floors = this.roomsSvc.floors;
   readonly cameras = this.cctv.cameras;
+  readonly heaters = this.heatingSvc.controllers;
 
   readonly selectedFloor = signal<string>('');
   readonly tool = signal<Tool>('room');
@@ -249,7 +264,7 @@ export class FloorplanEditor implements OnInit {
   );
 
   async ngOnInit(): Promise<void> {
-    await Promise.all([this.roomsSvc.load(), this.planSvc.load(), this.cctv.load()]);
+    await Promise.all([this.roomsSvc.load(), this.planSvc.load(), this.cctv.load(), this.heatingSvc.load()]);
     this.syncFromService();
     this.selectedFloor.set(this.floors()[0]?.name ?? '');
     this.fitView();
@@ -261,6 +276,7 @@ export class FloorplanEditor implements OnInit {
         ...r,
         points: r.points.map((p) => ({ ...p })),
         cameras: r.cameras ? [...r.cameras] : undefined,
+        heaters: r.heaters ? [...r.heaters] : undefined,
         label: r.label ? { ...r.label } : undefined,
         camPos: r.camPos ? Object.fromEntries(Object.entries(r.camPos).map(([k, v]) => [k, { ...v }])) : undefined,
       })),
@@ -479,7 +495,7 @@ export class FloorplanEditor implements OnInit {
     const d = this.drawing();
     if (!d || d.points.length < this.minPoints) return;
     const existing = this.plan().find((r) => r.floor === this.selectedFloor() && r.room === d.room);
-    const entry: FloorPlanRoom = { floor: this.selectedFloor(), room: d.room, points: d.points, cameras: existing?.cameras, label: existing?.label, camPos: existing?.camPos };
+    const entry: FloorPlanRoom = { floor: this.selectedFloor(), room: d.room, points: d.points, cameras: existing?.cameras, heaters: existing?.heaters, label: existing?.label, camPos: existing?.camPos };
     this.plan.update((list) => [...list.filter((r) => !(r.floor === entry.floor && r.room === entry.room)), entry]);
     this.drawing.set(null);
     this.pendingRoom.set('');
@@ -516,6 +532,25 @@ export class FloorplanEditor implements OnInit {
         }
         const arr = [...cams];
         return { ...r, cameras: arr.length ? arr : undefined, camPos: Object.keys(camPos).length ? camPos : undefined };
+      }),
+    );
+    this.status.set('');
+  }
+
+  // ---- piece ----
+  hasHeater(r: FloorPlanRoom, id: string): boolean {
+    return !!r.heaters?.includes(id);
+  }
+
+  toggleHeater(room: string, id: string): void {
+    this.plan.update((list) =>
+      list.map((r) => {
+        if (r.floor !== this.selectedFloor() || r.room !== room) return r;
+        const set = new Set(r.heaters ?? []);
+        if (set.has(id)) set.delete(id);
+        else set.add(id);
+        const arr = [...set];
+        return { ...r, heaters: arr.length ? arr : undefined };
       }),
     );
     this.status.set('');

@@ -48,11 +48,13 @@ function normalizePlanRoom(v: unknown): FloorPlanRoom | null {
     .slice(0, MAX_PLAN_POINTS)
     .map((p) => ({ x: clampCoord(p['x']), y: clampCoord(p['y']) }));
   if (points.length < MIN_PLAN_POINTS) return null;
-  const cameras = Array.isArray(o['cameras'])
-    ? [...new Set((o['cameras'] as unknown[]).filter((c): c is string => typeof c === 'string' && c.trim().length > 0))].slice(0, 20)
-    : undefined;
+  const strList = (v: unknown): string[] | undefined =>
+    Array.isArray(v) ? [...new Set((v as unknown[]).filter((c): c is string => typeof c === 'string' && c.trim().length > 0))].slice(0, 20) : undefined;
+  const cameras = strList(o['cameras']);
+  const heaters = strList(o['heaters']);
   const out: FloorPlanRoom = { floor, room, points };
   if (cameras && cameras.length) out.cameras = cameras;
+  if (heaters && heaters.length) out.heaters = heaters;
   const label = normPoint(o['label']);
   if (label) out.label = label;
   const camPos = normCamPos(o['camPos']);

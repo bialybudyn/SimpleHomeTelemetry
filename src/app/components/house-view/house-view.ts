@@ -16,6 +16,8 @@ import { Telemetry } from '../../services/telemetry';
 import { Rooms } from '../../services/rooms';
 import { FloorPlan } from '../../services/floorplan';
 import { CctvCameras } from '../../services/cctv-cameras';
+import { Heating } from '../../services/heating';
+import { ConfirmDialog } from '../../services/confirm-dialog';
 import { Device } from '../../models/telemetry.models';
 import type { FloorPlanFeature, FloorPlanRoom } from '../../models/floorplan.models';
 
@@ -40,12 +42,20 @@ const ICON: Record<string, string> = {
   tv: 'tv',
 };
 
+interface RoomHeater {
+  id: string;
+  name: string;
+  state: string;
+  on: boolean;
+}
+
 interface RoomInfo {
   room: string;
   x: number;
   y: number;
   devices: Device[];
   cameras: { id: string; name: string }[];
+  heaters: RoomHeater[];
   alarm: boolean;
 }
 
@@ -115,7 +125,7 @@ interface RoomInfo {
                   [class.bg-slate-900]="!ri.alarm" [class.border-slate-600]="!ri.alarm" [class.text-slate-100]="!ri.alarm"
                   [class.ring-2]="expandedRoom() === ri.room" [class.ring-cyan-400]="expandedRoom() === ri.room">
                   {{ ri.room }}
-                  @if (ri.devices.length + ri.cameras.length) { <span class="px-1.5 rounded-full bg-cyan-500/30 text-cyan-100">{{ ri.devices.length + ri.cameras.length }}</span> }
+                  @if (ri.devices.length + ri.cameras.length + ri.heaters.length) { <span class="px-1.5 rounded-full bg-cyan-500/30 text-cyan-100">{{ ri.devices.length + ri.cameras.length + ri.heaters.length }}</span> }
                   <mat-icon class="text-sm !w-4 !h-4">{{ expandedRoom() === ri.room ? 'expand_less' : 'expand_more' }}</mat-icon>
                 </span>
               </button>
@@ -149,6 +159,18 @@ interface RoomInfo {
                   @if (isSwitchable(d)) { <mat-icon class="text-sm !w-4 !h-4 shrink-0" [class.text-emerald-400]="isOn(d)" [class.text-slate-500]="!isOn(d)">{{ isOn(d) ? 'toggle_on' : 'toggle_off' }}</mat-icon> }
                 </button>
               }
+              @for (h of ri.heaters; track h.id) {
+                <div class="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left">
+                  <span class="w-7 h-7 rounded-full flex items-center justify-center border shrink-0"
+                    [class.bg-orange-600]="h.on" [class.border-orange-300]="h.on" [class.bg-slate-700]="!h.on" [class.border-slate-500]="!h.on">
+                    <mat-icon class="text-white text-base !w-4 !h-4">{{ h.on ? 'local_fire_department' : 'thermostat' }}</mat-icon>
+                  </span>
+                  <span class="min-w-0 flex-1">
+                    <span class="block text-xs font-semibold text-slate-100 truncate">{{ h.name }}</span>
+                    <span class="block text-[11px] text-slate-400 truncate">{{ h.state }}</span>
+                  </span>
+                </div>
+              }
               @for (c of ri.cameras; track c.id) {
                 <button type="button" (click)="openSnapshot(c.id, c.name)" class="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-800 cursor-pointer text-left">
                   <span class="w-7 h-7 rounded-full flex items-center justify-center border bg-amber-500 border-amber-300 shrink-0"><mat-icon class="text-white text-base !w-4 !h-4">videocam</mat-icon></span>
@@ -156,7 +178,7 @@ interface RoomInfo {
                   <mat-icon class="text-sm !w-4 !h-4 text-amber-400 shrink-0">photo_camera</mat-icon>
                 </button>
               }
-              @if (!ri.devices.length && !ri.cameras.length) { <p class="px-2 py-3 text-xs text-slate-500 text-center">Brak urządzeń w tym pomieszczeniu.</p> }
+              @if (!ri.devices.length && !ri.cameras.length && !ri.heaters.length) { <p class="px-2 py-3 text-xs text-slate-500 text-center">Brak urządzeń w tym pomieszczeniu.</p> }
             </div>
           </div>
         }
@@ -202,6 +224,8 @@ export class HouseView implements OnInit {
   private readonly roomsSvc = inject(Rooms);
   private readonly planSvc = inject(FloorPlan);
   private readonly cctv = inject(CctvCameras);
+  private readonly heatingSvc = inject(Heating);
+  private readonly confirmDialog = inject(ConfirmDialog);
   private readonly browser = isPlatformBrowser(inject(PLATFORM_ID));
 
   readonly selectDevice = output<Device>();
@@ -260,15 +284,26 @@ export class HouseView implements OnInit {
     const cams = this.cctv.cameras();
     const armed = this.armed();
     const alarmIds = this.alarmDeviceIds();
+    const ctrls = this.heatingSvc.controllers();
     return this.activePolys().map((r) => {
       const roomDevs = devs.filter((d) => d.room === r.room);
       const roomCams = (r.cameras ?? []).map((id) => ({ id, name: cams.find((c) => c.id === id)?.name ?? 'Kamera' }));
+      const heaters: RoomHeater[] = (r.heaters ?? []).map((id) => {
+        const c = ctrls.find((x) => x.id === id);
+        const st = this.heatingSvc.statusOf(id);
+        const on = !!(st?.demand || st?.relayOn);
+        const parts: string[] = [];
+        if (st?.currentTemp != null) parts.push(`${st.currentTemp.toFixed(1)}°`);
+        if (st?.targetTemp != null) parts.push(`→ ${st.targetTemp.toFixed(1)}°`);
+        return { id, name: c?.name ?? 'Piec', on, state: (parts.join(' ') || '—') + (on ? ' • grzeje' : '') };
+      });
       return {
         room: r.room,
         x: r.label?.x ?? this.centroidX(r),
         y: r.label?.y ?? this.centroidY(r),
         devices: roomDevs,
         cameras: roomCams,
+        heaters,
         alarm: !armed && roomDevs.some((d) => alarmIds.has(d.ieee_address)),
       };
     });
@@ -278,7 +313,7 @@ export class HouseView implements OnInit {
 
   ngOnInit(): void {
     if (this.browser) this.collapsed.set(localStorage.getItem(COLLAPSE_KEY) === '1');
-    void Promise.all([this.roomsSvc.load(), this.planSvc.load(), this.cctv.load()]).then(() => this.fitView());
+    void Promise.all([this.roomsSvc.load(), this.planSvc.load(), this.cctv.load(), this.heatingSvc.load()]).then(() => this.fitView());
   }
 
   toggle(): void {
@@ -361,10 +396,26 @@ export class HouseView implements OnInit {
     return parts.join(' · ') || '—';
   }
 
-  onDevice(d: Device): void {
+  /** Przekaźnik na szynie DIN (BASIC-ZB1GSP albo przełącznik z pomiarem mocy) — wyłączenie odcina obwód. */
+  isDinSwitch(d: Device): boolean {
+    const m = (d.model || '').toLowerCase();
+    const f = (d.friendly_name || '').toLowerCase();
+    if (m.includes('zb1gsp') || m.includes('basic-zb1') || f.includes('zb1gsp') || f.includes('basic-zb1')) return true;
+    return d.category === 'switch' && (d.power !== undefined || d.voltage !== undefined || d.current !== undefined || d.energy !== undefined);
+  }
+
+  async onDevice(d: Device): Promise<void> {
     this.snapshot.set(null);
-    if (this.isSwitchable(d)) void this.telemetry.sendDeviceCommand(d.ieee_address, { state: d.state === 'ON' ? 'OFF' : 'ON' });
-    else this.selectedDevice.set(d);
+    if (!this.isSwitchable(d)) {
+      this.selectedDevice.set(d);
+      return;
+    }
+    const next = d.state === 'ON' ? 'OFF' : 'ON';
+    // Wyłączenie przekaźnika DIN odcina zasilanie obwodu — wymaga dwóch potwierdzeń.
+    if (next === 'OFF' && this.isDinSwitch(d)) {
+      if (!(await this.confirmDialog.confirmDinOff(d.friendly_name || d.model))) return;
+    }
+    void this.telemetry.sendDeviceCommand(d.ieee_address, { state: next });
   }
 
   inspect(d: Device): void {

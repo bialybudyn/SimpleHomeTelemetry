@@ -18,6 +18,8 @@ export interface FloorPlanRoom {
   points: FloorPlanPoint[];
   /** Identyfikatory kamer przypisanych do pomieszczenia (dodatkowo do przypisania w ustawieniach kamery). */
   cameras?: string[];
+  /** Identyfikatory skonfigurowanych pieców (regulatorów ogrzewania) przypisanych do pomieszczenia. */
+  heaters?: string[];
   /** Pozycja etykiety (nazwy) pomieszczenia; brak = środek wielokąta. */
   label?: FloorPlanPoint;
   /** Pozycje ikon kamer na planie (id kamery → punkt); brak = automatycznie przy środku. */
