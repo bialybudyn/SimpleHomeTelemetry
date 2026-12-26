@@ -18,6 +18,7 @@ const clamp01 = (n: number) => (n < 0 ? 0 : n > 1 ? 1 : n);
 const clamp = (n: number, lo: number, hi: number) => (n < lo ? lo : n > hi ? hi : n);
 const W = 1000;
 const H = 640;
+const GRID = 50;
 
 type Tool = 'room' | FloorPlanFeatureType;
 
@@ -76,6 +77,10 @@ const FEATURE_LABEL: Record<FloorPlanFeatureType, string> = { window: 'Okno', do
             </button>
           </div>
           <span class="flex-1"></span>
+          <label class="flex items-center gap-1.5 text-xs font-semibold text-slate-300 cursor-pointer select-none" title="Przyciągaj punkty do siatki">
+            <input type="checkbox" [checked]="snap()" (change)="snap.set($any($event.target).checked)" class="accent-cyan-500 cursor-pointer" />
+            Siatka
+          </label>
           <div class="flex items-center gap-1">
             <button type="button" (click)="zoomBy(1.25)" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer" title="Przybliż"><mat-icon class="text-sm !w-4 !h-4">zoom_in</mat-icon></button>
             <button type="button" (click)="zoomBy(0.8)" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer" title="Oddal"><mat-icon class="text-sm !w-4 !h-4">zoom_out</mat-icon></button>
@@ -225,6 +230,7 @@ export class FloorplanEditor implements OnInit {
 
   readonly selectedFloor = signal<string>('');
   readonly tool = signal<Tool>('room');
+  readonly snap = signal(true);
   readonly plan = signal<FloorPlanRoom[]>([]);
   readonly features = signal<FloorPlanFeature[]>([]);
   readonly pendingRoom = signal<string>('');
@@ -385,8 +391,14 @@ export class FloorplanEditor implements OnInit {
   private handleClick(event: MouseEvent): void {
     const at = this.baseFromEvent(event);
     if (!at) return;
-    const nx = clamp01(at.bx / W);
-    const ny = clamp01(at.by / H);
+    let bx = at.bx;
+    let by = at.by;
+    if (this.snap()) {
+      bx = Math.round(bx / GRID) * GRID;
+      by = Math.round(by / GRID) * GRID;
+    }
+    const nx = clamp01(bx / W);
+    const ny = clamp01(by / H);
     const t = this.tool();
     if (t === 'room') {
       const d = this.drawing();
