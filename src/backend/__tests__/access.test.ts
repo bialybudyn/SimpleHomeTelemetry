@@ -41,6 +41,8 @@ describe('dostęp do pomieszczeń — reguły', () => {
     expect(ok('GET', '/api/devices/salon/history')).toBe(false);
     expect(ok('POST', '/api/devices/lampa/rename')).toBe(false);
     expect(ok('POST', '/api/devices/lampa/configure')).toBe(false);
+    expect(ok('GET', '/api/floorplan')).toBe(true);
+    expect(ok('PUT', '/api/floorplan')).toBe(false);
     expect(ok('GET', '/api/app/latest')).toBe(true);
     expect(ok('GET', '/api/app/download')).toBe(true);
     expect(ok('GET', '/api/app/push-config')).toBe(false);

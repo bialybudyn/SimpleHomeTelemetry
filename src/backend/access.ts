@@ -37,6 +37,9 @@ const RULES: Rule[] = [
   // Urządzenia z przypisanych pomieszczeń (lista filtrowana w trasie)
   { method: 'GET', path: re('/api/devices') },
   { method: 'GET', path: re('/api/rooms') },
+  // Plan domu (rysunek pomieszczeń) — tylko odczyt; zmiany admina propagują się na wszystkie konta.
+  // Urządzenia/kamery na planie są i tak filtrowane per dostęp (lista z /api/devices, /api/cctv).
+  { method: 'GET', path: re('/api/floorplan') },
   { method: 'GET', path: re(`/api/devices/(${ID})`), device: true },
   { method: 'GET', path: re(`/api/devices/(${ID})/history`), device: true },
   { method: 'GET', path: re(`/api/devices/(${ID})/daily-energy`), device: true },
