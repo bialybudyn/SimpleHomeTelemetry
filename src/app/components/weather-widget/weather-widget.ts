@@ -118,9 +118,21 @@ export interface WeatherRainForecast {
               <mat-icon class="text-xs !w-3.5 !h-3.5">open_in_new</mat-icon>
               <span class="hidden sm:inline">Panel IMGW</span>
             </button>
+
+            <!-- Zwiń/rozwiń siatkę wskaźników -->
+            <button
+              type="button"
+              (click)="toggleCollapsed()"
+              [attr.aria-expanded]="!collapsed()"
+              class="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition-all cursor-pointer shrink-0"
+              [title]="collapsed() ? 'Rozwiń pogodę IMGW' : 'Zwiń pogodę IMGW'"
+            >
+              <mat-icon class="text-base !w-4 !h-4 transition-transform" [class.rotate-180]="!collapsed()">expand_more</mat-icon>
+            </button>
           </div>
         </div>
 
+        @if (!collapsed()) {
         <!-- Główna siatka wskaźników pogody: Zachmurzenie, Temperatura, Ciśnienie, Przewidywane Opady -->
         <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5 relative z-10">
           
@@ -306,6 +318,7 @@ export interface WeatherRainForecast {
             </div>
           </div>
         }
+        }
 
         <!-- Pasek powiadomień/alertów dla wybranej lokalizacji, jeśli IMGW wydało ostrzeżenie -->
         @if (locationWarnings().length > 0) {
@@ -350,6 +363,15 @@ export class WeatherWidget {
   readonly weather = inject(Weather);
   private readonly telemetry = inject(Telemetry);
   private readonly http = inject(HttpClient);
+  private readonly browser = isPlatformBrowser(inject(PLATFORM_ID));
+
+  /** Zwinięcie widżetu pogody IMGW (sama siatka wskaźników; nagłówek i ostrzeżenia zostają). Zapamiętane w przeglądarce. */
+  readonly collapsed = signal(this.browser && localStorage.getItem('imgw_widget_collapsed') === '1');
+  toggleCollapsed(): void {
+    const next = !this.collapsed();
+    this.collapsed.set(next);
+    if (this.browser) localStorage.setItem('imgw_widget_collapsed', next ? '1' : '0');
+  }
 
   /** Wybór czujników (zapisany na serwerze, wspólny dla wszystkich przeglądarek). */
   readonly sensorSel = signal<{ indoor: string[]; outdoor: string | null }>({ indoor: [], outdoor: null });
