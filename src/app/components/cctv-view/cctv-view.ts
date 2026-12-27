@@ -146,7 +146,7 @@ const EMPTY_DRAFT: Draft = { id: null, name: '', url: '', sub_url: '', enabled: 
               <label class="block space-y-1">
                 <span class="text-slate-400">Strumień główny (powiększenie)</span>
                 <input [value]="draft().url" (input)="patch({ url: $any($event.target).value })" autocomplete="off" spellcheck="false"
-                  class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono" placeholder="rtsp://użytkownik:hasło@192.168.1.50:554/…" />
+                  class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono" placeholder="rtsp://użytkownik:hasło@adres-kamery:554/…" />
               </label>
               <label class="block space-y-1">
                 <span class="text-slate-400">Strumień pomocniczy, niska rozdzielczość (kafelek) — opcjonalny, odciąża serwer</span>

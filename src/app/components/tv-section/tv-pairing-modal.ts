@@ -121,7 +121,7 @@ type Step = 'find' | 'pairing' | 'done';
                       (input)="manualIp.set($any($event.target).value)"
                       (keydown.enter)="startPairing(manualIp())"
                       inputmode="decimal"
-                      placeholder="np. 10.0.0.37"
+                      placeholder="Adres IP telewizora"
                       class="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono focus:border-violet-500 outline-none"
                     />
                     <button

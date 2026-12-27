@@ -43,7 +43,7 @@ import {
           }
           @if (!cfg().homeCidrs.length) { <div class="text-[11px] text-amber-300">Brak — obecność jest wyłączona.</div> }
           <div class="flex flex-wrap items-center gap-2">
-            <input class="field !w-auto" [value]="newCidr()" (input)="newCidr.set(val($event))" (keydown.enter)="addCidr()" placeholder="np. 10.0.0.0/24" />
+            <input class="field !w-auto" [value]="newCidr()" (input)="newCidr.set(val($event))" (keydown.enter)="addCidr()" placeholder="Zakres sieci (CIDR)" />
             <button (click)="addCidr()" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-200 text-xs cursor-pointer">Dodaj</button>
             <button (click)="useCurrent()" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs cursor-pointer flex items-center gap-1"><mat-icon class="text-sm !w-4 !h-4">wifi</mat-icon>Użyj mojej sieci</button>
           </div>

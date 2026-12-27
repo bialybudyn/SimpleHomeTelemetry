@@ -106,7 +106,7 @@ interface NotificationConfig {
                   [value]="smtpHost()"
                   (input)="smtpHost.set($any($event.target).value)"
                   class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-white focus:outline-none focus:border-sky-500"
-                  placeholder="np. smtp.gmail.com"
+                  placeholder="Adres serwera SMTP"
                 />
               </div>
 
@@ -133,7 +133,7 @@ interface NotificationConfig {
                   [value]="smtpUser()"
                   (input)="smtpUser.set($any($event.target).value)"
                   class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-white focus:outline-none focus:border-sky-500 font-mono"
-                  placeholder="twoj-email@gmail.com"
+                  placeholder="Wprowadź swój email"
                 />
               </div>
 
@@ -155,7 +155,7 @@ interface NotificationConfig {
                   [value]="emailFrom()"
                   (input)="emailFrom.set($any($event.target).value)"
                   class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-white focus:outline-none focus:border-sky-500"
-                  placeholder="noreply@simplehome.local"
+                  placeholder="Adres e-mail nadawcy"
                 />
               </div>
 
@@ -166,7 +166,7 @@ interface NotificationConfig {
                   [value]="emailTo()"
                   (input)="emailTo.set($any($event.target).value)"
                   class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-white focus:outline-none focus:border-sky-500"
-                  placeholder="alarmy@dom.pl"
+                  placeholder="Adres e-mail odbiorcy"
                 />
               </div>
 
@@ -306,7 +306,7 @@ interface NotificationConfig {
                   [value]="ntfyUrl()"
                   (input)="ntfyUrl.set($any($event.target).value)"
                   class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-white focus:outline-none focus:border-emerald-500 font-mono"
-                  placeholder="np. https://ntfy.sh"
+                  placeholder="Adres serwera ntfy"
                 />
               </div>
               <div class="space-y-1">
@@ -341,7 +341,7 @@ interface NotificationConfig {
                   [value]="ntfyPanelUrl()"
                   (input)="ntfyPanelUrl.set($any($event.target).value)"
                   class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-white focus:outline-none focus:border-emerald-500 font-mono"
-                  placeholder="np. https://10.147.17.1 lub https://dom.local"
+                  placeholder="Adres panelu (do linków w powiadomieniach)"
                 />
               </div>
               <div class="space-y-1">

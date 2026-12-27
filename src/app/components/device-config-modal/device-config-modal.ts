@@ -99,7 +99,7 @@ type Brand = 'sonoff' | 'tuya';
                 </label>
                 <label class="space-y-1">
                   <span class="text-slate-400">Adres IP (puste = automatycznie)</span>
-                  <input class="field font-mono" [value]="editIp()" (input)="editIp.set(val($event))" placeholder="192.168.1.50" />
+                  <input class="field font-mono" [value]="editIp()" (input)="editIp.set(val($event))" placeholder="Adres IP urządzenia" />
                 </label>
                 @if (brand() === 'sonoff') {
                   <label class="space-y-1 sm:col-span-2">

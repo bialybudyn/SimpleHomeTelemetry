@@ -334,7 +334,7 @@ const H = 120;
                       @for (x of dnsTypes; track x) { <option [value]="x" [selected]="m.dnsType === x">{{ x }}</option> }
                     </select></label>
                   <label class="block md:col-span-3">Serwer DNS (puste = systemowy; można kilka po przecinku)
-                    <input class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono" [value]="m.dnsServer" (input)="setD('dnsServer', $any($event.target).value)" placeholder="np. 1.1.1.1" /></label>
+                    <input class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono" [value]="m.dnsServer" (input)="setD('dnsServer', $any($event.target).value)" placeholder="Adres serwera DNS" /></label>
                 }
               </div>
             }
@@ -345,7 +345,7 @@ const H = 120;
             @if (m.type === 'snmp') {
               <div class="grid md:grid-cols-3 gap-3">
                 <label class="block md:col-span-2">Host lub adres IP
-                  <input class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono" [value]="m.hostname" (input)="setD('hostname', $any($event.target).value)" placeholder="np. 192.168.1.1 albo router.lan" /></label>
+                  <input class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono" [value]="m.hostname" (input)="setD('hostname', $any($event.target).value)" placeholder="Adres IP lub nazwa hosta" /></label>
                 <label class="block">Port
                   <input type="number" min="1" max="65535" class="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700" [value]="m.port ?? 161" (input)="setD('port', +$any($event.target).value || 161)" /></label>
                 <label class="block">Wersja SNMP

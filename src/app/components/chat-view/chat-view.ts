@@ -103,7 +103,8 @@ import type { ChatMessage, ChatThread } from '../../models/chat.models';
               [ngModel]="draft()"
               (ngModelChange)="draft.set($event)"
               (keydown)="onKey($event)"
-              placeholder="Napisz wiadomość…  (Enter wysyła, Shift+Enter — nowa linia)"
+              placeholder="Napisz wiadomość…"
+              title="Enter wysyła, Shift+Enter — nowa linia"
               class="flex-1 resize-none max-h-32 rounded-xl bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500"
             ></textarea>
             <button
