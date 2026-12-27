@@ -125,6 +125,20 @@ export class App {
     this.warningsCollapsed.update((v) => !v);
   }
 
+  /** Ostrzeżenia rozwinięte do pełnej treści (klucze); domyślnie treść jest skrócona do 2 linii. */
+  readonly expandedWarnings = signal<Set<string>>(new Set());
+  isWarningExpanded(key: string): boolean {
+    return this.expandedWarnings().has(key);
+  }
+  toggleWarning(key: string): void {
+    this.expandedWarnings.update((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
   ackWarnings(list: { ids: number[] }[]): void {
     this.telemetry.acknowledgeAlarms(list.flatMap((w) => w.ids));
     this.showAllWarnings.set(false);

@@ -209,7 +209,7 @@
                   <div class="min-w-0 flex-1">
                     <span class="font-bold text-white">{{ w.device_name || w.type }}</span>
                     @if (w.count > 1) { <span class="ml-1 px-1.5 rounded bg-black/40 text-[10px]">×{{ w.count }}</span> }
-                    <p class="text-amber-100/90 line-clamp-2 whitespace-pre-line">{{ w.message }}</p>
+                    <p class="text-amber-100/90 whitespace-pre-line cursor-pointer" [class.line-clamp-2]="!isWarningExpanded(w.key)" (click)="toggleWarning(w.key)" [title]="isWarningExpanded(w.key) ? 'Kliknij, aby zwinąć' : 'Kliknij, aby rozwinąć'">{{ w.message }}</p>
                   </div>
                   <button type="button" (click)="telemetry.acknowledgeAlarms(w.ids)" class="p-1 rounded-lg text-amber-200/80 hover:text-white hover:bg-black/30 cursor-pointer shrink-0" title="Odczytane">
                     <mat-icon class="text-base !w-4 !h-4">check</mat-icon>
