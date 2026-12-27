@@ -185,10 +185,14 @@ describe('obecność domowników (geofencing sieciowy)', () => {
     expect(p.home).toBe(false);
     expect(p.distanceM).toBeGreaterThan(700);
 
-    // wyłączenie udostępniania → pozycja znika z mapy (ale stan dom/poza zostaje)
+    // wyłączenie udostępniania → pozycja znika z mapy (ale stan dom/poza zostaje),
+    // natomiast OSTATNIA znana pozycja zostaje (czerwona pinezka „ostatnio tu")
     b.presence.report(dad.id, { sharing: false });
     p = b.presence.snapshot().people.find((x) => x.accountId === dad.id)!;
     expect(p.lat).toBeNull();
     expect(p.sharing).toBe(false);
+    expect(p.lastLat).toBe(52.009);
+    expect(p.lastLon).toBe(21.0);
+    expect(p.lastFix).not.toBeNull();
   });
 });

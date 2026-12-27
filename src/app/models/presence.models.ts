@@ -60,6 +60,14 @@ export interface PersonPresence {
   lat: number | null;
   lon: number | null;
   accuracyM: number | null;
+  /**
+   * Ostatnia ZNANA pozycja — zostaje także po wyłączeniu udostępniania (sharing=false),
+   * żeby pokazać na mapie „ostatnie miejsce" czerwoną pinezką. null = nigdy nie znana.
+   */
+  lastLat: number | null;
+  lastLon: number | null;
+  /** Kiedy zarejestrowano ostatnią znaną pozycję (ISO) albo null. */
+  lastFix: string | null;
   /** Odległość od domu w metrach (gdy znana pozycja i geofence). */
   distanceM: number | null;
   /** Od kiedy w bieżącym stanie (ISO) albo null. */

@@ -35,6 +35,10 @@ interface State {
   lat: number | null;
   lon: number | null;
   accuracyM: number | null;
+  // ostatnia ZNANA pozycja — przetrwa wyłączenie udostępniania (czerwona pinezka „ostatnio tu")
+  lastLat: number | null;
+  lastLon: number | null;
+  lastFixTs: number | null;
   sharing: boolean;
   // wynik
   home: boolean;
@@ -153,7 +157,7 @@ export class PresenceService {
   }
 
   private blank(): State {
-    return { lastHome: null, lastAway: null, devHome: null, devTs: null, devSource: null, lat: null, lon: null, accuracyM: null, sharing: false, home: false, source: null, since: null };
+    return { lastHome: null, lastAway: null, devHome: null, devTs: null, devSource: null, lat: null, lon: null, accuracyM: null, lastLat: null, lastLon: null, lastFixTs: null, sharing: false, home: false, source: null, since: null };
   }
 
   /** Aktywność konta z danego IP (z middleware HTTP / WS) — wariant sieciowy. */
@@ -181,6 +185,10 @@ export class PresenceService {
       st.lat = r.lat;
       st.lon = r.lon;
       st.accuracyM = typeof r.accuracyM === 'number' ? r.accuracyM : null;
+      // zapamiętaj ostatnią znaną pozycję (przetrwa wyłączenie udostępniania → czerwona pinezka)
+      st.lastLat = r.lat;
+      st.lastLon = r.lon;
+      st.lastFixTs = t;
     }
     // Ustal dom + źródło z najsilniejszego sygnału w raporcie: Wi-Fi → geofence → pozycja.
     let home: boolean | null = null;
@@ -314,6 +322,9 @@ export class PresenceService {
         lat,
         lon,
         accuracyM: st?.sharing ? st.accuracyM ?? null : null,
+        lastLat: st?.lastLat ?? null,
+        lastLon: st?.lastLon ?? null,
+        lastFix: iso(st?.lastFixTs ?? null),
         distanceM,
         since: iso(st?.since ?? null),
         lastHome: iso(st?.lastHome ?? null),
