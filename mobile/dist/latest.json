@@ -1,1 +1,1 @@
-{"versionCode":21,"versionName":"0.9.5","notes":"Naciśnij i mów: osobna ikona „SimpleHome — Mów” (np. na dwukrotne naciśnięcie przycisku bocznego) wywołuje głos bez „hej dom”; przełącznik w ustawieniach. „Hej dom” działa jak dotąd."}
+{"versionCode":22,"versionName":"0.9.6","notes":"„SimpleHome — Mów”: osobna ikona + skrót „Mów do domu” do wywołania głosu bez „hej dom” (np. na dwukrotne naciśnięcie przycisku bocznego — przypisz w Ustawieniach telefonu). Zawsze dostępna. Instrukcja w panelu: przycisk mikrofonu → Głos."}

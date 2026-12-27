@@ -1,7 +1,6 @@
 package pl.simplehome.panel;
 
 import android.Manifest;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.PackageManager;
 
@@ -51,44 +50,13 @@ public class HotwordPlugin extends Plugin {
         call.resolve();
     }
 
-    /**
-     * Tryb „naciśnij i mów": zapisuje przełącznik i pokazuje/ukrywa osobną ikonę „SimpleHome — Mów"
-     * (alias .VoiceLauncher), którą użytkownik mapuje w systemie na dwukrotne naciśnięcie przycisku.
-     * Nie uruchamia żadnej usługi w tle — mikrofon działa tylko w VoiceActivity, na żądanie.
-     */
-    @PluginMethod
-    public void configurePushToTalk(PluginCall call) {
-        Context ctx = getContext();
-        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
-        String base = call.getString("base");
-        if (base != null && !base.isEmpty()) AlarmPrefs.setHotwordBase(ctx, base.replaceAll("/+$", ""));
-        AlarmPrefs.setPushToTalk(ctx, enabled);
-        setLauncherEnabled(ctx, enabled);
-        // Poproś o mikrofon z wyprzedzeniem, by pierwsze użycie przyciskiem było płynne.
-        if (enabled && !micGranted(ctx) && getActivity() != null) {
-            ActivityCompat.requestPermissions(getActivity(), new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
-        }
-        call.resolve();
-    }
-
     @PluginMethod
     public void status(PluginCall call) {
         Context ctx = getContext();
         JSObject r = new JSObject();
         r.put("enabled", AlarmPrefs.hotword(ctx));
-        r.put("pushToTalk", AlarmPrefs.pushToTalk(ctx));
         r.put("micGranted", micGranted(ctx));
         call.resolve(r);
-    }
-
-    /** Włącza/wyłącza osobną ikonę startową „SimpleHome — Mów" (alias .VoiceLauncher). */
-    private static void setLauncherEnabled(Context ctx, boolean on) {
-        try {
-            ComponentName c = new ComponentName(ctx, "pl.simplehome.panel.VoiceLauncher");
-            ctx.getPackageManager().setComponentEnabledSetting(c,
-                    on ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED : PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                    PackageManager.DONT_KILL_APP);
-        } catch (Exception ignored) {}
     }
 
     private static boolean micGranted(Context ctx) {

@@ -24,7 +24,6 @@ import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.core.content.ContextCompat;
 
@@ -79,12 +78,6 @@ public class VoiceActivity extends Activity {
         showOverLockScreen();
         buildUi();
 
-        // Przełącznik trybu musi być włączony (ikona i tak znika, gdy wyłączony, ale to zabezpieczenie).
-        if (!AlarmPrefs.pushToTalk(this)) {
-            Toast.makeText(this, "Tryb „naciśnij i mów” jest wyłączony — włącz go w aplikacji.", Toast.LENGTH_LONG).show();
-            finish();
-            return;
-        }
         String base = AlarmPrefs.hotwordBase(this);
         if (base == null || base.isEmpty()) {
             setStatus("Najpierw połącz się z panelem w aplikacji.");

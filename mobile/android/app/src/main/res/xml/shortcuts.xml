@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Skrót aplikacji „Mów do domu" (jak „Aparat → Otwórz aparat"): pojawia się po długim przytrzymaniu
+     ikony oraz na liście „Naciśnij dwukrotnie → Aplikacje → (kółko) " w ustawieniach Samsunga. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="voice"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_voice"
+        android:shortcutLongLabel="@string/title_activity_voice">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="pl.simplehome.panel"
+            android:targetClass="pl.simplehome.panel.VoiceActivity" />
+    </shortcut>
+</shortcuts>

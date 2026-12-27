@@ -163,6 +163,15 @@ const ROOM_WORDS = [
                 <p class="text-[11px] text-slate-500">Osobny, natywny nasłuch — działa też po zamknięciu aplikacji i przy zgaszonym ekranie. Włączysz go w ustawieniach aplikacji.</p>
                 <a [href]="appHome + '#app'" class="inline-flex items-center gap-1.5 text-xs text-cyan-300 hover:text-cyan-200 underline">Otwórz ustawienia aplikacji</a>
               </div>
+
+              <details class="rounded-lg border border-slate-800 px-3 py-2 text-xs text-slate-400">
+                <summary class="cursor-pointer text-sm text-slate-200 hover:text-white select-none">Mów przyciskiem bocznym (dwuklik)</summary>
+                <div class="mt-2 space-y-1.5">
+                  <p>Aplikacja ma osobną ikonę <b>„SimpleHome — Mów”</b> — po jej otwarciu od razu mówisz polecenie (bez „hej dom”), mikrofon działa tylko wtedy.</p>
+                  <p>Żeby wywoływać ją przyciskiem, przypisz ją raz w telefonie: <b>Ustawienia → Zaawansowane funkcje → Przycisk boczny → Naciśnij dwukrotnie → Aplikacje</b> (kółko ⚙) → wybierz <b>„SimpleHome — Mów”</b> albo skrót <b>„Mów do domu”</b>.</p>
+                  <p class="text-slate-500">Jest też jako skrót na ekranie głównym: przytrzymaj ikonę aplikacji → „Mów do domu”.</p>
+                </div>
+              </details>
             }
 
             <details class="text-xs text-slate-400">

@@ -23,6 +23,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Skrót „Mów do domu" (widoczny m.in. w „Naciśnij dwukrotnie → Aplikacje"). -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+
         </activity>
 
         <provider
@@ -35,10 +40,11 @@
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
 
-        <!-- „Naciśnij i mów": ekran głosu nad ekranem blokady, uruchamiany przyciskiem (bez „hej dom"). -->
+        <!-- „Naciśnij i mów": ekran głosu nad ekranem blokady, uruchamiany przyciskiem/skrótem (bez „hej dom").
+             exported=true, bo odpalają go skrót aplikacji i alias (cel dwukliku przycisku bocznego). -->
         <activity
             android:name=".VoiceActivity"
-            android:exported="false"
+            android:exported="true"
             android:launchMode="singleTask"
             android:excludeFromRecents="true"
             android:showWhenLocked="true"
@@ -46,14 +52,14 @@
             android:theme="@style/AppTheme.NoActionBar" />
 
         <!-- Osobna ikona „SimpleHome — Mów": cel podwójnego naciśnięcia przycisku bocznego (mapowane w
-             systemie) oraz skrót na ekranie. Domyślnie WYŁĄCZONA — włącza ją przełącznik „naciśnij i mów". -->
+             ustawieniach telefonu) oraz skrót na ekranie głównym. Zawsze dostępna. -->
         <activity-alias
             android:name=".VoiceLauncher"
             android:targetActivity=".VoiceActivity"
             android:label="@string/title_activity_voice"
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher_round"
-            android:enabled="false"
+            android:enabled="true"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

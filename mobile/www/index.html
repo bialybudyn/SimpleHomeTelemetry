@@ -105,12 +105,6 @@
   <p class="hint" style="margin-top:6px">Aplikacja nasłuchuje słowa „hej dom” i pozwala sterować domem głosem — także gdy działa w tle. Wymaga zgody na mikrofon i zużywa trochę baterii.</p>
   <button id="hwBattery" class="ghost" type="button" style="margin-top:8px">Wyjątek baterii / autostart (zalecane w tle)</button>
 
-  <label for="pushtalk" style="display:flex;align-items:center;gap:10px;margin:18px 0 0;cursor:pointer">
-    <input id="pushtalk" type="checkbox" style="width:auto;margin:0;flex:0 0 auto">
-    <span style="font-weight:700;color:#cbd5e1;font-size:13px">Naciśnij i mów (przyciskiem, bez „hej dom”)</span>
-  </label>
-  <p class="hint" style="margin-top:6px">Dodaje osobną ikonę <b>„SimpleHome — Mów”</b>. Po jej otwarciu od razu mówisz polecenie (bez „hej dom”), a mikrofon działa tylko wtedy — nie koliduje z muzyką przez Bluetooth. Na Samsungu zmapuj ją na <b>dwukrotne naciśnięcie przycisku bocznego</b>: Ustawienia → Zaawansowane → Przycisk boczny → Naciśnij dwukrotnie → Otwórz aplikację → „SimpleHome — Mów”. Możesz też wrzucić tę ikonę na ekran główny.</p>
-
   <label for="geoshare" style="display:flex;align-items:center;gap:10px;margin:18px 0 0;cursor:pointer">
     <input id="geoshare" type="checkbox" style="width:auto;margin:0;flex:0 0 auto">
     <span style="font-weight:700;color:#cbd5e1;font-size:13px">Udostępniaj moją pozycję (GPS)</span>
@@ -131,7 +125,6 @@
   const KEY = 'simplehome.addresses';
   const LAST = 'simplehome.last';
   const HOTWORD = 'simplehome.hotword';
-  const PUSHTALK = 'simplehome.pushtalk';
   const GEOSHARE = 'simplehome.geoshare';
   const norm = (v) => (v || '').trim().replace(/\/+$/, '');
 
@@ -185,12 +178,6 @@
   // słowo-klucz i polecenie, apka tylko streamuje mikrofon WebSocketem do /ws/voice.
   function configureHotword(base) {
     try { const h = hotwordPlugin(); if (h && h.configure) h.configure({ base: base, enabled: localStorage.getItem(HOTWORD) === '1' }); } catch (_) {}
-  }
-
-  // Tryb „naciśnij i mów": pokazuje/ukrywa osobną ikonę „SimpleHome — Mów" (do zmapowania na przycisk).
-  // Nic nie działa w tle — mikrofon rusza dopiero po otwarciu tej ikony.
-  function configurePushToTalk(base) {
-    try { const h = hotwordPlugin(); if (h && h.configurePushToTalk) h.configurePushToTalk({ base: base, enabled: localStorage.getItem(PUSHTALK) === '1' }); } catch (_) {}
   }
 
   // Natywne udostępnianie pozycji GPS: start/stop wg przełącznika (tylko w apce). Usługa wysyła
@@ -254,7 +241,6 @@
   async function enter(base) {
     startAlarmWatch(base);
     configureHotword(base);
-    configurePushToTalk(base);
     configureGeo(base);
     const info = await updateFor(base);
     if (cancelled) return;
@@ -419,12 +405,6 @@
       const base = localStorage.getItem(LAST) || norm($('local').value) || norm($('zt').value);
       if (base) configureHotword(base);
     });
-    $('pushtalk').checked = localStorage.getItem(PUSHTALK) === '1';
-    $('pushtalk').addEventListener('change', () => {
-      localStorage.setItem(PUSHTALK, $('pushtalk').checked ? '1' : '0');
-      const base = localStorage.getItem(LAST) || norm($('local').value) || norm($('zt').value);
-      configurePushToTalk(base || '');
-    });
     $('geoshare').checked = localStorage.getItem(GEOSHARE) === '1';
     $('geoshare').addEventListener('change', () => {
       localStorage.setItem(GEOSHARE, $('geoshare').checked ? '1' : '0');
@@ -435,7 +415,7 @@
     refreshGeoStatus();
     $('hwBattery').addEventListener('click', () => { try { const ap = alarmPlugin(); if (ap && ap.openSetting) ap.openSetting({ which: 'battery' }); } catch (_) {} });
     $('openPanel').addEventListener('click', () => { const last = localStorage.getItem(LAST); if (last) goTo(last); });
-    $('ver').textContent = 'SimpleHome mobile 0.9.5';
+    $('ver').textContent = 'SimpleHome mobile 0.9.6';
     // Wejście z panelu („Ustawienia aplikacji") — pokaż ustawienia, nie łącz automatycznie.
     if (location.hash === '#app') {
       showConfig();
