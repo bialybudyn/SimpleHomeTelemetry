@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">SimpleHome</string>
     <string name="title_activity_main">SimpleHome</string>
+    <string name="title_activity_voice">SimpleHome — Mów</string>
     <string name="package_name">pl.simplehome.panel</string>
     <string name="custom_url_scheme">pl.simplehome.panel</string>
 </resources>

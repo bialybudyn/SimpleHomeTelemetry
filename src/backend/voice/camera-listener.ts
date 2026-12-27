@@ -159,7 +159,8 @@ export const WAKE_DECOYS =
 
 /**
  * Proces Pythona: na wejściu ramki [typ 1 B][długość 4 B LE][dane]; typ A = PCM, G = słownik (JSON),
- * R = porzuć to, co słyszane (np. hałas silnika obracającej się kamery).
+ * R = porzuć to, co słyszane (np. hałas silnika obracającej się kamery), C = wejdź od razu w tryb
+ * polecenia z pominięciem „hej dom” („naciśnij i mów” z telefonu).
  * Na wyjściu linie JSON: ready, wake, command {text, free}.
  *
  * Czuwanie: mały słownik „hej dom” + [unk] i pewność słów. Gdy zdanie zawiera „hej dom”, to samo
@@ -301,6 +302,10 @@ while True:
         apm = new_apm()
         apm_rest = b""
         continue
+    if t == b"C":
+        # „naciśnij i mów": wejście od razu w tryb polecenia (bez „hej dom"); kolejne ramki A to polecenie
+        start_cmd(b"", b"")
+        continue
     payload = clean(payload)
     if mode == "wake":
         utt += payload
@@ -408,8 +413,8 @@ export interface BrowserListen {
 /** Ile przeglądarek / telefonów może słuchać naraz (każda to osobny proces rozpoznawania, ~200 MB). */
 export const MAX_BROWSER_LISTENERS = 3;
 
-/** Ramka dla procesu Vosk: typ (A = dźwięk, G = słownik) + długość + dane. */
-function frame(type: 'A' | 'G' | 'R', data: Buffer): Buffer {
+/** Ramka dla procesu Vosk: typ (A = dźwięk, G = słownik, R = porzuć, C = od razu polecenie) + długość + dane. */
+function frame(type: 'A' | 'G' | 'R' | 'C', data: Buffer): Buffer {
   const head = Buffer.alloc(5);
   head.write(type, 0, 'latin1');
   head.writeUInt32LE(data.length, 1);
@@ -798,7 +803,7 @@ export class CameraListener {
    * Nasłuch „hej dom” z mikrofonu przeglądarki lub aplikacji: osobny proces rozpoznawania na czas
    * otwartej karty. Działa niezależnie od nasłuchu w kamerach.
    */
-  openBrowser(name: string, access: AccountAccess | null, on: { ready(): void; wake(): void; result(r: BrowserResult): void; error(message: string): void }): BrowserListen {
+  openBrowser(name: string, access: AccountAccess | null, on: { ready(): void; wake(): void; result(r: BrowserResult): void; error(message: string): void }, opts?: { command?: boolean }): BrowserListen {
     const { deps } = this.host;
     if (!deps.sttAvailable() || !existsSync(deps.modelDir)) throw new Error('Brak rozpoznawania mowy na serwerze (Vosk).');
     if (this.browsers.size >= MAX_BROWSER_LISTENERS) throw new Error(`Naraz może słuchać najwyżej ${MAX_BROWSER_LISTENERS} przeglądarek lub telefonów.`);
@@ -844,6 +849,8 @@ export class CameraListener {
       if (!open) return;
       if (msg.ready) {
         void pushGrammar().then(() => {
+          // „naciśnij i mów": po załadowaniu słownika wchodzimy od razu w polecenie, bez „hej dom"
+          if (open && opts?.command && worker.stdin?.writable) worker.stdin.write(frame('C', Buffer.alloc(0)));
           ready = true;
           if (open) on.ready();
         });

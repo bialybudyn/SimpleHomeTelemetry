@@ -1,1 +1,1 @@
-{"versionCode":20,"versionName":"0.9.4","notes":"Nasłuch „hej dom” ustępuje Bluetoothowi: gdy podłączone jest audio BT, apka nie nagrywa, więc muzyka gra czysto na BT; nasłuch wraca po rozłączeniu. Naprawia brak dźwięku z 0.9.3."}
+{"versionCode":21,"versionName":"0.9.5","notes":"Naciśnij i mów: osobna ikona „SimpleHome — Mów” (np. na dwukrotne naciśnięcie przycisku bocznego) wywołuje głos bez „hej dom”; przełącznik w ustawieniach. „Hej dom” działa jak dotąd."}

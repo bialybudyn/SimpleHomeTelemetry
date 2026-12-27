@@ -35,6 +35,32 @@
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
 
+        <!-- „Naciśnij i mów": ekran głosu nad ekranem blokady, uruchamiany przyciskiem (bez „hej dom"). -->
+        <activity
+            android:name=".VoiceActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/AppTheme.NoActionBar" />
+
+        <!-- Osobna ikona „SimpleHome — Mów": cel podwójnego naciśnięcia przycisku bocznego (mapowane w
+             systemie) oraz skrót na ekranie. Domyślnie WYŁĄCZONA — włącza ją przełącznik „naciśnij i mów". -->
+        <activity-alias
+            android:name=".VoiceLauncher"
+            android:targetActivity=".VoiceActivity"
+            android:label="@string/title_activity_voice"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
         <!-- Pełnoekranowy ekran alarmu: pokazywany nad ekranem blokady, poza ostatnimi aplikacjami. -->
         <activity
             android:name=".AlarmActivity"

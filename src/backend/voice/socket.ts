@@ -17,7 +17,8 @@ export interface VoiceSocketDeps {
  * Nasłuch „hej dom” z mikrofonu przeglądarki lub aplikacji (/ws/voice).
  *
  * Klient → serwer:
- *  - JSON {"type":"start","name":"Telefon","speak":true} — otwiera nasłuch
+ *  - JSON {"type":"start","name":"Telefon","speak":true,"mode":"command"?} — otwiera nasłuch;
+ *    mode:"command" („naciśnij i mów" z telefonu) pomija „hej dom" i od razu nagrywa polecenie
  *  - binarnie: PCM s16le 16 kHz mono (kawałki do 64 KB)
  * Serwer → klient (JSON):
  *  - {"type":"ready"} — słucham
@@ -61,7 +62,7 @@ export function handleVoiceSocket(ws: WebSocket, deps: VoiceSocketDeps): void {
       listen?.push(Buffer.isBuffer(data) ? data : Buffer.concat(data as Buffer[]));
       return;
     }
-    let msg: { type?: unknown; name?: unknown; speak?: unknown };
+    let msg: { type?: unknown; name?: unknown; speak?: unknown; mode?: unknown };
     try {
       msg = JSON.parse(data.toString());
     } catch {
@@ -70,8 +71,9 @@ export function handleVoiceSocket(ws: WebSocket, deps: VoiceSocketDeps): void {
     if (msg.type === 'speak') speak = msg.speak === true;
     if (msg.type !== 'start' || listen) return;
     speak = msg.speak === true;
+    const command = msg.mode === 'command';
     name = typeof msg.name === 'string' && msg.name.trim() ? msg.name.trim().slice(0, 30).replace(/[^\p{L}\p{N} ._-]/gu, '') : 'Przeglądarka';
-    log('start nasłuchu');
+    log(command ? 'start nasłuchu (naciśnij i mów)' : 'start nasłuchu');
     try {
       listen = deps.listener.openBrowser(name, deps.access ?? null, {
         ready: () => send({ type: 'ready' }),
@@ -81,7 +83,7 @@ export function handleVoiceSocket(ws: WebSocket, deps: VoiceSocketDeps): void {
         },
         result: (r) => void result(r),
         error: (m) => fail(m),
-      });
+      }, { command });
       lastAudio = Date.now();
     } catch (e) {
       fail(e instanceof Error ? e.message : String(e));

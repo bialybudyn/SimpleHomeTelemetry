@@ -41,7 +41,7 @@ describe('/ws/voice — „hej dom” z przeglądarki', () => {
   it('start → dźwięk do rozpoznawania → wynik z odpowiedzią głosem', async () => {
     const t = setup();
     t.ws.emit('message', Buffer.from(JSON.stringify({ type: 'start', name: 'Telefon', speak: true })), false);
-    expect(t.listener.openBrowser).toHaveBeenCalledWith('Telefon', null, expect.anything());
+    expect(t.listener.openBrowser).toHaveBeenCalledWith('Telefon', null, expect.anything(), { command: false });
     t.ws.emit('message', Buffer.alloc(640), true);
     expect(t.pushed).toHaveLength(1);
     t.on().ready();
@@ -63,7 +63,7 @@ describe('/ws/voice — „hej dom” z przeglądarki', () => {
     t.on().result({ heard: 'x', reply: 'y', ok: true });
     await new Promise((r) => setTimeout(r, 0));
     expect(t.synth).not.toHaveBeenCalled();
-    expect(t.listener.openBrowser).toHaveBeenCalledWith('Przeglądarka', null, expect.anything());
+    expect(t.listener.openBrowser).toHaveBeenCalledWith('Przeglądarka', null, expect.anything(), { command: false });
 
     const e = setup(() => {
       throw new Error('Naraz może słuchać najwyżej 3');
@@ -71,5 +71,11 @@ describe('/ws/voice — „hej dom” z przeglądarki', () => {
     e.ws.emit('message', Buffer.from(JSON.stringify({ type: 'start' })), false);
     expect(e.ws.sent).toEqual([{ type: 'error', message: 'Naraz może słuchać najwyżej 3' }]);
     expect(e.ws.closed).toBe(1011);
+  });
+
+  it('„naciśnij i mów" (mode:command) — otwiera nasłuch od razu w trybie polecenia', () => {
+    const t = setup();
+    t.ws.emit('message', Buffer.from(JSON.stringify({ type: 'start', name: 'Telefon', speak: true, mode: 'command' })), false);
+    expect(t.listener.openBrowser).toHaveBeenCalledWith('Telefon', null, expect.anything(), { command: true });
   });
 });

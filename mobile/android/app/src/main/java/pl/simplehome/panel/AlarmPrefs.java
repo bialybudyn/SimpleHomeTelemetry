@@ -28,6 +28,11 @@ final class AlarmPrefs {
     static String hotwordBase(Context ctx) { return prefs(ctx).getString("hotwordBase", ""); }
     static void setHotwordBase(Context ctx, String base) { prefs(ctx).edit().putString("hotwordBase", base == null ? "" : base).apply(); }
 
+    /** Tryb „naciśnij i mów": osobny ekran głosu uruchamiany przyciskiem (np. dwukrotne naciśnięcie
+     *  przycisku bocznego). Bez „hej dom" — mówisz polecenie od razu. Domyślnie wył. */
+    static boolean pushToTalk(Context ctx) { return prefs(ctx).getBoolean("pushToTalk", false); }
+    static void setPushToTalk(Context ctx, boolean on) { prefs(ctx).edit().putBoolean("pushToTalk", on).apply(); }
+
     /** Udostępnianie pozycji GPS w tle (mapa rodziny; domyślnie wył. — wymaga świadomej zgody na lokalizację). */
     static boolean locShare(Context ctx) { return prefs(ctx).getBoolean("locShare", false); }
     static void setLocShare(Context ctx, boolean on) { prefs(ctx).edit().putBoolean("locShare", on).apply(); }
