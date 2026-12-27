@@ -10,6 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
@@ -175,6 +176,10 @@ public class HotwordService extends Service {
             return;
         }
         this.recorder = rec;
+        // Przypnij wejście do WBUDOWANEGO mikrofonu telefonu — bez tego Android przy podłączonym
+        // akcesorium Bluetooth z mikrofonem przełącza je z profilu muzycznego (A2DP) na telefoniczny
+        // (SCO, mono), przez co muzyka na słuchawkach/głośniku BT milknie w trakcie nasłuchu „hej dom”.
+        pinToBuiltInMic(rec);
         byte[] buf = new byte[3200]; // 100 ms
         try {
             rec.startRecording();
@@ -249,6 +254,23 @@ public class HotwordService extends Service {
             mp.start();
         } catch (Exception e) {
             Log.w(TAG, "audio: " + e.getMessage());
+        }
+    }
+
+    /** Wymusza nagrywanie z wbudowanego mikrofonu telefonu (nie z akcesorium BT) — chroni muzykę A2DP. */
+    private void pinToBuiltInMic(AudioRecord rec) {
+        if (Build.VERSION.SDK_INT < 23) return;
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_INPUTS)) {
+                if (d.getType() == AudioDeviceInfo.TYPE_BUILTIN_MIC) {
+                    rec.setPreferredDevice(d);
+                    break;
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "pin mic: " + e.getMessage());
         }
     }
 
