@@ -415,7 +415,7 @@
     refreshGeoStatus();
     $('hwBattery').addEventListener('click', () => { try { const ap = alarmPlugin(); if (ap && ap.openSetting) ap.openSetting({ which: 'battery' }); } catch (_) {} });
     $('openPanel').addEventListener('click', () => { const last = localStorage.getItem(LAST); if (last) goTo(last); });
-    $('ver').textContent = 'SimpleHome mobile 0.9.3';
+    $('ver').textContent = 'SimpleHome mobile 0.9.4';
     // Wejście z panelu („Ustawienia aplikacji") — pokaż ustawienia, nie łącz automatycznie.
     if (location.hash === '#app') {
       showConfig();

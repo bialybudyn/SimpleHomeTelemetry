@@ -1,1 +1,1 @@
-{"versionCode":19,"versionName":"0.9.3","notes":"Nasłuch „hej dom” ustępuje muzyce: gdy coś gra (np. przez Bluetooth), apka zwalnia mikrofon i dźwięk zostaje na akcesorium BT; nasłuch wraca po zakończeniu."}
+{"versionCode":20,"versionName":"0.9.4","notes":"Nasłuch „hej dom” ustępuje Bluetoothowi: gdy podłączone jest audio BT, apka nie nagrywa, więc muzyka gra czysto na BT; nasłuch wraca po rozłączeniu. Naprawia brak dźwięku z 0.9.3."}

@@ -54,8 +54,6 @@ public class HotwordService extends Service {
 
     private volatile boolean running = false;
     private volatile boolean wsOpen = false;
-    /** Do tego czasu (ms) traktuj „odtwarzanie" jako WŁASNE (beep/TTS) i nie wstrzymuj nasłuchu. */
-    private volatile long ownAudioUntil = 0;
     private Thread worker;
     private AudioRecord recorder;
     private WebSocket ws;
@@ -160,31 +158,34 @@ public class HotwordService extends Service {
     }
 
     /**
-     * Streamuje mikrofon (PCM s16le 16 kHz mono) do panelu, ale USTĘPUJE MUZYCE: gdy na telefonie
-     * coś gra (np. muzyka przez Bluetooth), zwalnia mikrofon, żeby akcesorium BT zostało w trybie
-     * muzycznym (A2DP) i dźwięk szedł na nie, nie na głośnik telefonu. Po zakończeniu odtwarzania
-     * nasłuch wraca sam. Własne dźwięki apki (beep/odpowiedź TTS) są pomijane (patrz ownAudioUntil).
+     * Streamuje mikrofon (PCM s16le 16 kHz mono) do panelu, ale USTĘPUJE AKCESORIOM BLUETOOTH: gdy
+     * podłączone jest wyjście audio BT, nie nagrywa w ogóle (patrz {@link #btAudioConnected()}), żeby
+     * muzyka grała czysto na BT bez wypychania dźwięku na głośnik telefonu. Nasłuch wraca po
+     * rozłączeniu Bluetootha. Warunek jest stabilny (stan połączenia BT), więc nie ma migotania A2DP.
      */
     private void streamMic(WebSocket sock) {
-        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         byte[] buf = new byte[3200]; // 100 ms
-        boolean pausedForMusic = false;
+        boolean paused = false;
         try {
             while (running && wsOpen) {
-                boolean music = am != null && am.isMusicActive() && System.currentTimeMillis() > ownAudioUntil;
-                if (music) {
-                    releaseRecorder(); // zwolnij wejście → BT wraca do A2DP, muzyka gra na akcesorium
-                    if (!pausedForMusic) {
-                        pausedForMusic = true;
-                        updateNotification("Wstrzymano na czas odtwarzania (nie przeszkadzam muzyce).");
+                // Gdy podłączone jest akcesorium audio Bluetooth, NIE nagrywamy. Na tym telefonie
+                // aktywne nagrywanie wypycha dźwięk z BT (A2DP) na głośnik telefonu, a przełączanie
+                // nagrywania w zależności od muzyki potrafiło zawiesić wyjście BT. Bez nagrywania muzyka
+                // gra normalnie na BT; nasłuch „hej dom” wraca automatycznie po rozłączeniu Bluetootha.
+                boolean yield = btAudioConnected();
+                if (yield) {
+                    releaseRecorder();
+                    if (!paused) {
+                        paused = true;
+                        updateNotification("Wstrzymano — podłączone audio Bluetooth. Nasłuch wróci po rozłączeniu.");
                     }
-                    try { Thread.sleep(800); } catch (InterruptedException e) { break; }
+                    try { Thread.sleep(1500); } catch (InterruptedException e) { break; }
                     continue;
                 }
                 if (recorder == null) {
                     if (!openRecorder()) return; // nie udało się otworzyć mikrofonu
-                    if (pausedForMusic) {
-                        pausedForMusic = false;
+                    if (paused) {
+                        paused = false;
                         updateNotification("Słucham — powiedz „hej dom”.");
                     }
                 }
@@ -202,6 +203,23 @@ public class HotwordService extends Service {
         } finally {
             releaseRecorder();
         }
+    }
+
+    /** Czy podłączone jest akcesorium audio Bluetooth (A2DP/SCO/LE) jako wyjście dźwięku. */
+    private boolean btAudioConnected() {
+        if (Build.VERSION.SDK_INT < 23) return false;
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return false;
+            for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                int t = d.getType();
+                if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return true;
+                if (Build.VERSION.SDK_INT >= 31 && (t == AudioDeviceInfo.TYPE_BLE_HEADSET || t == AudioDeviceInfo.TYPE_BLE_SPEAKER)) return true;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "bt check: " + e.getMessage());
+        }
+        return false;
     }
 
     /** Otwiera i uruchamia AudioRecord (przypięty do wbudowanego mikrofonu). false = błąd. */
@@ -276,7 +294,6 @@ public class HotwordService extends Service {
     }
 
     private void beep() {
-        ownAudioUntil = System.currentTimeMillis() + 700; // nie wstrzymuj nasłuchu z powodu własnego beepa
         try {
             final ToneGenerator tg = new ToneGenerator(AudioManager.STREAM_MUSIC, 90);
             tg.startTone(ToneGenerator.TONE_PROP_BEEP, 150);
@@ -297,8 +314,6 @@ public class HotwordService extends Service {
             mp.setOnErrorListener((p, what, extra) -> { try { p.release(); } catch (Exception ignored) {} if (player == p) player = null; return true; });
             mp.setDataSource(f.getAbsolutePath());
             mp.prepare();
-            // Pomiń własną odpowiedź TTS przy decyzji „czy gra muzyka" (plus zapas na dokończenie).
-            ownAudioUntil = System.currentTimeMillis() + Math.max(1000, mp.getDuration()) + 600;
             mp.start();
         } catch (Exception e) {
             Log.w(TAG, "audio: " + e.getMessage());
