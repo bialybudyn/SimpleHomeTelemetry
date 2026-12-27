@@ -1,9 +1,11 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, PLATFORM_ID, computed, inject, signal, viewChild } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { Icon } from '../../utils/icon';
 import { Chat } from '../../services/chat';
-import type { ChatMessage, ChatThread } from '../../models/chat.models';
+import { compressImage } from '../../utils/image-compress';
+import type { ChatMediaKind, ChatMessage, ChatThread } from '../../models/chat.models';
 
 /**
  * Komunikator rodzinny: po lewej lista rozmów (grupa „wszyscy" + czaty 1:1),
@@ -71,6 +73,11 @@ import type { ChatMessage, ChatThread } from '../../models/chat.models';
             @if (activeThread()?.kind === 'group') {
               <span class="text-[11px] text-slate-500">— wszyscy domownicy</span>
             }
+            @if (usage(); as u) {
+              <span class="ml-auto text-[11px] text-slate-500 shrink-0" title="Twoje miejsce na przesłane zdjęcia, audio i wideo">
+                <mat-icon class="!text-[13px] !w-3.5 !h-3.5 align-middle">sd_storage</mat-icon> {{ fmtBytes(u.used) }} / {{ fmtBytes(u.quota) }}
+              </span>
+            }
           </div>
 
           <div #scroller class="flex-1 overflow-y-auto px-4 py-3 space-y-2">
@@ -86,7 +93,24 @@ import type { ChatMessage, ChatThread } from '../../models/chat.models';
                   @if (!m.mine && activeThread()?.kind === 'group') {
                     <div class="text-[11px] font-semibold text-sky-300 mb-0.5">{{ m.fromName }}</div>
                   }
-                  <div class="whitespace-pre-wrap break-words text-sm leading-snug">{{ m.body }}</div>
+                  @if (m.media; as md) {
+                    @switch (md.kind) {
+                      @case ('image') {
+                        <a [href]="mediaUrl(md.id)" target="_blank" rel="noopener" class="block">
+                          <img [src]="mediaUrl(md.id)" [alt]="md.name" loading="lazy" class="rounded-lg max-h-72 max-w-full object-contain bg-black/20 cursor-zoom-in" />
+                        </a>
+                      }
+                      @case ('audio') {
+                        <audio controls preload="metadata" [src]="mediaUrl(md.id)" class="w-full min-w-[12rem] max-w-[16rem]"></audio>
+                      }
+                      @case ('video') {
+                        <video controls preload="metadata" [src]="mediaUrl(md.id)" class="rounded-lg max-h-72 max-w-full"></video>
+                      }
+                    }
+                  }
+                  @if (m.body) {
+                    <div class="whitespace-pre-wrap break-words text-sm leading-snug" [class.mt-1]="m.media">{{ m.body }}</div>
+                  }
                   <div class="text-[10px] opacity-60 text-right mt-1">{{ timeLabel(m.ts) }}</div>
                 </div>
               </div>
@@ -97,7 +121,23 @@ import type { ChatMessage, ChatThread } from '../../models/chat.models';
             }
           </div>
 
+          @if (uploadError()) {
+            <div class="px-3 pt-2 -mb-1 text-[11px] text-rose-300 flex items-center gap-1">
+              <mat-icon class="!text-[13px] !w-3.5 !h-3.5">error</mat-icon>{{ uploadError() }}
+            </div>
+          }
           <div class="flex items-end gap-2 px-3 py-3 border-t border-slate-800">
+            <input #fileInput type="file" accept="image/*,audio/*,video/*" class="hidden" (change)="onFile($event)" />
+            <button
+              type="button"
+              (click)="fileInput.click()"
+              [disabled]="uploading()"
+              class="shrink-0 w-10 h-10 rounded-full bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer transition-colors"
+              [title]="uploading() ? 'Wysyłanie…' : 'Dodaj zdjęcie, audio lub wideo'"
+              aria-label="Załącz plik"
+            >
+              <mat-icon class="text-base !w-5 !h-5 text-slate-300" [class.animate-spin]="uploading()">{{ uploading() ? 'progress_activity' : 'attach_file' }}</mat-icon>
+            </button>
             <textarea
               rows="1"
               [ngModel]="draft()"
@@ -134,6 +174,24 @@ export class ChatView {
   readonly draft = signal<string>('');
   readonly loading = signal<boolean>(false);
   readonly sending = signal<boolean>(false);
+  readonly uploading = signal<boolean>(false);
+  readonly uploadError = signal<string>('');
+  /** Zajęte miejsce na media tego konta (z serwisu). */
+  readonly usage = this.chat.usage;
+
+  mediaUrl(id: number): string {
+    return this.chat.mediaUrl(id);
+  }
+
+  /** Czytelny rozmiar (B/KB/MB/GB). */
+  fmtBytes(n: number): string {
+    if (n < 1024) return `${n} B`;
+    const kb = n / 1024;
+    if (kb < 1024) return `${Math.round(kb)} KB`;
+    const mb = kb / 1024;
+    if (mb < 1024) return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+    return `${(mb / 1024).toFixed(2)} GB`;
+  }
 
   readonly activeThread = computed<ChatThread | null>(() => this.threads().find((t) => t.thread === this.selected()) ?? null);
 
@@ -142,6 +200,7 @@ export class ChatView {
   constructor() {
     if (isPlatformBrowser(this.platformId)) {
       void this.chat.loadThreads();
+      void this.chat.loadUsage();
       void this.open(this.selected());
       const listTimer = setInterval(() => void this.chat.loadThreads(), 10_000);
       const openTimer = setInterval(() => void this.refreshOpen(), 4_000);
@@ -198,6 +257,50 @@ export class ChatView {
     if (ke.key === 'Enter' && !ke.shiftKey) {
       e.preventDefault();
       void this.send();
+    }
+  }
+
+  /** Wybrano plik: rozpoznaj rodzaj, skompresuj zdjęcie i wyślij jako załącznik. */
+  async onFile(e: Event): Promise<void> {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = ''; // pozwól wybrać ten sam plik ponownie
+    if (!file || this.uploading()) return;
+    const kind: ChatMediaKind | null = file.type.startsWith('image/')
+      ? 'image'
+      : file.type.startsWith('audio/')
+        ? 'audio'
+        : file.type.startsWith('video/')
+          ? 'video'
+          : null;
+    if (!kind) {
+      this.uploadError.set('Nieobsługiwany typ pliku — wyślij zdjęcie, audio albo wideo.');
+      return;
+    }
+    this.uploadError.set('');
+    this.uploading.set(true);
+    const thread = this.selected();
+    try {
+      let blob: Blob = file;
+      let name = file.name;
+      let mime = file.type || 'application/octet-stream';
+      if (kind === 'image') {
+        const c = await compressImage(file);
+        blob = c.blob;
+        name = c.name;
+        mime = c.mime;
+      }
+      const msg = await this.chat.upload(thread, kind, blob, name, mime);
+      if (msg && this.selected() === thread) {
+        this.messages.update((m) => [...m, msg]);
+        this.scrollSoon();
+        void this.chat.loadThreads();
+      }
+    } catch (err) {
+      const he = err as HttpErrorResponse;
+      this.uploadError.set((he?.error?.error as string) || 'Nie udało się wysłać pliku.');
+    } finally {
+      this.uploading.set(false);
     }
   }
 

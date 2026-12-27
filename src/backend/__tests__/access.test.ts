@@ -70,6 +70,9 @@ describe('dostęp do pomieszczeń — reguły', () => {
     expect(ok('GET', '/api/chat/messages')).toBe(true);
     expect(ok('POST', '/api/chat/send')).toBe(true);
     expect(ok('POST', '/api/chat/read')).toBe(true);
+    expect(ok('GET', '/api/chat/usage')).toBe(true);
+    expect(ok('POST', '/api/chat/upload')).toBe(true);
+    expect(ok('GET', '/api/chat/media/42')).toBe(true);
     // Głos: polecenia dozwolone (zakres pomieszczeń/sekcji pilnuje VoiceService), konfiguracja nie
     expect(ok('GET', '/api/voice')).toBe(true);
     expect(ok('POST', '/api/voice/warmup')).toBe(true);

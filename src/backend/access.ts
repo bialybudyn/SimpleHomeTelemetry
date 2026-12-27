@@ -39,6 +39,9 @@ const RULES: Rule[] = [
   { method: 'GET', path: re('/api/chat/messages') },
   { method: 'POST', path: re('/api/chat/send') },
   { method: 'POST', path: re('/api/chat/read') },
+  { method: 'GET', path: re('/api/chat/usage') },
+  { method: 'POST', path: re('/api/chat/upload') },
+  { method: 'GET', path: re(`/api/chat/media/${ID}`) },
   // Sterowanie głosem: polecenia działają tylko na pomieszczenia/sekcje, do których konto ma dostęp
   // (filtr w VoiceService). Edycja pomieszczeń i konfiguracja nasłuchu kamer zostają adminowi.
   { method: 'GET', path: re('/api/voice') },

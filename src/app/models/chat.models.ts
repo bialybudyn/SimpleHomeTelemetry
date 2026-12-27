@@ -2,6 +2,18 @@
 
 export const GROUP_THREAD = 'group';
 
+export type ChatMediaKind = 'image' | 'audio' | 'video';
+
+/** Załącznik wiadomości (zdjęcie/audio/wideo). Treść pliku pobierana z /api/chat/media/:id. */
+export interface ChatMedia {
+  id: number;
+  kind: ChatMediaKind;
+  mime: string;
+  name: string;
+  /** Rozmiar w bajtach (po kompresji dla zdjęć). */
+  size: number;
+}
+
 export interface ChatMessage {
   id: number;
   thread: string;
@@ -13,6 +25,8 @@ export interface ChatMessage {
   ts: number;
   /** Czy to wiadomość pytającego konta. */
   mine: boolean;
+  /** Załącznik (jeden na wiadomość) albo null. */
+  media?: ChatMedia | null;
 }
 
 export interface ChatThread {
