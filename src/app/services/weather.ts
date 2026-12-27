@@ -9,6 +9,7 @@ import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { Telemetry } from './telemetry';
+import { Auth } from './auth';
 import { isExtremeWarning } from '../models/weather-alerts.models';
 import { Device } from '../models/telemetry.models';
 
@@ -157,6 +158,7 @@ export class Weather {
   private readonly http = inject(HttpClient);
   private readonly platformId = inject(PLATFORM_ID);
   private readonly telemetry = inject(Telemetry);
+  private readonly auth = inject(Auth);
 
   // Lista województw
   readonly voivodeships = [
@@ -363,8 +365,10 @@ export class Weather {
     return to ? `do ${to}` : `od ${from}`;
   }
 
-  // Wybrany czujnik domowy do porównania
-  readonly comparisonSensorIeee = signal<string | null>(this.loadStored<string | null>('imgw_comparison_sensor', null));
+  // GLOBALNY czujnik domowy do porównania — wybiera admin, wszyscy czytają z serwera (loadComparison)
+  readonly comparisonSensorIeee = signal<string | null>(null);
+  /** Czy bieżące konto może zmieniać globalny czujnik porównawczy (tylko admin). */
+  readonly canEditComparison = computed(() => this.auth.isAdmin());
 
   // Obliczona wybrana lokalizacja
   readonly selectedLocation = computed<WeatherLocation | null>(() => {
@@ -443,7 +447,7 @@ export class Weather {
 
   // Aktualnie wybrany czujnik domowy
   /** Ręczne „czujnik na zewnątrz / w domu” dla czujników (null = rozpoznanie po nazwie i pomieszczeniu). */
-  readonly sensorPlacement = signal<Record<string, 'outdoor' | 'indoor'>>(this.parsePlacement(this.loadStored<string | null>('imgw_sensor_placement', null)));
+  readonly sensorPlacement = signal<Record<string, 'outdoor' | 'indoor'>>({});
 
   /** Czy wybrany czujnik wisi na zewnątrz („Czujnik Zew”, „Taras”, „Ogród”…) albo tak go oznaczono. */
   readonly sensorOutdoor = computed(() => {
@@ -456,9 +460,9 @@ export class Weather {
 
   setSensorOutdoor(outdoor: boolean): void {
     const s = this.selectedSensor();
-    if (!s) return;
+    if (!s || !this.canEditComparison()) return;
     this.sensorPlacement.update((m) => ({ ...m, [s.ieee_address]: outdoor ? 'outdoor' : 'indoor' }));
-    this.saveStored('imgw_sensor_placement', JSON.stringify(this.sensorPlacement()));
+    this.persistComparison();
   }
 
   private parsePlacement(raw: string | null): Record<string, 'outdoor' | 'indoor'> {
@@ -589,18 +593,19 @@ export class Weather {
   constructor() {
     if (isPlatformBrowser(this.platformId)) {
       this.loadSavedFavorites();
+      this.loadComparison();
       this.loadLocations();
       this.loadSynopStations();
       this.loadWarnings();
       this.loadHydroStations();
       this.loadMeteoStations();
 
-      // Automatyczny wybór pierwszego sensora temperatury do porównania (o ile nic nie zapamiętano)
+      // Auto-wybór pierwszego czujnika TYLKO gdy admin nie ustawił globalnie (i tylko admin to zapisze)
       setTimeout(() => {
         const sensors = this.temperatureSensors();
-        if (sensors.length > 0 && !this.comparisonSensorIeee()) {
+        if (sensors.length > 0 && !this.comparisonSensorIeee() && this.canEditComparison()) {
           this.comparisonSensorIeee.set(sensors[0].ieee_address);
-          this.saveStored('imgw_comparison_sensor', sensors[0].ieee_address);
+          this.persistComparison();
         }
         this.loadSensorHistory();
       }, 1500);
@@ -844,9 +849,30 @@ export class Weather {
   }
 
   setComparisonSensor(ieee: string): void {
+    if (!this.canEditComparison()) return;
     this.comparisonSensorIeee.set(ieee);
-    this.saveStored('imgw_comparison_sensor', ieee);
+    this.persistComparison();
     this.loadSensorHistory();
+  }
+
+  /** Wczytanie GLOBALNEGO czujnika porównawczego (ustawionego przez admina) — wspólne dla kont. */
+  private loadComparison(): void {
+    this.http.get<{ sensorIeee: string | null; placement: Record<string, 'outdoor' | 'indoor'> }>('/api/weather/comparison').subscribe({
+      next: (c) => {
+        if (c && typeof c === 'object') {
+          this.sensorPlacement.set(this.parsePlacement(c.placement ? JSON.stringify(c.placement) : null));
+          if (c.sensorIeee) this.comparisonSensorIeee.set(c.sensorIeee);
+        }
+        this.loadSensorHistory();
+      },
+      error: () => {},
+    });
+  }
+
+  /** Zapis globalnego czujnika na serwer (tylko admin; serwer i tak odrzuci inne konta). */
+  private persistComparison(): void {
+    if (!this.canEditComparison()) return;
+    this.http.post('/api/weather/comparison', { sensorIeee: this.comparisonSensorIeee(), placement: this.sensorPlacement() }).subscribe({ error: () => {} });
   }
 
   /** Pobiera realną historię temperatury wybranego czujnika (24 h) — tylko zarejestrowane pomiary. */

@@ -10,6 +10,8 @@ import {
   getImgwSynopStations,
   getImgwWarnings,
   setImgwFavoriteStations,
+  getWeatherComparison,
+  setWeatherComparison,
   addCustomPlace,
   removeCustomPlace,
   type WeatherLocation,
@@ -306,6 +308,21 @@ export function weatherRouter(): Router {
 
   r.post('/api/weather/favorites', (req, res) => {
     res.json({ favorites: setImgwFavoriteStations(Array.isArray(req.body?.favorites) ? req.body.favorites : []) });
+  });
+
+  // GLOBALNY czujnik porównawczy panelu IMGW (Pulpit): odczyt dla wszystkich, zapis tylko admin.
+  r.get('/api/weather/comparison', (_req, res) => {
+    res.json(getWeatherComparison());
+  });
+  r.post('/api/weather/comparison', (req, res) => {
+    if ((req.account?.role ?? 'admin') !== 'admin') {
+      return void res.status(403).json({ detail: 'Czujnik porównawczy ustawia tylko administrator.' });
+    }
+    const body = (req.body ?? {}) as { sensorIeee?: unknown; placement?: unknown };
+    res.json(setWeatherComparison({
+      sensorIeee: typeof body.sensorIeee === 'string' ? body.sensorIeee : body.sensorIeee === null ? null : undefined,
+      placement: body.placement && typeof body.placement === 'object' ? (body.placement as Record<string, 'outdoor' | 'indoor'>) : undefined,
+    }));
   });
 
   return r;

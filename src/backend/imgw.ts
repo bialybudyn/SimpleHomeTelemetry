@@ -479,6 +479,17 @@ let warningsLastFetch = 0;
 
 const stationHistoryStore = new Map<string, ImgwHourlyPoint[]>();
 let favoriteStationIds: string[] = ['12375', '12566', '12424', '12330', '12155', 'city_radom'];
+
+/**
+ * GLOBALNY czujnik porównawczy (panel IMGW na Pulpicie): który czujnik domowy pokazujemy jako
+ * „na zewnątrz / w domu”. Ustawia admin, a wszystkie konta czytają tę samą wartość (wcześniej było
+ * to per-przeglądarka w localStorage). `placement`: ręczne nadpisanie zew./wew. per czujnik.
+ */
+export interface WeatherComparison {
+  sensorIeee: string | null;
+  placement: Record<string, 'outdoor' | 'indoor'>;
+}
+let comparisonConfig: WeatherComparison = { sensorIeee: null, placement: {} };
 let customPlaces: CustomPlace[] = [];
 
 function haversineKm(aLat: number, aLon: number, bLat: number, bLon: number): number {
@@ -544,6 +555,14 @@ function loadCacheFromDisk() {
       if (Array.isArray(data.favorites)) {
         favoriteStationIds = data.favorites;
       }
+      if (data.comparison && typeof data.comparison === 'object') {
+        const c = data.comparison as Partial<WeatherComparison>;
+        const placement: Record<string, 'outdoor' | 'indoor'> = {};
+        if (c.placement && typeof c.placement === 'object') {
+          for (const [k, v] of Object.entries(c.placement)) if (v === 'outdoor' || v === 'indoor') placement[k] = v;
+        }
+        comparisonConfig = { sensorIeee: typeof c.sensorIeee === 'string' ? c.sensorIeee : null, placement };
+      }
       if (Array.isArray(data.places)) {
         customPlaces = (data.places as CustomPlace[]).filter(
           (p) => p && typeof p.id === 'string' && typeof p.name === 'string' && Number.isFinite(p.lat) && Number.isFinite(p.lon),
@@ -571,6 +590,7 @@ function saveCacheToDisk() {
     }
     const payload = {
       favorites: favoriteStationIds,
+      comparison: comparisonConfig,
       places: customPlaces,
       history: historyObj,
       saved_at: new Date().toISOString(),
@@ -1139,6 +1159,22 @@ export function setImgwFavoriteStations(ids: string[]): string[] {
     saveCacheToDisk();
   }
   return favoriteStationIds;
+}
+
+export function getWeatherComparison(): WeatherComparison {
+  return comparisonConfig;
+}
+
+/** Zapis globalnego czujnika porównawczego (tylko admin — egzekwowane w trasie). */
+export function setWeatherComparison(next: Partial<WeatherComparison>): WeatherComparison {
+  if (typeof next.sensorIeee === 'string' || next.sensorIeee === null) comparisonConfig.sensorIeee = next.sensorIeee ?? null;
+  if (next.placement && typeof next.placement === 'object') {
+    const clean: Record<string, 'outdoor' | 'indoor'> = {};
+    for (const [k, v] of Object.entries(next.placement)) if (v === 'outdoor' || v === 'indoor') clean[k] = v;
+    comparisonConfig.placement = clean;
+  }
+  saveCacheToDisk();
+  return comparisonConfig;
 }
 
 /** Wczytanie cache z dysku i pierwsze pobranie danych (wywoływane przy starcie serwera). */
