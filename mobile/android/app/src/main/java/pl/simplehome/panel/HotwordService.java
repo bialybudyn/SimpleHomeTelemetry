@@ -54,6 +54,8 @@ public class HotwordService extends Service {
 
     private volatile boolean running = false;
     private volatile boolean wsOpen = false;
+    /** Do tego czasu (ms) traktuj „odtwarzanie" jako WŁASNE (beep/TTS) i nie wstrzymuj nasłuchu. */
+    private volatile long ownAudioUntil = 0;
     private Thread worker;
     private AudioRecord recorder;
     private WebSocket ws;
@@ -157,33 +159,37 @@ public class HotwordService extends Service {
         try { sock.close(1000, null); } catch (Exception ignored) {}
     }
 
-    /** Nagrywa z mikrofonu i wysyła surowy PCM s16le 16 kHz mono, dopóki gniazdo jest otwarte. */
+    /**
+     * Streamuje mikrofon (PCM s16le 16 kHz mono) do panelu, ale USTĘPUJE MUZYCE: gdy na telefonie
+     * coś gra (np. muzyka przez Bluetooth), zwalnia mikrofon, żeby akcesorium BT zostało w trybie
+     * muzycznym (A2DP) i dźwięk szedł na nie, nie na głośnik telefonu. Po zakończeniu odtwarzania
+     * nasłuch wraca sam. Własne dźwięki apki (beep/odpowiedź TTS) są pomijane (patrz ownAudioUntil).
+     */
     private void streamMic(WebSocket sock) {
-        int min = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-        if (min <= 0) min = SAMPLE_RATE;
-        int bufSize = Math.max(min, SAMPLE_RATE); // ~0,5 s zapasu
-        AudioRecord rec;
-        try {
-            rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
-        } catch (Exception e) {
-            updateNotification("Nie mogę otworzyć mikrofonu: " + e.getMessage());
-            return;
-        }
-        if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
-            rec.release();
-            updateNotification("Mikrofon jest niedostępny (zajęty przez inną aplikację?).");
-            return;
-        }
-        this.recorder = rec;
-        // Przypnij wejście do WBUDOWANEGO mikrofonu telefonu — bez tego Android przy podłączonym
-        // akcesorium Bluetooth z mikrofonem przełącza je z profilu muzycznego (A2DP) na telefoniczny
-        // (SCO, mono), przez co muzyka na słuchawkach/głośniku BT milknie w trakcie nasłuchu „hej dom”.
-        pinToBuiltInMic(rec);
+        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         byte[] buf = new byte[3200]; // 100 ms
+        boolean pausedForMusic = false;
         try {
-            rec.startRecording();
             while (running && wsOpen) {
+                boolean music = am != null && am.isMusicActive() && System.currentTimeMillis() > ownAudioUntil;
+                if (music) {
+                    releaseRecorder(); // zwolnij wejście → BT wraca do A2DP, muzyka gra na akcesorium
+                    if (!pausedForMusic) {
+                        pausedForMusic = true;
+                        updateNotification("Wstrzymano na czas odtwarzania (nie przeszkadzam muzyce).");
+                    }
+                    try { Thread.sleep(800); } catch (InterruptedException e) { break; }
+                    continue;
+                }
+                if (recorder == null) {
+                    if (!openRecorder()) return; // nie udało się otworzyć mikrofonu
+                    if (pausedForMusic) {
+                        pausedForMusic = false;
+                        updateNotification("Słucham — powiedz „hej dom”.");
+                    }
+                }
+                AudioRecord rec = recorder;
+                if (rec == null) break;
                 int n = rec.read(buf, 0, buf.length);
                 if (n > 0) {
                     if (!sock.send(ByteString.of(buf, 0, n))) break; // bufor wyjściowy pełny / zamknięte
@@ -194,10 +200,49 @@ public class HotwordService extends Service {
         } catch (Exception e) {
             Log.w(TAG, "mic: " + e.getMessage());
         } finally {
-            try { rec.stop(); } catch (Exception ignored) {}
-            rec.release();
-            this.recorder = null;
+            releaseRecorder();
         }
+    }
+
+    /** Otwiera i uruchamia AudioRecord (przypięty do wbudowanego mikrofonu). false = błąd. */
+    private boolean openRecorder() {
+        int min = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+        if (min <= 0) min = SAMPLE_RATE;
+        int bufSize = Math.max(min, SAMPLE_RATE); // ~0,5 s zapasu
+        AudioRecord rec;
+        try {
+            rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+        } catch (Exception e) {
+            updateNotification("Nie mogę otworzyć mikrofonu: " + e.getMessage());
+            return false;
+        }
+        if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
+            rec.release();
+            updateNotification("Mikrofon jest niedostępny (zajęty przez inną aplikację?).");
+            return false;
+        }
+        // Przypnij wejście do WBUDOWANEGO mikrofonu telefonu — bez tego Android przy podłączonym
+        // akcesorium Bluetooth z mikrofonem przełącza je na profil telefoniczny (SCO, mono).
+        pinToBuiltInMic(rec);
+        try {
+            rec.startRecording();
+        } catch (Exception e) {
+            rec.release();
+            updateNotification("Nie mogę uruchomić nagrywania: " + e.getMessage());
+            return false;
+        }
+        this.recorder = rec;
+        return true;
+    }
+
+    /** Zatrzymuje i zwalnia mikrofon (jeśli otwarty). */
+    private void releaseRecorder() {
+        AudioRecord rec = this.recorder;
+        this.recorder = null;
+        if (rec == null) return;
+        try { rec.stop(); } catch (Exception ignored) {}
+        try { rec.release(); } catch (Exception ignored) {}
     }
 
     private void handleMessage(String text) {
@@ -231,6 +276,7 @@ public class HotwordService extends Service {
     }
 
     private void beep() {
+        ownAudioUntil = System.currentTimeMillis() + 700; // nie wstrzymuj nasłuchu z powodu własnego beepa
         try {
             final ToneGenerator tg = new ToneGenerator(AudioManager.STREAM_MUSIC, 90);
             tg.startTone(ToneGenerator.TONE_PROP_BEEP, 150);
@@ -251,6 +297,8 @@ public class HotwordService extends Service {
             mp.setOnErrorListener((p, what, extra) -> { try { p.release(); } catch (Exception ignored) {} if (player == p) player = null; return true; });
             mp.setDataSource(f.getAbsolutePath());
             mp.prepare();
+            // Pomiń własną odpowiedź TTS przy decyzji „czy gra muzyka" (plus zapas na dokończenie).
+            ownAudioUntil = System.currentTimeMillis() + Math.max(1000, mp.getDuration()) + 600;
             mp.start();
         } catch (Exception e) {
             Log.w(TAG, "audio: " + e.getMessage());

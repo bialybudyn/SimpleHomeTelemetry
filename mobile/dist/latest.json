@@ -1,1 +1,1 @@
-{"versionCode":18,"versionName":"0.9.2","notes":"Nasłuch „hej dom” nie przejmuje już akcesoriów Bluetooth — muzyka na słuchawkach/głośniku BT gra dalej (mikrofon przypięty do wbudowanego)."}
+{"versionCode":19,"versionName":"0.9.3","notes":"Nasłuch „hej dom” ustępuje muzyce: gdy coś gra (np. przez Bluetooth), apka zwalnia mikrofon i dźwięk zostaje na akcesorium BT; nasłuch wraca po zakończeniu."}
