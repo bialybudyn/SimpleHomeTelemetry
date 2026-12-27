@@ -8,12 +8,13 @@ import { filterEvent, restrictedAllows } from '../access';
 import { canUse, deviceAllowed, normalizeAccess, type AccountAccess } from '../../app/models/access.models';
 
 const KIDS: AccountAccess = { rooms: ['Pokój Oli'], sections: ['weather'] };
-const devices: Record<string, { room: string | null }> = {
+const devices: Record<string, { room: string | null; category?: string }> = {
   lampa: { room: 'pokój oli' },
   salon: { room: 'Salon' },
   bezpokoju: { room: null },
+  glowica: { room: 'pokój oli', category: 'climate' },
 };
-const lookup = (id: string) => devices[id];
+const lookup = (id: string) => devices[id] as { room: string | null; category?: 'climate' } | undefined;
 
 describe('dostęp do pomieszczeń — reguły', () => {
   it('normalizuje dane z formularza', () => {
@@ -38,6 +39,9 @@ describe('dostęp do pomieszczeń — reguły', () => {
     expect(ok('POST', '/api/devices/salon/set')).toBe(false);
     expect(ok('POST', '/api/devices/bezpokoju/set')).toBe(false);
     expect(ok('POST', '/api/devices/nieznane/set')).toBe(false);
+    // Głowice/termostaty (kategoria climate) — ukryte i niesterowalne dla nie-admina, nawet w swoim pokoju
+    expect(ok('GET', '/api/devices/glowica')).toBe(false);
+    expect(ok('POST', '/api/devices/glowica/set')).toBe(false);
     expect(ok('GET', '/api/devices/salon/history')).toBe(false);
     expect(ok('POST', '/api/devices/lampa/rename')).toBe(false);
     expect(ok('POST', '/api/devices/lampa/configure')).toBe(false);
@@ -51,6 +55,12 @@ describe('dostęp do pomieszczeń — reguły', () => {
     expect(ok('GET', '/api/cctv')).toBe(false);
     expect(ok('GET', '/api/cctv', { rooms: [], sections: ['cctv'] })).toBe(true);
     expect(ok('PUT', '/api/cctv/cameras/x', { rooms: [], sections: ['cctv'] })).toBe(false);
+    // Ogrzewanie: nie-admin tylko PODGLĄDA (GET), nie może zmieniać nastawy pieca (control)
+    const heat: AccountAccess = { rooms: [], sections: ['heating'] };
+    expect(ok('GET', '/api/heating', heat)).toBe(true);
+    expect(ok('GET', '/api/heating/piec1/stats', heat)).toBe(true);
+    expect(ok('POST', '/api/heating/piec1/control', heat)).toBe(false);
+    expect(ok('POST', '/api/heating/piec1/control')).toBe(false);
     expect(ok('POST', '/api/alarm/arm')).toBe(false);
     expect(ok('POST', '/api/alarm/arm', { rooms: [], sections: ['alarm'] })).toBe(true);
     expect(ok('PUT', '/api/alarm/config', { rooms: [], sections: ['alarm'] })).toBe(false);

@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import type { Backend } from '../context';
 import { newHeatingController, type HeatingController } from '../../app/models/heating.models';
@@ -36,6 +36,16 @@ export function heatingRouter(b: Backend): Router {
   const heating = b.heating;
   const links = b.switchLinks;
 
+  // Nastawę pieca (tworzenie, konfiguracja, sterowanie, źródło czujnika) zmienia TYLKO admin.
+  // Pozostałe konta mają podgląd (GET) — nastawę wybiera admin i propaguje się na wszystkich.
+  const requireAdmin = (req: Request, res: Response): boolean => {
+    if ((req.account?.role ?? 'admin') !== 'admin') {
+      res.status(403).json({ success: false, message: 'Ustawienia ogrzewania może zmieniać tylko administrator.' });
+      return false;
+    }
+    return true;
+  };
+
   // --- Piec ---
   r.get('/api/heating', (_req, res) => {
     res.json({ controllers: heating.list(), statuses: heating.statuses(), fireplace: heating.fireplace() });
@@ -67,6 +77,7 @@ export function heatingRouter(b: Backend): Router {
   });
 
   r.post('/api/heating', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
     const v = sanitizeController(req.body, newHeatingController());
     if (!v.ok) return void res.status(400).json({ success: false, message: v.error });
     if (heating.list().some((c) => c.boilerId === v.value.boilerId)) {
@@ -78,6 +89,7 @@ export function heatingRouter(b: Backend): Router {
   });
 
   r.put('/api/heating/:id', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
     const id = String(req.params['id'] ?? '');
     const cur = heating.get(id);
     if (!cur) return void res.status(404).json({ success: false, message: 'Nie znaleziono.' });
@@ -91,12 +103,14 @@ export function heatingRouter(b: Backend): Router {
   });
 
   r.delete('/api/heating/:id', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
     const ok = await heating.remove(String(req.params['id'] ?? ''));
     res.status(ok ? 200 : 404).json({ success: ok });
   });
 
   /** Szybkie sterowanie z okienka: tryb, boost, urlop. */
   r.post('/api/heating/:id/control', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
     const id = String(req.params['id'] ?? '');
     const c = heating.get(id);
     if (!c) return void res.status(404).json({ success: false, message: 'Nie znaleziono.' });

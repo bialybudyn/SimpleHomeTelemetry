@@ -55,10 +55,10 @@ const RULES: Rule[] = [
   // Alarm: uzbrajanie, rozbrajanie, wyciszenie (bez ustawień i PIN-u)
   { method: 'GET', path: re('/api/alarm/(status|arm)'), section: 'alarm' },
   { method: 'POST', path: re('/api/alarm/(arm|silence)'), section: 'alarm' },
-  // Ogrzewanie: odczyt i sterowanie, bez konfiguracji pieca
+  // Ogrzewanie: tylko ODCZYT (podgląd nastawy/pieca). Zmiana (control, konfiguracja, głowice)
+  // wyłącznie dla admina — nastawę wybiera admin, pozostali ją tylko widzą.
   { method: 'GET', path: re('/api/heating'), section: 'heating' },
   { method: 'GET', path: re(`/api/heating/${ID}/(stats|target-history)`), section: 'heating' },
-  { method: 'POST', path: re(`/api/heating/${ID}/control`), section: 'heating' },
   { method: 'GET', path: re('/api/heating/fireplace'), section: 'heating' },
   { method: 'GET', path: re('/api/home-temperature'), section: 'heating' },
   // Energia (falownik): tylko odczyt
@@ -71,6 +71,20 @@ const RULES: Rule[] = [
 ];
 
 /**
+ * Czy konto ograniczone widzi/steruje urządzeniem: musi być z przypisanego pomieszczenia
+ * ORAZ nie być głowicą/termostatem (kategoria 'climate') — te są wyłącznie dla admina
+ * (ustawianie i podgląd termostatów schowane przed kontami nieadministracyjnymi).
+ * Pełny dostęp (admin, access = null) widzi wszystko.
+ */
+export function restrictedSeesDevice(
+  access: AccountAccess | null | undefined,
+  d: Pick<Device, 'room' | 'category'> | null | undefined,
+): boolean {
+  if (!access) return true;
+  return deviceAllowed(access, d) && d?.category !== 'climate';
+}
+
+/**
  * Czy konto ograniczone może wykonać to zapytanie. `deviceRoom` zwraca urządzenie po identyfikatorze
  * (pomieszczenie bierzemy zawsze aktualne — przeniesienie urządzenia od razu zmienia dostęp).
  */
@@ -78,7 +92,7 @@ export function restrictedAllows(
   access: AccountAccess,
   method: string,
   path: string,
-  device: (id: string) => Pick<Device, 'room'> | null | undefined,
+  device: (id: string) => Pick<Device, 'room' | 'category'> | null | undefined,
 ): boolean {
   const m = method === 'HEAD' ? 'GET' : method;
   for (const r of RULES) {
@@ -93,7 +107,7 @@ export function restrictedAllows(
       } catch {
         return false;
       }
-      if (!deviceAllowed(access, device(id))) return false;
+      if (!restrictedSeesDevice(access, device(id))) return false;
     }
     return true;
   }
@@ -107,9 +121,9 @@ export function restrictedAllows(
 export function filterEvent(
   access: AccountAccess,
   event: Record<string, unknown>,
-  device: (id: string) => Pick<Device, 'room'> | null | undefined,
+  device: (id: string) => Pick<Device, 'room' | 'category'> | null | undefined,
 ): Record<string, unknown> | null {
-  const byId = (id: unknown) => typeof id === 'string' && deviceAllowed(access, device(id));
+  const byId = (id: unknown) => typeof id === 'string' && restrictedSeesDevice(access, device(id));
   switch (event['type']) {
     case 'system_hello':
     case 'pong':
@@ -126,12 +140,12 @@ export function filterEvent(
     case 'device_renamed':
       return byId(event['ieee_address']) || byId(event['device_ieee']) ? event : null;
     case 'device_updated': {
-      const d = event['device'] as Pick<Device, 'room'> | undefined;
-      return deviceAllowed(access, d) ? event : null;
+      const d = event['device'] as Pick<Device, 'room' | 'category'> | undefined;
+      return restrictedSeesDevice(access, d) ? event : null;
     }
     case 'devices_updated': {
-      const list = Array.isArray(event['devices']) ? (event['devices'] as Pick<Device, 'room'>[]) : [];
-      return { ...event, devices: list.filter((d) => deviceAllowed(access, d)) };
+      const list = Array.isArray(event['devices']) ? (event['devices'] as Pick<Device, 'room' | 'category'>[]) : [];
+      return { ...event, devices: list.filter((d) => restrictedSeesDevice(access, d)) };
     }
     case 'arm_state':
     case 'alarm_status':

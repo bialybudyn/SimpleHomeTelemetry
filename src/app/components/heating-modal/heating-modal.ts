@@ -21,6 +21,7 @@ import { HeatingWizard } from './heating-wizard';
 import { firstValueFrom } from 'rxjs';
 import { Chart, registerables } from 'chart.js';
 import { Telemetry } from '../../services/telemetry';
+import { Auth } from '../../services/auth';
 import { ConfirmDialog } from '../../services/confirm-dialog';
 import type { Device, HistoryResponse } from '../../models/telemetry.models';
 import {
@@ -83,8 +84,8 @@ export function tempColor(t: number): string {
           <button (click)="closed.emit()" class="text-slate-400 hover:text-white cursor-pointer" aria-label="Zamknij"><mat-icon>close</mat-icon></button>
         </div>
 
-        <!-- Zakładki -->
-        <div class="flex gap-1 px-5 pt-3" [class.hidden]="wizard()">
+        <!-- Zakładki (edycja/konfiguracja tylko dla admina; nie-admin zostaje na podglądzie sterowania) -->
+        <div class="flex gap-1 px-5 pt-3" [class.hidden]="wizard() || !isAdmin()">
           @for (t of tabs; track t.id) {
             <button
               (click)="tab.set(t.id)"
@@ -106,6 +107,13 @@ export function tempColor(t: number): string {
             <app-heating-wizard [start]="draft()" [saving]="saving()" (done)="wizardDone($event)" (cancel)="wizardCancel()" />
           } @else {
           <app-fireplace-panel (changed)="changed.emit()" />
+
+          @if (!isAdmin()) {
+            <div class="mx-5 mt-2 p-2.5 rounded-xl bg-slate-800/60 border border-slate-700 text-xs text-slate-300 flex items-center gap-2">
+              <mat-icon class="text-sm !w-4 !h-4 text-slate-400">lock</mat-icon>
+              <span>Tylko podgląd — nastawę pieca ustawia administrator.</span>
+            </div>
+          }
 
           @switch (tab()) {
             <!-- ================= STEROWANIE ================= -->
@@ -141,15 +149,18 @@ export function tempColor(t: number): string {
                       <mat-icon class="text-sm !w-4 !h-4 text-amber-400 shrink-0">device_thermostat</mat-icon>
                       <span>Piec grzeje, bo <b>głowica woła o ciepło</b>, choć średnia<span class="font-mono"> {{ s.currentTemp !== null ? fmt(s.currentTemp) + '°' : '—' }}</span> już przekracza cel<span class="font-mono"> {{ s.targetTemp !== null ? fmt(s.targetTemp) + '°' : '—' }}</span>. To nie awaria — tak działa źródło „{{ demandLabel(draft().demandSource) }}”.</span>
                     </div>
+                    @if (isAdmin()) {
                     <div class="flex flex-wrap items-center gap-1.5">
                       <span class="text-amber-200/80">Grzej według:</span>
                       <button (click)="control({ demandSource: 'sensors' })" class="btn-mini" [class.!bg-orange-600]="draft().demandSource === 'sensors'">tylko czujników</button>
                       <button (click)="control({ demandSource: 'both' })" class="btn-mini" [class.!bg-orange-600]="draft().demandSource === 'both'">czujników lub głowic</button>
                       <button (click)="tab.set('settings')" class="ml-auto text-amber-300 hover:text-amber-200 cursor-pointer flex items-center gap-0.5">więcej<mat-icon class="text-sm !w-4 !h-4">chevron_right</mat-icon></button>
                     </div>
+                    }
                   </div>
                 }
 
+                @if (isAdmin()) {
                 <!-- Tryby -->
                 <div class="space-y-2">
                   <div class="lbl">Tryb</div>
@@ -196,6 +207,7 @@ export function tempColor(t: number): string {
                     }
                   </div>
                 </div>
+                }
 
                 <!-- Szczegóły -->
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
@@ -520,7 +532,7 @@ export function tempColor(t: number): string {
           }
         </div>
 
-        <div class="px-5 py-4 border-t border-slate-800 flex items-center gap-2" [class.hidden]="wizard()">
+        <div class="px-5 py-4 border-t border-slate-800 flex items-center gap-2" [class.hidden]="wizard() || !isAdmin()">
           @if (draft().id) {
             <button (click)="remove()" class="px-3 py-2 rounded-xl text-xs bg-rose-950/60 hover:bg-rose-900 text-rose-300 cursor-pointer flex items-center gap-1"><mat-icon class="text-sm !w-4 !h-4">delete</mat-icon>Usuń</button>
             <label class="flex items-center gap-2 text-xs text-slate-300 ml-2"><input type="checkbox" [checked]="draft().enabled" (change)="patch({ enabled: chk($event) })" />Regulator włączony</label>
@@ -562,7 +574,11 @@ export class HeatingModal implements OnDestroy {
   private readonly http = inject(HttpClient);
   private readonly telemetry = inject(Telemetry);
   private readonly confirmDialog = inject(ConfirmDialog);
+  private readonly auth = inject(Auth);
   private readonly browser = isPlatformBrowser(inject(PLATFORM_ID));
+
+  /** Tylko admin zmienia nastawę pieca; pozostali mają podgląd (nastawę wybiera admin). */
+  readonly isAdmin = computed(() => this.auth.isAdmin());
 
   /** Istniejący regulator albo null (nowy). */
   readonly controller = input<HeatingController | null>(null);
@@ -812,6 +828,7 @@ export class HeatingModal implements OnDestroy {
 
   // --- zapis ---
   async save(): Promise<void> {
+    if (!this.isAdmin()) return;
     const d = this.draft();
     this.saving.set(true);
     try {
@@ -849,6 +866,7 @@ export class HeatingModal implements OnDestroy {
 
   /** Szybkie sterowanie (tryb, boost, urlop) — zapisuje od razu, bez reszty edycji. */
   async control(body: Record<string, unknown>): Promise<void> {
+    if (!this.isAdmin()) return;
     const id = this.draft().id;
     if (!id) return;
     try {
@@ -874,6 +892,7 @@ export class HeatingModal implements OnDestroy {
   }
 
   async remove(): Promise<void> {
+    if (!this.isAdmin()) return;
     const d = this.draft();
     const ok = await this.confirmDialog.ask({
       title: `Usunąć piec „${d.name}”?`,

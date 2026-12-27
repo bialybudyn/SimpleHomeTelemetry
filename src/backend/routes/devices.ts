@@ -1,6 +1,7 @@
 import { RoomError } from '../rooms';
 import { isValidIpv4 } from '../net/arp';
-import { deviceAllowed, roomAllowed } from '../../app/models/access.models';
+import { roomAllowed } from '../../app/models/access.models';
+import { restrictedSeesDevice } from '../access';
 import { Router, type Request, type Response } from 'express';
 import type { Backend } from '../context';
 import { PANEL_SETTING_KEYS } from '../registry';
@@ -9,6 +10,10 @@ import type { Device, DeviceCategory, TuyaDpSpec } from '../../app/models/teleme
 import { FEATURE_TYPES, MAX_PLAN_FEATURES, MAX_PLAN_POINTS, MAX_PLAN_ROOMS, MIN_PLAN_POINTS, type FloorPlanFeature, type FloorPlanFeatureType, type FloorPlanRoom } from '../../app/models/floorplan.models';
 
 const id = (req: Request) => String(req.params['id'] ?? '');
+
+/** Głowice/termostaty (kategoria 'climate') może oglądać i zmieniać tylko administrator. */
+const climateForbidden = (req: Request, dev?: { category?: string } | null): boolean =>
+  dev?.category === 'climate' && (req.account?.role ?? 'admin') !== 'admin';
 
 const CATEGORIES: DeviceCategory[] = ['climate', 'fan', 'plug', 'switch', 'sensor', 'smoke', 'contact', 'occupancy', 'water_leak', 'tv', 'valve'];
 
@@ -80,9 +85,13 @@ export function devicesRouter(b: Backend): Router {
   const pub = (d: Device) => b.registry.toPublic(d);
 
   r.get('/api/devices', (req, res) => {
-    // Konto ograniczone widzi tylko urządzenia z przypisanych pomieszczeń (bez usuniętych)
-    const access = req.account?.access;
-    const all = access ? b.registry.all().filter((d) => !d.is_deleted && deviceAllowed(access, d)) : b.registry.all();
+    // Admin widzi wszystko. Konta nieadministracyjne NIE widzą głowic/termostatów (kategoria
+    // 'climate', zarezerwowane dla admina); konto ograniczone dodatkowo tylko swoje pomieszczenia.
+    const acc = req.account;
+    const isAdmin = (acc?.role ?? 'admin') === 'admin';
+    const all = isAdmin
+      ? b.registry.all()
+      : b.registry.all().filter((d) => !d.is_deleted && d.category !== 'climate' && restrictedSeesDevice(acc?.access, d));
     const includeDeleted = req.query['include_deleted'] === 'true';
     const visible = all.filter((d) => includeDeleted || !d.is_deleted);
     res.json({
@@ -116,11 +125,13 @@ export function devicesRouter(b: Backend): Router {
   r.get('/api/devices/:id', (req, res) => {
     const dev = b.registry.get(id(req));
     if (!dev) return void res.status(404).json({ detail: 'Nie znaleziono urządzenia.' });
+    if (climateForbidden(req, dev)) return void res.status(403).json({ detail: 'Termostaty/głowice są dostępne tylko dla administratora.' });
     res.json(pub(dev));
   });
 
   r.get('/api/devices/:id/history', (req, res) => {
     const dev = b.registry.get(id(req));
+    if (climateForbidden(req, dev)) return void res.status(403).json({ detail: 'Termostaty/głowice są dostępne tylko dla administratora.' });
     const range = typeof req.query['range'] === 'string' ? req.query['range'] : '24h';
     const eventSensor = dev?.category === 'contact' || dev?.category === 'occupancy' || dev?.category === 'water_leak';
     const { points, stats } = b.history.query(id(req), range, Boolean(eventSensor));
@@ -129,6 +140,7 @@ export function devicesRouter(b: Backend): Router {
 
   /** Zużycie energii dzień po dniu (z licznika urządzenia). */
   r.get('/api/devices/:id/daily-energy', (req, res) => {
+    if (climateForbidden(req, b.registry.get(id(req)))) return void res.status(403).json({ detail: 'Termostaty/głowice są dostępne tylko dla administratora.' });
     const days = Math.max(1, Math.min(366, Math.round(Number(req.query['days']) || 30)));
     res.json({ device_ieee: id(req), days: b.history.dailyEnergy(id(req), days) });
   });
@@ -209,6 +221,7 @@ export function devicesRouter(b: Backend): Router {
   r.post('/api/devices/:id/set', async (req, res) => {
     const dev = b.registry.get(id(req));
     if (!dev) return void res.status(404).json({ status: 'error', detail: 'Nie znaleziono urządzenia.' });
+    if (climateForbidden(req, dev)) return void res.status(403).json({ status: 'error', detail: 'Termostaty/głowice może ustawiać tylko administrator.' });
     const command = (req.body ?? {}) as Record<string, unknown>;
 
     // Ustawienia alarmów należą do panelu — zapisujemy je lokalnie
