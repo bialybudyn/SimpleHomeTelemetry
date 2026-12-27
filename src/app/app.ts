@@ -636,6 +636,21 @@ export class App {
     return match.length > 0 ? match : groups; // wybrana grupa zniknęła -> pokaż wszystkie
   });
 
+  /** Czy wszystkie widoczne sekcje Pulpitu są zwinięte — etykieta przycisku „zwiń/rozwiń wszystko". */
+  readonly allGroupsCollapsed = computed<boolean>(() => {
+    const gs = this.visibleZigbeeGroups();
+    return gs.length > 0 && gs.every((g) => this.isGroupCollapsed(g.key));
+  });
+
+  /** Zwiń albo rozwiń WSZYSTKIE widoczne sekcje Pulpitu (pomieszczenia lub typy — zależnie od trybu). */
+  toggleAllGroups(): void {
+    const collapse = !this.allGroupsCollapsed();
+    const next = { ...this.zigbeeGroupCollapsed() };
+    for (const g of this.visibleZigbeeGroups()) next[g.key] = collapse;
+    this.zigbeeGroupCollapsed.set(next);
+    this.saveJson('z2m_zigbee_group_collapsed', next);
+  }
+
   // --- PULPIT WI-FI: Urządzenia i Kolejność Drag & Drop ---
   readonly allWifiDevices = computed(() => {
     // Telewizory mają własną sekcję pod kafelkami Wi-Fi

@@ -606,6 +606,14 @@
               </button>
             }
             }
+            @if (visibleZigbeeGroups().length > 1) {
+              <button (click)="toggleAllGroups()"
+                class="ml-auto px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer border border-slate-700 text-slate-300 hover:bg-slate-800 flex items-center gap-1 shrink-0"
+                [title]="allGroupsCollapsed() ? 'Rozwiń wszystkie sekcje' : 'Zwiń wszystkie sekcje'">
+                <mat-icon class="text-xs !w-3.5 !h-3.5">{{ allGroupsCollapsed() ? 'unfold_more' : 'unfold_less' }}</mat-icon>
+                {{ allGroupsCollapsed() ? 'Rozwiń wszystko' : 'Zwiń wszystko' }}
+              </button>
+            }
           </div>
 
           <!-- Sekcje per typ urządzenia (segregacja) z Drag & Drop wewnątrz grupy -->
