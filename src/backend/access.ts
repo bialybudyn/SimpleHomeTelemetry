@@ -34,6 +34,18 @@ const RULES: Rule[] = [
   { method: 'GET', path: re('/api/events') },
   { method: 'GET', path: re('/api/notifications') },
   { method: 'POST', path: re(`/api/notifications/${ID}/acknowledge`) },
+  // Komunikator rodzinny: wątki i wiadomości (grupa „wszyscy" + czaty 1:1) — dla każdego domownika.
+  { method: 'GET', path: re('/api/chat/threads') },
+  { method: 'GET', path: re('/api/chat/messages') },
+  { method: 'POST', path: re('/api/chat/send') },
+  { method: 'POST', path: re('/api/chat/read') },
+  // Sterowanie głosem: polecenia działają tylko na pomieszczenia/sekcje, do których konto ma dostęp
+  // (filtr w VoiceService). Edycja pomieszczeń i konfiguracja nasłuchu kamer zostają adminowi.
+  { method: 'GET', path: re('/api/voice') },
+  { method: 'POST', path: re('/api/voice/warmup') },
+  { method: 'POST', path: re('/api/voice/listen') },
+  { method: 'POST', path: re('/api/voice/command') },
+  { method: 'POST', path: re('/api/voice/log') },
   // Urządzenia z przypisanych pomieszczeń (lista filtrowana w trasie)
   { method: 'GET', path: re('/api/devices') },
   { method: 'GET', path: re('/api/rooms') },

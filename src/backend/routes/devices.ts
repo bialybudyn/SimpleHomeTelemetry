@@ -199,9 +199,13 @@ export function devicesRouter(b: Backend): Router {
     const roomList = Array.isArray(stored?.rooms) ? (stored!.rooms as unknown[]) : [];
     const featList = Array.isArray(stored?.features) ? (stored!.features as unknown[]) : [];
     const access = req.account?.access;
+    // Konto ograniczone widzi rysunek CAŁEGO domu (wszystkie pomieszczenia, okna, drzwi),
+    // ale w pomieszczeniach bez dostępu nie dostaje urządzeń do sterowania — kamer ani pieców.
+    // Urządzenia Zigbee na planie i tak filtruje /api/devices (lista po stronie przeglądarki).
     const rooms = roomList
       .map(normalizePlanRoom)
-      .filter((x): x is FloorPlanRoom => !!x && (!access || roomAllowed(access, x.room)));
+      .filter((x): x is FloorPlanRoom => !!x)
+      .map((x) => (!access || roomAllowed(access, x.room) ? x : { ...x, cameras: [], heaters: [] }));
     const features = featList.map(normalizePlanFeature).filter((x): x is FloorPlanFeature => !!x);
     res.json({ rooms, features });
   });

@@ -617,7 +617,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     isActive: (cam) => cctv.isActive(cam),
     sttAvailable: () => stt.available(),
     grammar: () => voice.grammar(),
-    handle: (text, source) => voice.handle(text, { spoken: true, source }),
+    handle: (text, source, access) => voice.handle(text, { spoken: true, source, access }),
     say: async (text, exclude) => {
       // Bez telewizora, którego dotyczyło polecenie (komunikat włączyłby go z powrotem)
       const targets = announcer.settings().targets.filter((id) => !exclude.includes(id));

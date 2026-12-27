@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline';
 import type { CameraConfig } from '../cctv/service';
 import { maskUrl } from '../cctv/service';
 import type { VoiceReply } from './service';
+import type { AccountAccess } from '../../app/models/access.models';
 import { SAMPLE_RATE, VERB_FIX_PY } from './stt';
 
 /**
@@ -344,7 +345,7 @@ export interface CameraListenerDeps {
   sttAvailable: () => boolean;
   grammar: () => Promise<string[]>;
   /** source: skąd polecenie — mikrofon kamery (słyszy każdy) albo zalogowana przeglądarka/telefon. */
-  handle: (text: string, source?: 'camera' | 'browser') => Promise<VoiceReply>;
+  handle: (text: string, source?: 'camera' | 'browser', access?: AccountAccess | null) => Promise<VoiceReply>;
   /** `exclude`: urządzenia, których dotyczyło polecenie — „wyłącz telewizor” nie może go budzić komunikatem. */
   say: (text: string, exclude: string[]) => Promise<unknown>;
   python: string;
@@ -777,7 +778,7 @@ export class CameraListener {
    * Polecenie z dowolnego źródła (kamera, przeglądarka). Ta sama wypowiedź z innego źródła
    * w ciągu kilku sekund wykonuje się raz.
    */
-  private queue(source: string, name: string, text: string, free: string, tv: boolean, done?: (r: BrowserResult) => void): void {
+  private queue(source: string, name: string, text: string, free: string, tv: boolean, done?: (r: BrowserResult) => void, access: AccountAccess | null = null): void {
     const reminder = /przypomn/.test(free);
     const heard = stripWake((reminder ? free : '') || text || free);
     if (!heard) return done?.({ heard: '', reply: 'Nie dosłyszałem polecenia po „hej dom”.', ok: false });
@@ -788,7 +789,7 @@ export class CameraListener {
     }
     this.recent.push({ at: now, camera: source, heard });
     this.busy = this.busy
-      .then(() => this.onCommand(name, heard, tv, source.startsWith('browser:') ? 'browser' : 'camera'))
+      .then(() => this.onCommand(name, heard, tv, source.startsWith('browser:') ? 'browser' : 'camera', access))
       .then((r) => done?.({ heard, reply: r.reply, ok: r.ok }))
       .catch(() => undefined);
   }
@@ -797,7 +798,7 @@ export class CameraListener {
    * Nasłuch „hej dom” z mikrofonu przeglądarki lub aplikacji: osobny proces rozpoznawania na czas
    * otwartej karty. Działa niezależnie od nasłuchu w kamerach.
    */
-  openBrowser(name: string, on: { ready(): void; wake(): void; result(r: BrowserResult): void; error(message: string): void }): BrowserListen {
+  openBrowser(name: string, access: AccountAccess | null, on: { ready(): void; wake(): void; result(r: BrowserResult): void; error(message: string): void }): BrowserListen {
     const { deps } = this.host;
     if (!deps.sttAvailable() || !existsSync(deps.modelDir)) throw new Error('Brak rozpoznawania mowy na serwerze (Vosk).');
     if (this.browsers.size >= MAX_BROWSER_LISTENERS) throw new Error(`Naraz może słuchać najwyżej ${MAX_BROWSER_LISTENERS} przeglądarek lub telefonów.`);
@@ -850,7 +851,7 @@ export class CameraListener {
         this.lastWake = this.now();
         on.wake();
       } else if (typeof msg.command === 'string') {
-        this.queue(id, name, msg.command, msg.free ?? '', false, (r) => open && on.result(r));
+        this.queue(id, name, msg.command, msg.free ?? '', false, (r) => open && on.result(r), access);
       }
     });
     return {
@@ -863,12 +864,12 @@ export class CameraListener {
     };
   }
 
-  private async onCommand(camera: string, heard: string, tv = true, source: 'camera' | 'browser' = 'camera'): Promise<VoiceReply> {
+  private async onCommand(camera: string, heard: string, tv = true, source: 'camera' | 'browser' = 'camera', access: AccountAccess | null = null): Promise<VoiceReply> {
     // Długi ciąg słów to rozmowa albo telewizor w tle, nie polecenie — nie zgadujemy, co z niego wykonać
     const words = heard.split(/\s+/).filter(Boolean).length;
     const r = words > MAX_COMMAND_WORDS && !/przypomn/.test(heard)
       ? { ok: false, reply: 'Usłyszałem za dużo słów naraz — pewnie rozmowę w tle. Powtórz samo polecenie.', intent: 'unknown' as const, devices: [] }
-      : await this.deps.handle(heard.slice(0, 300), source).catch(
+      : await this.deps.handle(heard.slice(0, 300), source, access).catch(
       (e: unknown): VoiceReply => ({ ok: false, reply: `Nie udało się: ${e instanceof Error ? e.message : String(e)}`, intent: 'unknown', devices: [] }),
     );
     this.history = [{ at: this.now(), camera, heard, reply: r.reply, ok: r.ok }, ...this.history].slice(0, HISTORY);

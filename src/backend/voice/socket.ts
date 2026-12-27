@@ -1,5 +1,6 @@
 import { WebSocket } from 'ws';
 import type { BrowserListen, BrowserResult, CameraListener } from './camera-listener';
+import type { AccountAccess } from '../../app/models/access.models';
 
 /** Nic z mikrofonu przez tyle czasu = karta uśpiona albo zerwane połączenie. */
 const IDLE_MS = 30_000;
@@ -8,6 +9,8 @@ export interface VoiceSocketDeps {
   listener: CameraListener;
   /** Odpowiedź głosem (MP3) — null, gdy syntezy mowy nie ma. */
   synth: (text: string) => Promise<Buffer | null>;
+  /** Dostęp konta łączącego się (null = pełny/admin): polecenia tylko do jego pomieszczeń/sekcji. */
+  access?: AccountAccess | null;
 }
 
 /**
@@ -70,7 +73,7 @@ export function handleVoiceSocket(ws: WebSocket, deps: VoiceSocketDeps): void {
     name = typeof msg.name === 'string' && msg.name.trim() ? msg.name.trim().slice(0, 30).replace(/[^\p{L}\p{N} ._-]/gu, '') : 'Przeglądarka';
     log('start nasłuchu');
     try {
-      listen = deps.listener.openBrowser(name, {
+      listen = deps.listener.openBrowser(name, deps.access ?? null, {
         ready: () => send({ type: 'ready' }),
         wake: () => {
           log('„hej dom”');

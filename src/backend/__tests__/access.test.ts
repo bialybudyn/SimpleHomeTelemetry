@@ -65,7 +65,20 @@ describe('dostęp do pomieszczeń — reguły', () => {
     expect(ok('POST', '/api/alarm/arm', { rooms: [], sections: ['alarm'] })).toBe(true);
     expect(ok('PUT', '/api/alarm/config', { rooms: [], sections: ['alarm'] })).toBe(false);
     expect(ok('GET', '/api/automations')).toBe(false);
-    expect(ok('POST', '/api/voice/command')).toBe(false);
+    // Czat rodzinny: dla każdego domownika
+    expect(ok('GET', '/api/chat/threads')).toBe(true);
+    expect(ok('GET', '/api/chat/messages')).toBe(true);
+    expect(ok('POST', '/api/chat/send')).toBe(true);
+    expect(ok('POST', '/api/chat/read')).toBe(true);
+    // Głos: polecenia dozwolone (zakres pomieszczeń/sekcji pilnuje VoiceService), konfiguracja nie
+    expect(ok('GET', '/api/voice')).toBe(true);
+    expect(ok('POST', '/api/voice/warmup')).toBe(true);
+    expect(ok('POST', '/api/voice/listen')).toBe(true);
+    expect(ok('POST', '/api/voice/command')).toBe(true);
+    expect(ok('POST', '/api/voice/log')).toBe(true);
+    expect(ok('PUT', '/api/voice/rooms')).toBe(false);
+    expect(ok('GET', '/api/voice/camera')).toBe(false);
+    expect(ok('PUT', '/api/voice/camera')).toBe(false);
     expect(ok('GET', '/api/backup/export')).toBe(false);
     expect(ok('POST', '/api/push/subscribe')).toBe(false);
   });

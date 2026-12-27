@@ -7,6 +7,9 @@ import { weatherText, type DayForecast, type HomeForecast } from './forecast';
 import { buildGrammar, floorsIn, norm, parseCommand, standinsFor, tokens, TV_APPS, wordMatch, wordsToNumbers, type Intent, type SpokenType } from './parse';
 import type { InverterEnergy, InverterLive } from '../../app/models/inverter.models';
 import { formatDuration, VoiceTimers, type TimerStore, type VoiceTimer } from './timers';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { canUse, type AccessSection, type AccountAccess } from '../../app/models/access.models';
+import { restrictedSeesDevice } from '../access';
 
 /**
  * Wykonanie poleceń głosowych: zamiar z parsera → urządzenie / piec / automatyzacja → odpowiedź po polsku.
@@ -195,6 +198,8 @@ const isOn = (d: Device) => String((d as unknown as Record<string, unknown>)['st
 
 export class VoiceService {
   readonly timers: VoiceTimers | null;
+  /** Dostęp konta wywołującego polecenie (null = pełny/admin). Trzymany per-wywołanie, bezpiecznie przy równoległych żądaniach. */
+  private readonly accessCtx = new AsyncLocalStorage<AccountAccess | null>();
 
   constructor(private readonly deps: VoiceDeps) {
     this.timers = deps.timerStore ? new VoiceTimers(deps.timerStore, (t) => void this.fire(t), () => this.now()) : null;
@@ -312,7 +317,12 @@ export class VoiceService {
   }
 
   private devices(): Device[] {
-    return this.deps.devices().filter((d) => !d.is_deleted);
+    const all = this.deps.devices().filter((d) => !d.is_deleted);
+    // Konto ograniczone steruje i pyta głosem tylko o urządzenia z przypisanych pomieszczeń
+    // (bez głowic/termostatów — te zostają adminowi). To jedyny punkt styku z listą urządzeń,
+    // więc filtruje wszystkie polecenia: światła, gniazdka, zapytania, sceny per pomieszczenie.
+    const access = this.accessCtx.getStore();
+    return access ? all.filter((d) => restrictedSeesDevice(access, d)) : all;
   }
 
   /** Dlaczego urządzenia nie wolno przełączać głosem (przekaźnik pieca, przekaźnik DIN); null = wolno. */
@@ -377,17 +387,19 @@ export class VoiceService {
   }
 
   /** `spoken`: polecenie z rozpoznawania mowy (mikrofon, kamera) — przywracamy nazwy spoza słownika modelu. */
-  async handle(text: string, opts: { spoken?: boolean; source?: 'camera' | 'browser' } = {}): Promise<VoiceReply> {
-    if (opts.spoken) text = this.restoreNames(text);
-    const intent = parseCommand(text, new Date(this.now()));
-    const r = await this.run(intent, text, opts).catch((e: unknown): VoiceReply => ({
-      ok: false,
-      reply: `Nie udało się: ${e instanceof Error ? e.message : String(e)}`,
-      intent: intent.kind,
-      devices: [],
-    }));
-    this.deps.audit(`„${text}” → ${r.reply}`);
-    return r;
+  async handle(text: string, opts: { spoken?: boolean; source?: 'camera' | 'browser'; access?: AccountAccess | null } = {}): Promise<VoiceReply> {
+    return this.accessCtx.run(opts.access ?? null, async () => {
+      if (opts.spoken) text = this.restoreNames(text);
+      const intent = parseCommand(text, new Date(this.now()));
+      const r = await this.run(intent, text, opts).catch((e: unknown): VoiceReply => ({
+        ok: false,
+        reply: `Nie udało się: ${e instanceof Error ? e.message : String(e)}`,
+        intent: intent.kind,
+        devices: [],
+      }));
+      this.deps.audit(`„${text}” → ${r.reply}`);
+      return r;
+    });
   }
 
   private async run(intent: Intent, text: string, opts: { spoken?: boolean; source?: 'camera' | 'browser' } = {}): Promise<VoiceReply> {
@@ -397,6 +409,28 @@ export class VoiceService {
     const nums = this.numbersIn(text).filter((n) => !('value' in intent) || Number(n) !== (intent as { value: number | null }).value);
     const notFound = (target: string[]) => done(false, target.length ? `Nie znalazłem urządzenia „${target.join(' ')}”.` : 'Nie wiem, o które urządzenie chodzi.');
     const ambiguous = (ds: Device[]) => done(false, `Pasuje kilka urządzeń: ${list(ds.slice(0, 5).map((d) => d.friendly_name))}. Powiedz dokładniej, o które chodzi.`, ds);
+
+    // Konto ograniczone: polecenia dotyczące sekcji poza jego dostępem (alarm, kamery, energia, pogoda,
+    // podgląd pieca) są odmawiane; sterowanie ogrzewaniem oraz sceny/automatyzacje (mogą ruszyć dowolny
+    // pokój) zostają kontom z pełnym dostępem i adminowi. Sterowanie urządzeniami per pomieszczenie
+    // jest już ograniczone przez filtr listy urządzeń (patrz devices()).
+    const access = this.accessCtx.getStore();
+    if (access) {
+      const SECTION_FOR: Partial<Record<Intent['kind'], AccessSection>> = {
+        arm: 'alarm',
+        ptz: 'cctv',
+        camera_events: 'cctv',
+        inverter: 'energy',
+        weather: 'weather',
+        query_heating: 'heating',
+      };
+      const sec = SECTION_FOR[intent.kind];
+      if (sec && !canUse(access, sec)) return done(false, 'To konto nie ma dostępu do tej części domu.');
+      if (intent.kind === 'boost') return done(false, 'Ogrzewaniem domu steruje tylko administrator.');
+      if (intent.kind === 'run_automation' || intent.kind === 'scene' || intent.kind === 'list_scenes') {
+        return done(false, 'Scen i automatyzacji nie uruchamiam z tego konta.');
+      }
+    }
 
     switch (intent.kind) {
       case 'help':

@@ -1,5 +1,5 @@
 import { norm } from '../voice/parse';
-import express, { Router, type Response } from 'express';
+import express, { Router, type Request, type Response } from 'express';
 import type { Backend } from '../context';
 import { MAX_AUDIO_BYTES, SttError } from '../voice/stt';
 import type { VoiceReply } from '../voice/service';
@@ -12,9 +12,11 @@ import { probeAudio } from '../voice/camera-listener';
 export function voiceRouter(b: Backend): Router {
   const r = Router();
 
-  const respond = async (res: Response, heard: string, speak: boolean, extra: Record<string, unknown> = {}, spoken = false) => {
+  const respond = async (req: Request, res: Response, heard: string, speak: boolean, extra: Record<string, unknown> = {}, spoken = false) => {
+    // Dostęp konta wywołującego: polecenie zadziała tylko na pomieszczenia/sekcje, do których ma dostęp.
+    const access = req.account?.access ?? null;
     const out: VoiceReply = heard.trim()
-      ? await b.voice.handle(heard.slice(0, 300), { spoken })
+      ? await b.voice.handle(heard.slice(0, 300), { spoken, access })
       : { ok: false, reply: 'Nic nie usłyszałem. Spróbuj jeszcze raz, mów wyraźnie po sygnale.', intent: 'unknown', devices: [] };
     let audio: string | null = null;
     if (speak && b.tts.available()) {
@@ -45,7 +47,7 @@ export function voiceRouter(b: Backend): Router {
       // albo przy przypomnieniu (jego treść to dowolne słowa)
       const reminder = /przypomn/.test(norm(stt.free));
       const heard = (reminder ? stt.free.trim() : '') || stt.text.trim() || stt.free.trim();
-      await respond(res, heard, req.query['speak'] === '1', { free: stt.free }, true);
+      await respond(req, res, heard, req.query['speak'] === '1', { free: stt.free }, true);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       res.status(err instanceof SttError ? 400 : 500).json({ success: false, message });
@@ -64,7 +66,7 @@ export function voiceRouter(b: Backend): Router {
   r.post('/api/voice/command', async (req, res) => {
     try {
       const text = String((req.body as { text?: unknown } | undefined)?.text ?? '').trim();
-      await respond(res, text, (req.body as { speak?: unknown } | undefined)?.speak === true);
+      await respond(req, res, text, (req.body as { speak?: unknown } | undefined)?.speak === true);
     } catch (err) {
       res.status(500).json({ success: false, message: err instanceof Error ? err.message : String(err) });
     }

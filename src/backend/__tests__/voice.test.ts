@@ -3,6 +3,7 @@ import { buildGrammar, inflections, parseCommand, wordMatch, wordsToNumbers, tok
 import { VoiceService, type VoiceDeps } from '../voice/service';
 import { findTime, formatDuration, type VoiceTimer } from '../voice/timers';
 import type { Device } from '../../app/models/telemetry.models';
+import type { AccountAccess } from '../../app/models/access.models';
 import { newHeatingController } from '../../app/models/heating.models';
 
 const dev = (id: string, name: string, category: Device['category'], extra: Record<string, unknown> = {}): Device =>
@@ -742,6 +743,33 @@ describe('VoiceService', () => {
     await voice.handle('lumos maxima');
     await voice.handle('wychodzę');
     expect(send.mock.calls.some((c) => c[0].ieee_address === 'zaw')).toBe(false);
+  });
+});
+
+describe('głos — konto ograniczone do pomieszczeń', () => {
+  const ALBERT: AccountAccess = { rooms: ['Pokój Alberta'], sections: [] };
+
+  it('steruje tylko urządzeniami z dostępnych pomieszczeń', async () => {
+    const { voice, send } = setup();
+    const ok = await voice.handle('włącz lampki', { access: ALBERT });
+    expect(ok.ok).toBe(true);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ ieee_address: 'lampki' }), { state: 'ON' });
+    send.mockClear();
+    const no = await voice.handle('włącz salon', { access: ALBERT });
+    expect(no.reply).toMatch(/Nie znalazłem/);
+    expect(send).not.toHaveBeenCalled();
+    // Pełny dostęp (null) steruje całym domem, w tym salonem.
+    await voice.handle('włącz salon');
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ ieee_address: 'salon' }), expect.objectContaining({ state: 'ON' }));
+  });
+
+  it('odmawia sekcji i scen spoza dostępu', async () => {
+    const { voice, runAutomation } = setup();
+    expect((await voice.handle('jaka będzie pogoda jutro', { access: ALBERT })).reply).toMatch(/nie ma dostępu/i);
+    expect((await voice.handle('dobranoc', { access: ALBERT })).reply).toMatch(/Scen i automatyzacji/);
+    expect(runAutomation).not.toHaveBeenCalled();
+    // Pełny dostęp widzi pogodę normalnie.
+    expect((await voice.handle('jaka będzie pogoda jutro')).ok).toBe(true);
   });
 });
 

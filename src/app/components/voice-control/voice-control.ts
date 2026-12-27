@@ -7,6 +7,7 @@ import { Icon } from '../../utils/icon';
 import { toPcm16 } from '../../utils/pcm';
 import { WakeListener } from '../../services/wake-listener';
 import { Telemetry } from '../../services/telemetry';
+import { Auth } from '../../services/auth';
 import { normalizeSearch } from '../../services/device-search';
 import type { Device } from '../../models/telemetry.models';
 import { HelpIcon } from '../help-icon/help-icon';
@@ -100,8 +101,10 @@ const ROOM_WORDS = [
         <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800">
           <div class="flex gap-1">
             <button type="button" (click)="tab.set('voice')" class="px-3 py-1 rounded-lg text-sm cursor-pointer" [class]="tab() === 'voice' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'">Głos</button>
-            <button type="button" (click)="openRooms()" class="px-3 py-1 rounded-lg text-sm cursor-pointer" [class]="tab() === 'rooms' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'">Pomieszczenia</button>
-            <button type="button" (click)="openCamera()" class="px-3 py-1 rounded-lg text-sm cursor-pointer" [class]="tab() === 'camera' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'">Kamera</button>
+            @if (isAdmin()) {
+              <button type="button" (click)="openRooms()" class="px-3 py-1 rounded-lg text-sm cursor-pointer" [class]="tab() === 'rooms' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'">Pomieszczenia</button>
+              <button type="button" (click)="openCamera()" class="px-3 py-1 rounded-lg text-sm cursor-pointer" [class]="tab() === 'camera' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'">Kamera</button>
+            }
           </div>
           <button type="button" (click)="close()" class="text-slate-400 hover:text-white cursor-pointer" title="Zamknij"><mat-icon>close</mat-icon></button>
         </div>
@@ -290,6 +293,9 @@ const ROOM_WORDS = [
 export class VoiceControl {
   private readonly http = inject(HttpClient);
   private readonly telemetry = inject(Telemetry);
+  private readonly auth = inject(Auth);
+  /** Edycja pomieszczeń i konfiguracja nasłuchu kamer — tylko admin. Głos (polecenia) ma każdy. */
+  readonly isAdmin = computed(() => this.auth.isAdmin());
   private readonly browser = isPlatformBrowser(inject(PLATFORM_ID));
   /** Adres skorupy aplikacji (gdy panel działa w apce) — przycisk powrotu do ustawień aplikacji. */
   readonly appHome = this.browser && typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('apphome') : null;

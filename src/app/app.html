@@ -2,9 +2,8 @@
 <!-- GÓRNY PASEK STANU (3-strefowy Top Bar) -->
 <div class="sticky top-0 z-40">
 <app-alarm-banner />
-@if (!restricted()) {
-  <app-voice-control />
-}
+<!-- Sterowanie głosem: dla każdego zalogowanego konta; polecenia działają tylko na dostępne pomieszczenia (filtr na serwerze). -->
+<app-voice-control />
 
 <!-- Czat rodzinny: okrągły przycisk obok mikrofonu + popup (dla każdego zalogowanego konta) -->
 @if (tabAllowed('chat') && activeTab() !== 'chat') {

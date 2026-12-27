@@ -18,7 +18,7 @@ class FakeWs extends EventEmitter {
   }
 }
 
-type On = Parameters<CameraListener['openBrowser']>[1];
+type On = Parameters<CameraListener['openBrowser']>[2];
 
 function setup(open?: () => never) {
   const ws = new FakeWs();
@@ -26,7 +26,7 @@ function setup(open?: () => never) {
   const pushed: Buffer[] = [];
   const session: BrowserListen = { push: (b) => pushed.push(b), close: vi.fn() };
   const listener = {
-    openBrowser: vi.fn((_name: string, o: On) => {
+    openBrowser: vi.fn((_name: string, _access: unknown, o: On) => {
       if (open) open();
       on = o;
       return session;
@@ -41,7 +41,7 @@ describe('/ws/voice — „hej dom” z przeglądarki', () => {
   it('start → dźwięk do rozpoznawania → wynik z odpowiedzią głosem', async () => {
     const t = setup();
     t.ws.emit('message', Buffer.from(JSON.stringify({ type: 'start', name: 'Telefon', speak: true })), false);
-    expect(t.listener.openBrowser).toHaveBeenCalledWith('Telefon', expect.anything());
+    expect(t.listener.openBrowser).toHaveBeenCalledWith('Telefon', null, expect.anything());
     t.ws.emit('message', Buffer.alloc(640), true);
     expect(t.pushed).toHaveLength(1);
     t.on().ready();
@@ -63,7 +63,7 @@ describe('/ws/voice — „hej dom” z przeglądarki', () => {
     t.on().result({ heard: 'x', reply: 'y', ok: true });
     await new Promise((r) => setTimeout(r, 0));
     expect(t.synth).not.toHaveBeenCalled();
-    expect(t.listener.openBrowser).toHaveBeenCalledWith('Przeglądarka', expect.anything());
+    expect(t.listener.openBrowser).toHaveBeenCalledWith('Przeglądarka', null, expect.anything());
 
     const e = setup(() => {
       throw new Error('Naraz może słuchać najwyżej 3');

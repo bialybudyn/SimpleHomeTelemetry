@@ -111,7 +111,7 @@ describe('nasłuch „hej dom” w kamerze', () => {
     expect(warn.mock.calls.flat().join(' ')).toContain('filtr szumu WebRTC niedostępny');
     expect(l.info().cameras[0].noise_filter).toBe(false);
     warn.mockRestore();
-    const b = l.openBrowser('Telefon', { ready: () => undefined, wake: () => undefined, result: () => undefined, error: () => undefined });
+    const b = l.openBrowser('Telefon', null, { ready: () => undefined, wake: () => undefined, result: () => undefined, error: () => undefined });
     const bargs = procs[procs.length - 1].args;
     expect(bargs[bargs.length - 1]).toBe('0');
     b.close();
@@ -152,7 +152,7 @@ describe('nasłuch „hej dom” w kamerze', () => {
     worker.stdout.write('{"command": "hej dom zgaś światło w salonie", "free": ""}\n');
     await flush();
     await flush();
-    expect(handle).toHaveBeenCalledWith('zgaś światło w salonie', 'camera');
+    expect(handle).toHaveBeenCalledWith('zgaś światło w salonie', 'camera', null);
     expect(say).toHaveBeenCalledWith('OK: zgaś światło w salonie', []);
     const info = l.info();
     expect(info.last_wake).not.toBeNull();
@@ -182,7 +182,7 @@ describe('nasłuch „hej dom” w kamerze', () => {
     worker.stdout.write('{"command": "przypomnij", "free": "hej dom przypomnij mi za godzinę o praniu"}\n');
     await flush();
     await flush();
-    expect(handle).toHaveBeenCalledWith('przypomnij mi za godzinę o praniu', 'camera');
+    expect(handle).toHaveBeenCalledWith('przypomnij mi za godzinę o praniu', 'camera', null);
     l.stop();
   });
 
@@ -406,7 +406,7 @@ describe('„hej dom” z mikrofonu przeglądarki', () => {
   it('własny proces rozpoznawania: słownik, dźwięk dopiero po gotowości, polecenie z odpowiedzią', async () => {
     const { l, procs, handle, say } = setup({ enabled: false, reply_tv: true });
     const ev = events();
-    const s = l.openBrowser('Telefon', ev.on);
+    const s = l.openBrowser('Telefon', null, ev.on);
     expect(procs).toHaveLength(1);
     const w = procs[0].p;
     s.push(Buffer.alloc(320)); // przed gotowością — odrzucone
@@ -426,7 +426,7 @@ describe('„hej dom” z mikrofonu przeglądarki', () => {
     await flush();
     await flush();
     await flush();
-    expect(handle).toHaveBeenCalledWith('zgaś światło w salonie', 'browser');
+    expect(handle).toHaveBeenCalledWith('zgaś światło w salonie', 'browser', null);
     expect(ev.log).toEqual(['ready', 'wake', 'result:zgaś światło w salonie|OK: zgaś światło w salonie']);
     expect(l.info().history[0]).toMatchObject({ camera: 'Telefon', heard: 'zgaś światło w salonie' });
     // odpowiedź idzie do przeglądarki, nie na telewizor
@@ -439,7 +439,7 @@ describe('„hej dom” z mikrofonu przeglądarki', () => {
     const { l, procs, handle } = setup({ reply_tv: false });
     l.start();
     const ev = events();
-    const s = l.openBrowser('Przeglądarka', ev.on);
+    const s = l.openBrowser('Przeglądarka', null, ev.on);
     const cam = procs[0].p;
     const br = procs[1].p;
     cam.stdout.write('{"command": "hej dom zgaś światło w salonie", "free": ""}\n');
@@ -449,10 +449,10 @@ describe('„hej dom” z mikrofonu przeglądarki', () => {
     await flush();
     expect(handle).toHaveBeenCalledTimes(1);
     expect(ev.log.at(-1)).toMatch(/\|dup$/);
-    const more = [l.openBrowser('a', events().on), l.openBrowser('b', events().on)];
-    expect(() => l.openBrowser('c', events().on)).toThrow(/najwyżej 3/);
+    const more = [l.openBrowser('a', null, events().on), l.openBrowser('b', null, events().on)];
+    expect(() => l.openBrowser('c', null, events().on)).toThrow(/najwyżej 3/);
     more[0].close();
-    expect(() => l.openBrowser('c', events().on).close()).not.toThrow();
+    expect(() => l.openBrowser('c', null, events().on).close()).not.toThrow();
     s.close();
     more[1].close();
     l.stop();

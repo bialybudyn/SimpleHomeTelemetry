@@ -136,6 +136,7 @@ if (isMainModule(import.meta.url) && backend) {
         handleVoiceSocket(ws, {
           listener: backend.cameraListener,
           synth: (text) => (backend.tts.available() ? backend.tts.synth(text, backend.announcer.settings().voice, false) : Promise.resolve(null)),
+          access: check.access ?? null,
         }),
       );
       return;

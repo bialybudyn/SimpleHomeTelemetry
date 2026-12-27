@@ -3,7 +3,7 @@ import type { IncomingMessage } from 'node:http';
 import express, { Router, type NextFunction, type Request, type Response } from 'express';
 import { AccountError, LoginThrottle, MIN_PASSWORD, type Account, type AccountStore, type Role } from './accounts';
 import { filterEvent, restrictedAllows } from './access';
-import { canUse, normalizeAccess } from '../app/models/access.models';
+import { canUse, normalizeAccess, type AccountAccess } from '../app/models/access.models';
 import type { Device } from '../app/models/telemetry.models';
 import type { EventFilter } from './events';
 
@@ -174,17 +174,17 @@ export class PanelAuth {
 
   /**
    * Autoryzacja WebSocketu z filtrem dla konta ograniczonego. /ws/cctv wymaga działu „Kamery”,
-   * /ws/voice — pełnego dostępu. Filtr czyta konto przy każdym zdarzeniu, więc zmiana uprawnień
-   * działa od razu, bez ponownego łączenia.
+   * /ws/voice — dozwolony, ale z dostępem konta (nasłuch „hej dom” działa tylko na jego pomieszczenia).
+   * Filtr czyta konto przy każdym zdarzeniu, więc zmiana uprawnień działa od razu, bez ponownego łączenia.
    */
-  async upgradeCheck(req: IncomingMessage): Promise<{ ok: boolean; filter?: EventFilter }> {
+  async upgradeCheck(req: IncomingMessage): Promise<{ ok: boolean; filter?: EventFilter; access?: AccountAccess | null }> {
     await this.ready;
     if (!this.enabled) return { ok: true };
     const who = await this.identify(req);
     if (!who) return { ok: false };
     const access = who.account.access;
     if (!access) return { ok: true };
-    if (req.url === '/ws/voice') return { ok: false };
+    if (req.url === '/ws/voice') return { ok: true, access };
     if (req.url === '/ws/cctv') return { ok: canUse(access, 'cctv') };
     return { ok: true, filter: this.eventFilter(who.account.id) };
   }
