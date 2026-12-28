@@ -45,6 +45,7 @@ import { UptimeView } from './components/uptime-view/uptime-view';
 import { MotionCameraPopups } from './components/motion-camera-popups/motion-camera-popups';
 import { ConfirmDialogHost } from './components/confirm-dialog/confirm-dialog';
 import { TvSection } from './components/tv-section/tv-section';
+import { TvCard, type TvCommandEvent } from './components/tv-section/tv-card';
 import { AlarmBanner } from './components/alarm-banner/alarm-banner';
 import { AccountsManager } from './components/server-settings/accounts-manager';
 import { canUse, type AccessSection } from './models/access.models';
@@ -102,6 +103,7 @@ interface DashGroup {
     MotionCameraPopups,
     ConfirmDialogHost,
     TvSection,
+    TvCard,
     AlarmBanner,
     AccountsManager,
     ChatView,
@@ -567,9 +569,10 @@ export class App {
     if (mode === 'room') void this.roomsSvc.load();
   }
 
-  /** Wszystkie urządzenia (Zigbee i Wi-Fi, bez telewizorów) w sekcjach pomieszczeń, piętro po piętrze. */
+  /** Wszystkie urządzenia (Zigbee, Wi-Fi i telewizory) w sekcjach pomieszczeń, piętro po piętrze. */
   readonly roomGroups = computed<DashGroup[]>(() => {
-    const devs = [...this.sortedZigbeeDevices(), ...this.sortedWifiDevices()].filter((d) => this.deviceSearch.matches(d));
+    const tvs = this.telemetry.devices().filter((d) => d.driver === 'tv' || d.category === 'tv');
+    const devs = [...this.sortedZigbeeDevices(), ...this.sortedWifiDevices(), ...tvs].filter((d) => this.deviceSearch.matches(d));
     const floors = this.roomsSvc.floors();
     const rooms = this.roomsSvc.list();
     const k = (s: string) => s.toLocaleLowerCase('pl-PL');
@@ -877,6 +880,12 @@ export class App {
 
   handleDeviceCommand(event: { device: Device; command: Record<string, unknown> }): void {
     this.telemetry.sendDeviceCommand(event.device.ieee_address, event.command);
+  }
+
+  /** Polecenie z kafelka telewizora (w trybie „Pomieszczenia" TV są w sekcjach pokoi). */
+  async handleTvCommand(event: TvCommandEvent): Promise<void> {
+    const ok = await this.telemetry.sendDeviceCommand(event.device.ieee_address, event.command);
+    if (!ok) this.telemetry.showActionMessage(this.telemetry.devices().find((d) => d.ieee_address === event.device.ieee_address)?.last_error || 'Telewizor nie wykonał polecenia.', false);
   }
 
   private loadOrder(key: string): string[] {
