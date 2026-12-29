@@ -445,6 +445,11 @@
       <app-arm-toggle class="block mb-6" />
     }
 
+    <!-- SCENY: przyciski uruchamiające automatyzacje (widoczne, gdy jakaś jest dodana do Pulpitu) -->
+    @if (!auth.user()?.access) {
+      <app-scenes-panel class="block mb-6 empty:hidden" />
+    }
+
     <!-- OBECNOŚĆ: kto jest w domu (widoczne, gdy skonfigurowano podsieć domową) -->
     <app-presence-card class="block mb-6 empty:hidden" />
 

@@ -39,7 +39,9 @@ export type AutomationTrigger =
    * `minAwayMin` (przyjście i podjazd): działa tylko, gdy osoby nie było co najmniej tyle minut —
    * chroni przed skokami GPS, które na chwilę „wyprowadzają” telefon z domu.
    */
-  | { kind: 'presence'; who: 'anyone' | number; event: 'arrive' | 'leave' | 'approach'; minAwayMin?: number; radiusM?: number };
+  | { kind: 'presence'; who: 'anyone' | number; event: 'arrive' | 'leave' | 'approach'; minAwayMin?: number; radiusM?: number }
+  /** Nic nie uruchamia jej samoczynnie: tylko przycisk sceny na Pulpicie, głos albo „Uruchom”. */
+  | { kind: 'manual' };
 
 /** Strefa podjazdu wokół domu (m) i minimalna nieobecność (min). */
 export const APPROACH_RADIUS_M = { min: 100, max: 5000, default: 500 };
@@ -156,6 +158,26 @@ export function activeWindowLabel(w: AutomationActiveWindow | undefined): string
   return `${w.from}–${w.to}${days.length && days.length < 7 ? ' · ' + days.join(',') : ''}`;
 }
 
+/** Ikony przycisków scen (nazwy z fontu Material Icons) z kolorem i podpisem do wyboru w edytorze. */
+export const SCENE_ICONS: { icon: string; label: string; color: string }[] = [
+  { icon: 'nights_stay', label: 'Wieczór', color: '#a5b4fc' },
+  { icon: 'bedtime', label: 'Noc', color: '#818cf8' },
+  { icon: 'wb_sunny', label: 'Dzień', color: '#fcd34d' },
+  { icon: 'wb_twilight', label: 'Poranek', color: '#fdba74' },
+  { icon: 'movie', label: 'Film', color: '#f9a8d4' },
+  { icon: 'tv', label: 'Telewizor', color: '#67e8f9' },
+  { icon: 'lightbulb', label: 'Światła', color: '#fde047' },
+  { icon: 'power_settings_new', label: 'Wyłącz wszystko', color: '#fda4af' },
+  { icon: 'home', label: 'Powrót do domu', color: '#6ee7b7' },
+  { icon: 'logout', label: 'Wyjście', color: '#cbd5e1' },
+  { icon: 'weekend', label: 'Relaks', color: '#c4b5fd' },
+  { icon: 'restaurant', label: 'Posiłek', color: '#fdba74' },
+  { icon: 'celebration', label: 'Impreza', color: '#f0abfc' },
+  { icon: 'cleaning_services', label: 'Sprzątanie', color: '#5eead4' },
+  { icon: 'touch_app', label: 'Inne', color: '#7dd3fc' },
+];
+export const DEFAULT_SCENE_ICON = 'nights_stay';
+
 export interface Automation {
   id: string;
   name: string;
@@ -169,6 +191,8 @@ export interface Automation {
   cooldownSec?: number;
   /** Pomieszczenie (Ustawienia → Pomieszczenia): grupowanie i głos („uruchom scenę w salonie”). */
   room?: string | null;
+  /** Przycisk w sekcji „Sceny” na Pulpicie; brak = nie pokazuj. */
+  scene?: { icon: string } | null;
   /** Działa tylko, gdy dom jest uzbrojony (przycisk „Uzbrój alarm” na Pulpicie albo głosem). */
   armedOnly?: boolean;
   /**

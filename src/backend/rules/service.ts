@@ -86,6 +86,12 @@ export class RulesService {
     this.db.setSetting('automations', this.automations);
   }
 
+  /** Lista się zmieniła (dodanie, edycja, usunięcie) — otwarte panele odświeżają przyciski scen. */
+  private changed(): void {
+    this.persist();
+    this.events.broadcast({ type: 'automations_changed' });
+  }
+
   // --- CRUD (używane przez trasy) ---
   list(): Automation[] {
     return this.automations;
@@ -95,14 +101,14 @@ export class RulesService {
   }
   create(a: Automation): Automation {
     this.automations.push(a);
-    this.persist();
+    this.changed();
     return a;
   }
   update(id: string, patch: Partial<Automation>): Automation | undefined {
     const a = this.get(id);
     if (!a) return undefined;
     Object.assign(a, patch, { id });
-    this.persist();
+    this.changed();
     this.lastActive.delete(id);
     this.lastValue.delete(id); // reguła zmieniona → czysta ponowna ewaluacja zbocza
     this.cancelDelayed(id);
@@ -112,7 +118,7 @@ export class RulesService {
     const i = this.automations.findIndex((a) => a.id === id);
     if (i < 0) return false;
     this.automations.splice(i, 1);
-    this.persist();
+    this.changed();
     for (const m of [this.lastActive, this.lastValue, this.lastFired, this.firedScheduleKey, this.firedSunKey]) m.delete(id);
     this.clearPtzReturn(id);
     this.cancelDelayed(id);
@@ -429,7 +435,8 @@ export class RulesService {
     this.events.broadcast({ type: 'automation_ran', id: a.id, name: a.name, result: a.lastResult, timestamp: a.lastRun });
   }
 
-  private async runActions(a: Automation, vars: Record<string, string> = {}, reason = 'ręcznie'): Promise<string> {
+  /** Wykonuje akcje po kolei; `failed` (gdy podane) zbiera opisy tych, które się nie udały. */
+  private async runActions(a: Automation, vars: Record<string, string> = {}, reason = 'ręcznie', failed: string[] = []): Promise<string> {
     const parts: string[] = [];
     // kolejne odpalenie zastępuje to, co jeszcze czekało
     this.cancelDelayed(a.id);
@@ -443,7 +450,9 @@ export class RulesService {
       try {
         parts.push(await this.runAction(act, vars, a.id));
       } catch (e) {
-        parts.push(`błąd: ${e instanceof Error ? e.message : String(e)}`);
+        const msg = e instanceof Error ? e.message : String(e);
+        failed.push(msg);
+        parts.push(`błąd: ${msg}`);
       }
     }
     return parts.join('; ') || 'brak akcji';
@@ -550,10 +559,11 @@ export class RulesService {
       return this.announce({ ...act, text: this.expand(act.text, vars) });
     }
     const dev = this.registry.get(act.deviceId);
-    if (!dev) return `urządzenie ${act.deviceId} nieznane`;
+    if (!dev) throw new Error(act.deviceId ? `urządzenie ${act.deviceId} nieznane` : 'nie wybrano urządzenia');
     const driver = this.registry.driverFor(dev);
-    if (!driver) return `brak sterownika dla ${dev.friendly_name}`;
+    if (!driver) throw new Error(`brak sterownika dla ${dev.friendly_name}`);
     const res = await driver.sendCommand(dev, act.command);
+    if (!res.success) throw new Error(`${dev.friendly_name}: ${res.message}`);
     return `${dev.friendly_name}: ${res.message}`;
   }
 
@@ -584,14 +594,15 @@ export class RulesService {
   }
 
   /** Ręczne uruchomienie (test z UI): pomija wyzwalacz, warunki i cooldown — odpala same akcje. */
-  async runNow(id: string): Promise<{ success: boolean; result: string }> {
+  async runNow(id: string): Promise<{ success: boolean; result: string; failed: string[] }> {
     const a = this.get(id);
-    if (!a) return { success: false, result: 'nie znaleziono' };
-    const result = await this.runActions(a);
+    if (!a) return { success: false, result: 'nie znaleziono', failed: [] };
+    const failed: string[] = [];
+    const result = await this.runActions(a, {}, 'ręcznie', failed);
     a.lastRun = new Date().toISOString();
     a.lastResult = `ręcznie → ${result}`;
     this.persist();
     this.events.broadcast({ type: 'automation_ran', id: a.id, name: a.name, result: a.lastResult, timestamp: a.lastRun });
-    return { success: true, result };
+    return { success: true, result, failed };
   }
 }

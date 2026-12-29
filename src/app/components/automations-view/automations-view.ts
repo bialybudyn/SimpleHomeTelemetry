@@ -16,7 +16,7 @@ import type {
   AutomationOp,
   InverterMetric,
 } from '../../models/automation.models';
-import { APPROACH_RADIUS_M, BUTTON_ACTION_LABELS, DEFAULT_MIN_AWAY_MIN, TEXT_VARS, activeWindowLabel } from '../../models/automation.models';
+import { APPROACH_RADIUS_M, BUTTON_ACTION_LABELS, DEFAULT_MIN_AWAY_MIN, DEFAULT_SCENE_ICON, SCENE_ICONS, TEXT_VARS, activeWindowLabel } from '../../models/automation.models';
 import type { PresenceSnapshot } from '../../models/presence.models';
 import type { Device } from '../../models/telemetry.models';
 import type { FireplaceMode, HeatingController, HeatingStatus } from '../../models/heating.models';
@@ -116,6 +116,9 @@ function newDraft(): Automation {
               <mat-icon class="text-sm !w-4 !h-4">meeting_room</mat-icon>Przypisz pomieszczenia
             </button>
           }
+          <button (click)="startScene()" class="px-3 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-600 text-white text-sm font-bold flex items-center gap-1.5 cursor-pointer" title="Przycisk na Pulpicie, który wykonuje kilka akcji naraz">
+            <mat-icon class="text-sm !w-4 !h-4">touch_app</mat-icon>Nowa scena
+          </button>
           <button (click)="startNew()" class="px-3 py-2 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-sm font-bold flex items-center gap-1.5 cursor-pointer">
             <mat-icon class="text-sm !w-4 !h-4">add</mat-icon>Nowa automatyzacja
           </button>
@@ -206,7 +209,7 @@ function newDraft(): Automation {
                   <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0">
                       <div class="font-bold text-white truncate">{{ a.name }}</div>
-                      <div class="text-[11px] text-slate-400 mt-0.5">{{ triggerSummary(a) }}@if (a.armedOnly) { <span class="ml-1 px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800/60">tylko gdy uzbrojony</span> }</div>
+                      <div class="text-[11px] text-slate-400 mt-0.5">@if (a.scene) { <span class="mr-1 px-1.5 py-0.5 rounded bg-fuchsia-950 text-fuchsia-300 border border-fuchsia-800/60">na Pulpicie</span> }{{ triggerSummary(a) }}@if (a.armedOnly) { <span class="ml-1 px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800/60">tylko gdy uzbrojony</span> }</div>
                     </div>
                     <button (click)="toggle(a)" class="shrink-0 w-11 h-6 rounded-full transition-colors cursor-pointer relative" [class.bg-emerald-600]="a.enabled" [class.bg-slate-700]="!a.enabled" [title]="a.enabled ? 'Włączona' : 'Wyłączona'">
                       <span class="absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all" [style.left.px]="a.enabled ? 22 : 2"></span>
@@ -253,10 +256,33 @@ function newDraft(): Automation {
               </div>
             </div>
 
+            <!-- PRZYCISK NA PULPICIE -->
+            <div class="p-3 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
+              <label class="flex items-center gap-2 cursor-pointer text-sm text-slate-200">
+                <input type="checkbox" class="accent-fuchsia-500" [checked]="!!d.scene" (change)="patch({ scene: checked($event) ? { icon: defaultSceneIcon } : null })" />
+                <mat-icon class="text-sm !w-4 !h-4 text-fuchsia-400">touch_app</mat-icon>
+                Pokaż przycisk na Pulpicie (sekcja Sceny)
+              </label>
+              @if (d.scene; as sc) {
+                <div class="flex flex-wrap gap-1.5" role="group" aria-label="Ikona sceny">
+                  @for (i of sceneIcons; track i.icon) {
+                    <button type="button" (click)="patch({ scene: { icon: i.icon } })" [title]="i.label" [attr.aria-label]="i.label" [attr.aria-pressed]="sc.icon === i.icon"
+                      class="w-9 h-9 rounded-lg border flex items-center justify-center cursor-pointer" [class]="sc.icon === i.icon ? 'bg-fuchsia-950/60 border-fuchsia-500' : 'bg-slate-900 border-slate-700 hover:border-slate-500'">
+                      <mat-icon class="text-lg !w-5 !h-5" [style.color]="i.color">{{ i.icon }}</mat-icon>
+                    </button>
+                  }
+                </div>
+                @if (d.trigger.kind !== 'manual') {
+                  <div class="text-[11px] text-slate-500">Przycisk wykonuje akcje od razu, bez sprawdzania warunków i godzin. Wyzwalacz poniżej działa dalej.</div>
+                }
+              }
+            </div>
+
             <!-- WYZWALACZ -->
             <div class="space-y-2">
               <label class="lbl">Wyzwalacz</label>
               <select class="field" [value]="d.trigger.kind" (change)="setTriggerKind(val($event))">
+                <option value="manual">Tylko przyciskiem (scena) lub głosem</option>
                 <option value="device_state">Stan urządzenia</option>
                 <option value="schedule">Harmonogram (godzina)</option>
                 <option value="sun">Wschód / zachód słońca</option>
@@ -427,6 +453,7 @@ function newDraft(): Automation {
               }
             </div>
 
+            @if (d.trigger.kind !== 'manual') {
             <!-- WARUNKI -->
             <div class="space-y-2">
               <div class="flex items-center justify-between">
@@ -494,6 +521,7 @@ function newDraft(): Automation {
               }
               <button (click)="addCond()" class="text-xs text-fuchsia-400 hover:text-fuchsia-300 cursor-pointer flex items-center gap-1"><mat-icon class="text-sm !w-4 !h-4">add</mat-icon>Dodaj warunek</button>
             </div>
+            }
 
             <!-- AKCJE -->
             <div class="space-y-2">
@@ -628,6 +656,7 @@ function newDraft(): Automation {
               <button (click)="addAct()" class="text-xs text-fuchsia-400 hover:text-fuchsia-300 cursor-pointer flex items-center gap-1"><mat-icon class="text-sm !w-4 !h-4">add</mat-icon>Dodaj akcję</button>
             </div>
 
+            @if (d.trigger.kind !== 'manual') {
             <!-- HARMONOGRAM ZADZIAŁANIA -->
             <div class="space-y-2">
               <label class="lbl">Kiedy działa</label>
@@ -673,6 +702,7 @@ function newDraft(): Automation {
               <label class="lbl !mb-0">Odstęp między odpaleniami (s)</label>
               <input type="number" class="field !w-24" [value]="d.cooldownSec ?? 30" (input)="patch({ cooldownSec: num($event) })" />
             </div>
+            }
 
             @if (error()) { <div class="text-rose-400 text-sm">{{ error() }}</div> }
           </div>
@@ -1068,6 +1098,7 @@ export class AutomationsView {
     if (t.kind === 'storm_near') return 'burza w pobliżu (wyładowania)';
     if (t.kind === 'arm') return t.armed ? 'dom uzbrojony' : 'dom rozbrojony';
     if (t.kind === 'alarm') return 'alarm (włamanie)';
+    if (t.kind === 'manual') return 'tylko przyciskiem lub głosem';
     if (t.kind === 'motion') return `ruch/otwarcie: ${t.deviceIds.map((id) => this.deviceName(id)).join(', ') || '—'}`;
     if (t.kind === 'weather_warning') return `ostrzeżenie IMGW od ${t.minLevel}°${t.match ? ` („${t.match}”)` : ''}`;
     if (t.kind === 'sun') return `${t.event === 'sunrise' ? 'wschód' : 'zachód'} słońca${t.offsetMin ? (t.offsetMin > 0 ? ' +' : ' ') + t.offsetMin + ' min' : ''}`;
@@ -1094,7 +1125,10 @@ export class AutomationsView {
       if (kind === 'button' && (d.cooldownSec ?? 30) >= 30) d.cooldownSec = 1;
       else if (kind !== 'button' && kind !== 'weather_warning' && kind !== 'storm_near' && kind !== 'arm' && kind !== 'alarm' && d.cooldownSec === 1) d.cooldownSec = 30;
       if (kind === 'device_state') d.trigger = { kind, deviceId: '', attribute: 'last_temperature', op: '<', value: 20 };
-      else if (kind === 'motion') d.trigger = { kind, deviceIds: [] };
+      else if (kind === 'manual') {
+        d.trigger = { kind };
+        d.scene ??= { icon: DEFAULT_SCENE_ICON };
+      } else if (kind === 'motion') d.trigger = { kind, deviceIds: [] };
       else if (kind === 'schedule') d.trigger = { kind, time: '07:00', days: [] };
       else if (kind === 'sun') d.trigger = { kind, event: 'sunset', offsetMin: 0 };
       else if (kind === 'button') {
@@ -1195,6 +1229,14 @@ export class AutomationsView {
   setSetpoint(i: number, v: number): void { this.set((d) => { const a = d.actions[i]; if (a.kind === 'device_command') a.command = { current_heating_setpoint: v }; }); }
 
   // --- list actions ---
+  readonly sceneIcons = SCENE_ICONS;
+  readonly defaultSceneIcon = DEFAULT_SCENE_ICON;
+  /** Nowa scena: sam przycisk na Pulpicie i lista akcji. */
+  startScene(): void {
+    this.error.set(null);
+    this.draft.set({ ...newDraft(), trigger: { kind: 'manual' }, scene: { icon: DEFAULT_SCENE_ICON } });
+    void this.cctv.load();
+  }
   startNew(): void { this.error.set(null); this.draft.set(newDraft()); void this.cctv.load(); }
   /** Szablon: czujnik ruchu → kamera w pozycję, po minucie bez ruchu powrót. */
   startMotionPtz(): void {

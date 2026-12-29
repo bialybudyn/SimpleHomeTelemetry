@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import type { Backend } from '../context';
-import { APPROACH_RADIUS_M, MAX_ACTION_DELAY_SEC, MAX_MIN_AWAY_MIN, MAX_SUN_OFFSET_MIN, type Automation } from '../../app/models/automation.models';
+import { APPROACH_RADIUS_M, MAX_ACTION_DELAY_SEC, MAX_MIN_AWAY_MIN, MAX_SUN_OFFSET_MIN, DEFAULT_SCENE_ICON, SCENE_ICONS, type Automation } from '../../app/models/automation.models';
 
 const OPS = new Set(['<', '<=', '>', '>=', '==', '!=', 'changed']);
 
@@ -31,6 +31,8 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
     trigger!['match'] = String(trigger?.['match'] ?? '').trim().slice(0, 40);
   } else if (kind === 'arm') {
     trigger!['armed'] = trigger?.['armed'] === true;
+  } else if (kind === 'manual') {
+    // bez parametrów: uruchamia przycisk na Pulpicie albo głos
   } else if (kind === 'alarm') {
     // bez parametrów: czujniki w ustawieniach alarmu
   } else if (kind === 'sun') {
@@ -113,15 +115,19 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
     if (Math.round(off)) c['offsetMin'] = Math.round(off);
     else delete c['offsetMin'];
   }
+  // Przycisk sceny wykonuje same akcje — przy wyzwalaczu „tylko przyciskiem” warunki i harmonogram nic by nie robiły
+  const manual = kind === 'manual';
+  const scene = b['scene'] as Record<string, unknown> | null | undefined;
   const value: Omit<Automation, 'id'> = {
     name,
     enabled: b['enabled'] !== false,
     trigger: trigger as Automation['trigger'],
-    conditions,
+    conditions: manual ? { logic: 'AND', items: [] } : conditions,
     actions: actions as Automation['actions'],
-    active,
+    active: manual ? undefined : active,
     cooldownSec: typeof b['cooldownSec'] === 'number' ? b['cooldownSec'] : undefined,
-    armedOnly: b['armedOnly'] === true ? true : undefined,
+    scene: scene && typeof scene === 'object' ? { icon: SCENE_ICONS.some((i) => i.icon === scene['icon']) ? String(scene['icon']) : DEFAULT_SCENE_ICON } : null,
+    armedOnly: b['armedOnly'] === true && !manual ? true : undefined,
     cancelOnRevert: typeof b['cancelOnRevert'] === 'boolean' ? (b['cancelOnRevert'] as boolean) : undefined,
     room: typeof b['room'] === 'string' && b['room'].trim() ? b['room'].trim().replace(/\s+/g, ' ').slice(0, 40) : null,
     lastRun: null,

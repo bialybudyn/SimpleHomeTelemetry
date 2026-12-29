@@ -109,6 +109,8 @@ export class Telemetry {
   readonly calendarToast = signal<{ id: string; title: string; start: string; minutes: number; location: string | null; sourceName: string; color: string } | null>(null);
   private calendarToastTimer: ReturnType<typeof setTimeout> | null = null;
   /** Ostatnio uruchomiona automatyzacja (do podglądu na żywo w widoku Automatyzacje). */
+  /** Rośnie po każdej zmianie listy automatyzacji (sceny na Pulpicie wczytują ją wtedy ponownie). */
+  readonly automationsVersion = signal(0);
   readonly lastAutomationRun = signal<{ id: string; name: string; result: string; timestamp: string } | null>(null);
 
   readonly isMuted = signal<boolean>(false);
@@ -873,6 +875,9 @@ export class Telemetry {
         break;
       case 'system_alert':
         this.fetchNotifications();
+        break;
+      case 'automations_changed':
+        this.automationsVersion.update((v) => v + 1);
         break;
       case 'automation_ran':
         this.lastAutomationRun.set({

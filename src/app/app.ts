@@ -35,6 +35,7 @@ import { CctvView } from './components/cctv-view/cctv-view';
 import { WeatherWidget } from './components/weather-widget/weather-widget';
 import { VoiceControl } from './components/voice-control/voice-control';
 import { HeatingTiles } from './components/heating-modal/heating-tiles';
+import { ScenesPanel } from './components/scenes-panel/scenes-panel';
 import { ArmToggle } from './components/arm-toggle/arm-toggle';
 import { PresenceCard } from './components/presence-card/presence-card';
 import { AlarmOverlay } from './components/arm-toggle/alarm-overlay';
@@ -96,6 +97,7 @@ interface DashGroup {
     PresenceCard,
     HeatingTiles,
     ArmToggle,
+    ScenesPanel,
     AlarmOverlay,
     DeviceConfigModal,
     AutomationsView,
