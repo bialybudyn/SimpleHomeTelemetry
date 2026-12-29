@@ -278,13 +278,13 @@ export function systemRouter(b: Backend): Router {
   // Apka używa tego, by po wejściu w domowe WiFi samoczynnie przełączyć się na szybki lokalny adres.
   r.get('/api/net/lan-ips', (_req, res) => {
     const ips: string[] = [];
+    const remote: string[] = [];
     for (const [name, addrs] of Object.entries(networkInterfaces())) {
-      if (/^zt/i.test(name)) continue;
       for (const a of addrs ?? []) {
-        if (a.family === 'IPv4' && !a.internal) ips.push(a.address);
+        if (a.family === 'IPv4' && !a.internal) (/^zt/i.test(name) ? remote : ips).push(a.address);
       }
     }
-    res.json({ ips });
+    res.json({ ips, remote });
   });
 
   return r;

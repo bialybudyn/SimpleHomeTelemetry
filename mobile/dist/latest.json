@@ -1,1 +1,1 @@
-{"versionCode":23,"versionName":"0.9.7","notes":"Automatyzacja „podjazd pod dom”: pozycja wysyłana też przez ZeroTier, częstszy GPS w drodze do domu, zaległe odczyty dosyłane po odzyskaniu łączności."}
+{"versionCode":24,"versionName":"0.9.8","notes":"Szybsze łączenie: apka pyta oba adresy naraz i nie czeka już na nieosiągalny. „Mów do domu” i „hej dom” same wybierają działający adres (w domu lokalny, poza domem ZeroTier)."}

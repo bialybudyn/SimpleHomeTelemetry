@@ -106,8 +106,7 @@ public class HotwordService extends Service {
     private void loop() {
         String base = AlarmPrefs.hotwordBase(this);
         if (base == null || base.isEmpty()) { updateNotification("Brak adresu panelu — otwórz aplikację."); return; }
-        base = base.replaceAll("/+$", "");
-        String wsUrl = base + "/ws/voice";
+        final String saved = base.replaceAll("/+$", "");
         client = new OkHttpClient.Builder()
                 .pingInterval(20, TimeUnit.SECONDS)
                 .connectTimeout(12, TimeUnit.SECONDS)
@@ -115,7 +114,10 @@ public class HotwordService extends Service {
                 .build();
         while (running) {
             try {
-                connectAndStream(base, wsUrl);
+                // Adres wybieramy przy każdym łączeniu: w domu lokalny, poza domem ZeroTier
+                String now = PanelAddress.pick(this, saved);
+                if (!running) break;
+                connectAndStream(now, now + "/ws/voice");
             } catch (Exception e) {
                 Log.w(TAG, "pętla: " + e.getMessage());
             }
@@ -129,8 +131,8 @@ public class HotwordService extends Service {
         wsOpen = false;
         final boolean[] done = { false };
         Request.Builder rb = new Request.Builder().url(wsUrl);
-        String cookie = CookieManager.getInstance().getCookie(base);
-        if (cookie != null && !cookie.isEmpty()) rb.header("Cookie", cookie);
+        String cookie = PanelAddress.cookie(this, base);
+        if (!cookie.isEmpty()) rb.header("Cookie", cookie);
         rb.header("Origin", base); // panel traktuje nasłuch jak połączenie z tego samego źródła
         WebSocket sock = client.newWebSocket(rb.build(), new WebSocketListener() {
             @Override public void onOpen(WebSocket w, Response r) {

@@ -160,17 +160,24 @@ public class VoiceActivity extends Activity {
 
     private void connect(String base) {
         if (base == null || base.isEmpty()) { setStatus("Brak adresu panelu."); doneSoon(2200); return; }
-        base = base.replaceAll("/+$", "");
-        final String origin = base;
-        String wsUrl = base + "/ws/voice";
+        final String saved = base.replaceAll("/+$", "");
+        // W domu odpowiada adres lokalny, poza domem ZeroTier — bierzemy ten, który działa teraz
+        new Thread(() -> {
+            String now = PanelAddress.pick(this, saved);
+            runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) open(now); });
+        }, "voice-address").start();
+    }
+
+    private void open(String origin) {
+        String wsUrl = origin + "/ws/voice";
         client = new OkHttpClient.Builder()
                 .pingInterval(20, TimeUnit.SECONDS)
                 .connectTimeout(12, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
                 .build();
         Request.Builder rb = new Request.Builder().url(wsUrl);
-        String cookie = CookieManager.getInstance().getCookie(origin);
-        if (cookie != null && !cookie.isEmpty()) rb.header("Cookie", cookie);
+        String cookie = PanelAddress.cookie(this, origin);
+        if (!cookie.isEmpty()) rb.header("Cookie", cookie);
         rb.header("Origin", origin);
         main.postDelayed(timeout, TIMEOUT_MS);
         ws = client.newWebSocket(rb.build(), new WebSocketListener() {
