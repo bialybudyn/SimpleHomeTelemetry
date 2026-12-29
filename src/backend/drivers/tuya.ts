@@ -224,7 +224,7 @@ export class TuyaDriver implements Driver {
   async sendCommand(dev: Device, command: Record<string, unknown>): Promise<CommandResult> {
     const conn = this.conns.get(dev.ieee_address);
     if (!conn?.connected) return { success: false, message: 'Brak połączenia z urządzeniem Tuya (sprawdź IP, Local Key i wersję protokołu).' };
-    const dps = commandToDps(command, effectiveDpMap(dev));
+    const dps = commandToDps(command, effectiveDpMap(dev), dev.raw_state);
     if (Object.keys(dps).length === 0) {
       return { success: false, message: 'Nie znam numeru DP dla tego polecenia — uzupełnij mapę DP urządzenia.' };
     }

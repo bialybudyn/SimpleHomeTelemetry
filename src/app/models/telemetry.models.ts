@@ -1,6 +1,6 @@
 import type { CameraSchedule, ScheduleState } from './cctv-schedule.models';
 
-export type DeviceCategory = 'climate' | 'fan' | 'plug' | 'switch' | 'sensor' | 'smoke' | 'contact' | 'occupancy' | 'water_leak' | 'button' | 'tv' | 'valve';
+export type DeviceCategory = 'climate' | 'fan' | 'plug' | 'switch' | 'sensor' | 'smoke' | 'contact' | 'occupancy' | 'water_leak' | 'button' | 'tv' | 'valve' | 'vacuum';
 
 export type DeviceDriver = 'zigbee2mqtt' | 'sonoff' | 'tuya' | 'tv';
 
@@ -126,6 +126,18 @@ export interface Device {
   fan_heat?: boolean | null;                // Grzanie
   fan_heat_level?: string | null;           // Poziom grzania
   fan_beep?: boolean | null;                // Dźwięk przycisków
+
+  // Robot odkurzający (Tuya, kategoria „sd”); state ON = sprząta
+  vacuum_status?: string | null;            // stan z urządzenia, małymi literami (np. „charging_base”)
+  vacuum_mode?: string | null;              // tryb sprzątania (smart, wall_follow, spiral, chargego…)
+  vacuum_suction?: string | null;           // siła ssania (gentle, quiet, normal, strong)
+  vacuum_edge_brush?: number | null;        // pozostała żywotność szczotki bocznej (%)
+  vacuum_roll_brush?: number | null;        // pozostała żywotność szczotki głównej (%)
+  vacuum_filter?: number | null;            // pozostała żywotność filtra (%)
+  vacuum_time?: number | null;              // czas sprzątania (min)
+  vacuum_fault?: number | null;             // bity błędów, 0 = brak
+  vacuum_caps?: { modes: string[]; suction: string[]; locate: boolean } | null;
+
   // Telewizory (LG webOS / Philips JointSPACE)
   tv_brand?: TvBrand | null;
   /** Wersja API: LG 'ws' | 'wss', Philips '6' | '5' | '1'. */

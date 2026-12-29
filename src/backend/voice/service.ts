@@ -105,7 +105,7 @@ const list = (names: string[]) => (names.length <= 1 ? names.join('') : `${names
 /** Słowa nazw, które mówią o typie, a nie o konkretnym urządzeniu („Czujnik C Salon”). */
 const GENERIC = new Set(['czujnik', 'c', 'termostat', 'telewizor', 'gniazdko', 'drzwi', 'ruchu', 'przycisk', 'sterownik', 'w', 'na', 'i', 'swiatla', 'swiatlo', 'lampa', 'lampki', 'zew']);
 
-const CONTROLLABLE = new Set(['plug', 'switch', 'fan', 'tv']);
+const CONTROLLABLE = new Set(['plug', 'switch', 'fan', 'tv', 'vacuum']);
 
 function typeFits(d: Device, t: SpokenType): boolean {
   const c = d.category ?? '';
@@ -119,6 +119,8 @@ function typeFits(d: Device, t: SpokenType): boolean {
       return c === 'tv';
     case 'fan':
       return c === 'fan';
+    case 'vacuum':
+      return c === 'vacuum';
     case 'climate':
       return c === 'climate';
     case 'sensor':
@@ -245,7 +247,7 @@ export class VoiceService {
     const ds =
       what === 'lights'
         ? this.lights().filter(inFloor)
-        : this.devices().filter((d) => inFloor(d) && CONTROLLABLE.has(d.category ?? '') && !boilerIds.has(d.ieee_address) && !isDinRelay(d) && !this.lockReason(d));
+        : this.devices().filter((d) => inFloor(d) && d.category !== 'vacuum' && CONTROLLABLE.has(d.category ?? '') && !boilerIds.has(d.ieee_address) && !isDinRelay(d) && !this.lockReason(d));
     if (!ds.length) return `piętro ${f.name}: brak ${what === 'lights' ? 'świateł' : 'urządzeń'}`;
     const res = await Promise.all(ds.map((d) => this.send(d, { state: on ? 'ON' : 'OFF' }).then((x) => ({ d, ok: x.success }))));
     const bad = res.filter((x) => !x.ok).map((x) => x.d.friendly_name);
@@ -466,7 +468,9 @@ export class VoiceService {
           return done(bad.length === 0, [head, bad.length ? `Nie wykonano: ${list(bad)}.` : '', skip].filter(Boolean).join(' '), ds);
         };
         const powerOne = (d: Device) => this.power(d, intent.on === 'toggle' ? !isOn(d) : intent.on, done);
-        const pool = all.filter((d) => CONTROLLABLE.has(d.category ?? '') && !boilerIds.has(d.ieee_address) && !isDinRelay(d));
+        // „włącz wszystko na górze” nie ma wysyłać odkurzacza na sprzątanie — trzeba go nazwać wprost
+        const skipVacuum = intent.all && !intent.types.includes('vacuum');
+        const pool = all.filter((d) => CONTROLLABLE.has(d.category ?? '') && !(skipVacuum && d.category === 'vacuum') && !boilerIds.has(d.ieee_address) && !isDinRelay(d));
         // Zablokowane (piec, DIN) biorą udział w dopasowaniu nazwy, żeby „wyłącz stycznik w kanciapie”
         // odmówiło, a nie wyłączyło innego urządzenia z tego pomieszczenia
         const locked = all.filter((d) => CONTROLLABLE.has(d.category ?? '') && this.lockReason(d));

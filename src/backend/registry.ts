@@ -4,6 +4,7 @@ import type { History } from './history';
 import type { Notifier } from './notifications';
 import { applyFlatFields, numericSamples } from './state-mapper';
 import { effectiveDpMap, fanCapabilities } from './drivers/tuya-protocol';
+import { vacuumCapabilities } from './drivers/tuya-vacuum';
 import type { Device, DeviceAuditLog, DeviceDriver } from '../app/models/telemetry.models';
 import { BUTTON_CLICK_CODES } from '../app/models/telemetry.models';
 import { scheduleActive, scheduleState, scheduleLocation } from './cctv/schedule';
@@ -329,7 +330,8 @@ export class DeviceRegistry {
     if (dev.driver === 'tv') copy.has_tv_pairing = Boolean(dev.tv_client_key || dev.tv_auth_key || dev.tv_api === '1' || dev.tv_api === '5');
     for (const f of SECRET_FIELDS) delete copy[f];
     copy.connection_status = this.isOnline(dev) ? (dev.connection_status ?? 'online') : 'offline';
-    if (dev.driver === 'tuya') copy.fan_caps = fanCapabilities(effectiveDpMap(dev)) ?? null;
+    if (dev.driver === 'tuya' && dev.category === 'vacuum') copy.vacuum_caps = vacuumCapabilities(effectiveDpMap(dev)) ?? null;
+    else if (dev.driver === 'tuya') copy.fan_caps = fanCapabilities(effectiveDpMap(dev)) ?? null;
     copy.alarm_state = dev.alarm_schedule ? scheduleState(dev.alarm_schedule, new Date(), scheduleLocation(this.db)) : null;
     return copy;
   }
@@ -388,7 +390,8 @@ export class DeviceRegistry {
 
   private checkAlarms(dev: Device, state: Record<string, unknown>): void {
     if (dev.is_deleted) return;
-    if (typeof state['battery'] === 'number' && state['battery'] <= BATTERY_ALERT_LEVEL) {
+    // Robot odkurzający sam wraca się naładować — jego bateria nie jest do wymiany
+    if (dev.category !== 'vacuum' && typeof state['battery'] === 'number' && state['battery'] <= BATTERY_ALERT_LEVEL) {
       this.notifier.battery(dev, state['battery']);
     }
     const temp = typeof state['temperature'] === 'number' ? state['temperature'] : undefined;

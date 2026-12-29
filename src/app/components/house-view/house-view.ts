@@ -36,6 +36,7 @@ const ICON: Record<string, string> = {
   climate: 'thermostat',
   valve: 'thermostat',
   fan: 'air',
+  vacuum: 'cleaning_services',
   sensor: 'sensors',
   smoke: 'local_fire_department',
   contact: 'sensor_door',
@@ -461,8 +462,8 @@ export class HouseView implements OnInit {
 
   onDevice(d: Device): void {
     this.snapshot.set(null);
-    // Zwykły przełącznik (światło, gniazdko) — przełącz od razu. Przekaźnik DIN i czujniki — pokaż dane w panelu.
-    if (this.isSwitchable(d) && !this.isDinSwitch(d)) {
+    // Zwykły przełącznik (światło, gniazdko) — przełącz od razu. Przekaźnik DIN, odkurzacz i czujniki — pokaż dane w panelu.
+    if (this.isSwitchable(d) && !this.isDinSwitch(d) && d.category !== 'vacuum') {
       void this.telemetry.sendDeviceCommand(d.ieee_address, { state: this.isOn(d) ? 'OFF' : 'ON' });
       return;
     }

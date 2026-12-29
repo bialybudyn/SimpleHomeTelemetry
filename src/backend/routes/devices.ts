@@ -15,7 +15,7 @@ const id = (req: Request) => String(req.params['id'] ?? '');
 const climateForbidden = (req: Request, dev?: { category?: string } | null): boolean =>
   dev?.category === 'climate' && (req.account?.role ?? 'admin') !== 'admin';
 
-const CATEGORIES: DeviceCategory[] = ['climate', 'fan', 'plug', 'switch', 'sensor', 'smoke', 'contact', 'occupancy', 'water_leak', 'tv', 'valve'];
+const CATEGORIES: DeviceCategory[] = ['climate', 'fan', 'plug', 'switch', 'sensor', 'smoke', 'contact', 'occupancy', 'water_leak', 'tv', 'valve', 'vacuum'];
 
 const FLOORPLAN_KEY = 'floorplan';
 /** Zakres współrzędnych planu: luźniejszy niż 0..1, by plan mógł „rosnąć” poza bazowy obszar. */

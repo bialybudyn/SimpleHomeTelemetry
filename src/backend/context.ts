@@ -476,7 +476,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   });
 
   // Sterowanie urządzeniem (gniazdo/przełącznik/wentylator) — wspólne dla bota i zleceń jednorazowych
-  const CONTROLLABLE = new Set(['plug', 'switch', 'fan', 'valve']);
+  const CONTROLLABLE = new Set(['plug', 'switch', 'fan', 'valve', 'vacuum']);
   const setPower = async (id: string, on: boolean): Promise<string> => {
     const dev = registry.get(id);
     if (!dev) return 'urządzenie nieznane';

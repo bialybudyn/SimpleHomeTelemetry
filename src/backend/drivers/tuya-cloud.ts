@@ -55,6 +55,8 @@ export function tuyaCategory(cat: string | undefined): DeviceCategory {
     case 'fs':
     case 'fsd':
       return 'fan';
+    case 'sd':
+      return 'vacuum';
     case 'ywbj':
       return 'smoke';
     case 'wsdcg':

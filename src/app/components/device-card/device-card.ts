@@ -13,6 +13,7 @@ import { SensorFeedPicker } from './sensor-feed-picker';
 import { exposedProps, feedKindOf } from '../../models/sensor-feed.models';
 import { Icon } from '../../utils/icon';
 import { Device, DeviceCategory } from '../../models/telemetry.models';
+import { VACUUM_ACTIVITY_LABELS, VACUUM_MODE_LABELS, VACUUM_SUCTION_LABELS, vacuumActivity, vacuumFaultText } from '../../models/vacuum.models';
 import { formatEuropeanDateTime, formatEuropeanDate, format24hTime } from '../../utils/date-format';
 import { Telemetry } from '../../services/telemetry';
 import { Auth } from '../../services/auth';
@@ -1239,6 +1240,96 @@ import {
       }
 
       <!-- 6a. ELEKTROZAWÓR WODY (SONOFF SWV / SWV-BSP): ON = otwarty -->
+      @else if (category() === 'vacuum') {
+        <div class="space-y-3 mb-4">
+          <div class="p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" [class.bg-teal-950]="vacuumBusy()" [class.text-teal-300]="vacuumBusy()" [class.bg-slate-900]="!vacuumBusy()" [class.text-slate-500]="!vacuumBusy()">
+              <mat-icon class="text-xl">cleaning_services</mat-icon>
+            </div>
+            <div class="min-w-0">
+              <div class="text-base font-bold tracking-tight" [class.text-teal-300]="vacuumBusy()" [class.text-slate-200]="!vacuumBusy()">{{ vacuumLabel() }}</div>
+              @if (vacuumBusy() && device().vacuum_time) {
+                <div class="text-[11px] text-slate-400">Sprząta od {{ device().vacuum_time }} min</div>
+              }
+            </div>
+          </div>
+
+          @if (vacuumFault()) {
+            <div class="p-2.5 rounded-xl bg-rose-950/30 border border-rose-500/30 text-rose-200 text-xs flex items-center gap-1.5">
+              <mat-icon class="text-sm !w-4 !h-4 text-rose-400 shrink-0">warning</mat-icon>
+              <span>Sprawdź odkurzacz: {{ vacuumFault() }}</span>
+            </div>
+          }
+
+          <div class="grid grid-cols-3 gap-1.5 text-[11px] font-semibold">
+            <button
+              (click)="vacuumCommand({ vacuum_action: vacuumBusy() ? 'pause' : 'start' }, $event)"
+              class="p-2 rounded-lg bg-teal-700 hover:bg-teal-600 text-white flex flex-col items-center gap-1 transition-colors cursor-pointer"
+            >
+              <mat-icon class="text-base !w-4 !h-4">{{ vacuumBusy() ? 'pause' : 'play_arrow' }}</mat-icon>
+              <span>{{ vacuumBusy() ? 'Pauza' : 'Sprzątaj' }}</span>
+            </button>
+            <button
+              (click)="vacuumCommand({ vacuum_action: 'dock' }, $event)"
+              class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex flex-col items-center gap-1 transition-colors cursor-pointer"
+            >
+              <mat-icon class="text-base !w-4 !h-4">home</mat-icon>
+              <span>Do bazy</span>
+            </button>
+            <button
+              (click)="vacuumCommand({ vacuum_action: 'locate' }, $event)"
+              [disabled]="!device().vacuum_caps?.locate"
+              class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex flex-col items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
+            >
+              <mat-icon class="text-base !w-4 !h-4">volume_up</mat-icon>
+              <span>Znajdź</span>
+            </button>
+          </div>
+
+          @if (device().vacuum_caps?.modes?.length) {
+            <div>
+              <div class="text-[11px] text-slate-400 mb-1">Sprzątaj w trybie</div>
+              <div class="flex gap-1.5 text-[11px]">
+                @for (mode of device().vacuum_caps!.modes; track mode) {
+                  <button
+                    (click)="vacuumCommand({ vacuum_mode: mode }, $event)"
+                    class="flex-1 px-1 py-1.5 rounded-lg border transition-colors cursor-pointer"
+                    [class]="device().vacuum_mode === mode ? 'bg-teal-950/60 border-teal-700/80 text-teal-300' : 'bg-slate-950 border-slate-800 text-slate-400'"
+                  >{{ vacuumModeLabel(mode) }}</button>
+                }
+              </div>
+            </div>
+          }
+
+          @if (device().vacuum_caps?.suction?.length) {
+            <div>
+              <div class="text-[11px] text-slate-400 mb-1">Siła ssania</div>
+              <div class="flex gap-1.5 text-[11px]">
+                @for (s of device().vacuum_caps!.suction; track s) {
+                  <button
+                    (click)="vacuumCommand({ vacuum_suction: s }, $event)"
+                    class="flex-1 min-w-0 px-1 py-1.5 rounded-lg border transition-colors cursor-pointer truncate"
+                    [class]="device().vacuum_suction === s ? 'bg-teal-950/60 border-teal-700/80 text-teal-300' : 'bg-slate-950 border-slate-800 text-slate-400'"
+                  >{{ vacuumSuctionLabel(s) }}</button>
+                }
+              </div>
+            </div>
+          }
+
+          @if (vacuumParts().length) {
+            <div class="space-y-1 text-[11px]">
+              <div class="text-slate-400">Zużycie części (ile zostało)</div>
+              @for (p of vacuumParts(); track p.label) {
+                <div class="flex justify-between">
+                  <span class="text-slate-400">{{ p.label }}</span>
+                  <span class="font-mono font-semibold" [class]="p.value <= 10 ? 'text-rose-400' : 'text-slate-200'">{{ p.value }}%{{ p.value === 0 ? ' — do wymiany' : '' }}</span>
+                </div>
+              }
+            </div>
+          }
+        </div>
+      }
+
       @else if (category() === 'valve') {
         <div class="space-y-3 mb-4">
           <div class="p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 flex items-center justify-between gap-3">
@@ -2146,6 +2237,8 @@ export class DeviceCard {
         return 'Czujka dymu';
       case 'fan':
         return 'Wentylator';
+      case 'vacuum':
+        return 'Odkurzacz';
       case 'climate':
         return 'Głowica termostatyczna';
       case 'plug':
@@ -2175,6 +2268,8 @@ export class DeviceCard {
         return 'bg-red-500/10 text-red-400 border-red-500/30';
       case 'fan':
         return 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20';
+      case 'vacuum':
+        return 'bg-teal-500/10 text-teal-300 border-teal-500/30';
       case 'climate':
         return 'bg-rose-500/10 text-rose-400 border-rose-500/20';
       case 'plug':
@@ -2196,6 +2291,34 @@ export class DeviceCard {
         return 'bg-slate-800 text-slate-300 border-slate-700';
     }
   });
+
+  // --- robot odkurzający ---
+
+  readonly vacuumActivity = computed(() => vacuumActivity(this.device()));
+  readonly vacuumBusy = computed(() => this.vacuumActivity() === 'cleaning');
+  readonly vacuumLabel = computed(() => VACUUM_ACTIVITY_LABELS[this.vacuumActivity()]);
+  readonly vacuumFault = computed(() => vacuumFaultText(this.device().vacuum_fault));
+  readonly vacuumParts = computed(() => {
+    const d = this.device();
+    return [
+      { label: 'Szczotka boczna', value: d.vacuum_edge_brush },
+      { label: 'Szczotka główna', value: d.vacuum_roll_brush },
+      { label: 'Filtr', value: d.vacuum_filter },
+    ].filter((p): p is { label: string; value: number } => typeof p.value === 'number');
+  });
+
+  vacuumModeLabel(mode: string): string {
+    return VACUUM_MODE_LABELS[mode] ?? mode;
+  }
+
+  vacuumSuctionLabel(suction: string): string {
+    return VACUUM_SUCTION_LABELS[suction] ?? suction;
+  }
+
+  vacuumCommand(command: Record<string, unknown>, event: Event): void {
+    event.stopPropagation();
+    this.commandRequested.emit({ device: this.device(), command });
+  }
 
   // --- elektrozawór wody ---
 

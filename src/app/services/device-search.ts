@@ -5,6 +5,7 @@ import type { Device } from '../models/telemetry.models';
 const CATEGORY_WORDS: Record<string, string> = {
   climate: 'głowica termostat grzejnik',
   fan: 'wentylator',
+  vacuum: 'odkurzacz robot sprzątanie',
   plug: 'gniazdko gniazdo wtyczka',
   switch: 'przekaźnik wyłącznik włącznik światło',
   sensor: 'czujnik temperatura wilgotność termometr',

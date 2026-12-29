@@ -1,4 +1,5 @@
 import type { TuyaDpSpec } from '../../app/models/telemetry.models';
+import { isVacuumMap, normalizeVacuumDps, vacuumCommandToDps, vacuumDpMap } from './tuya-vacuum';
 
 /**
  * Tłumaczenie punktów danych (DP) Tuya na atrybuty panelu i z powrotem.
@@ -80,7 +81,8 @@ const PRODUCT_DP_MAPS: Record<string, Record<string, TuyaDpSpec>> = {
 };
 
 /** Mapa DP do użycia: zapisana w urządzeniu, a gdy jej brak — wbudowany profil produktu. */
-export function effectiveDpMap(dev: { tuya_dp_map?: Record<string, TuyaDpSpec> | null; tuya_product_name?: string | null }): Record<string, TuyaDpSpec> | null {
+export function effectiveDpMap(dev: { category?: string; tuya_dp_map?: Record<string, TuyaDpSpec> | null; tuya_product_name?: string | null }): Record<string, TuyaDpSpec> | null {
+  if (dev.category === 'vacuum') return vacuumDpMap(hasDpMap(dev.tuya_dp_map) ? dev.tuya_dp_map : null);
   if (hasDpMap(dev.tuya_dp_map)) return dev.tuya_dp_map;
   return (dev.tuya_product_name && PRODUCT_DP_MAPS[dev.tuya_product_name.trim()]) || null;
 }
@@ -140,6 +142,7 @@ const FALLBACK_SWITCH_DP = '1';
 
 /** DP -> znormalizowany stan. */
 export function normalizeTuyaDps(dps: Record<string, unknown>, dpMap: Record<string, TuyaDpSpec> | null | undefined): Record<string, unknown> {
+  if (dpMap && isVacuumMap(dpMap)) return normalizeVacuumDps(dps, dpMap);
   const out: Record<string, unknown> = {};
   const mapped = hasDpMap(dpMap);
   for (const [dpId, raw] of Object.entries(dps)) {
@@ -168,7 +171,8 @@ export function normalizeTuyaDps(dps: Record<string, unknown>, dpMap: Record<str
 }
 
 /** Polecenie z panelu -> DP do wysłania. Obsługuje `dps: {...}` i klucze `dp_<id>` bez mapy. */
-export function commandToDps(command: Record<string, unknown>, dpMap: Record<string, TuyaDpSpec> | null | undefined): Record<string, unknown> {
+export function commandToDps(command: Record<string, unknown>, dpMap: Record<string, TuyaDpSpec> | null | undefined, rawState?: Record<string, unknown> | null): Record<string, unknown> {
+  if (dpMap && isVacuumMap(dpMap)) return vacuumCommandToDps(command, dpMap, rawState);
   const dps: Record<string, unknown> = {};
   const raw = command['dps'];
   if (raw && typeof raw === 'object') Object.assign(dps, raw as Record<string, unknown>);

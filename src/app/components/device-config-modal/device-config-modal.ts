@@ -292,6 +292,7 @@ type Brand = 'sonoff' | 'tuya';
                   <option value="plug">Gniazdko</option>
                   <option value="switch">Przełącznik</option>
                   <option value="fan">Wentylator</option>
+                  <option value="vacuum">Odkurzacz</option>
                   <option value="smoke">Czujka dymu</option>
                   <option value="sensor">Czujnik</option>
                 </select>

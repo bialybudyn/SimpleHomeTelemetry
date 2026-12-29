@@ -165,13 +165,14 @@ export function floorsIn<F extends { name: string }>(words: string[], floors: F[
 
 // --- typy urządzeń w mowie ---
 
-export type SpokenType = 'light' | 'plug' | 'tv' | 'fan' | 'climate' | 'sensor' | 'contact' | 'occupancy' | 'heating' | 'fireplace' | 'automation';
+export type SpokenType = 'light' | 'plug' | 'tv' | 'fan' | 'vacuum' | 'climate' | 'sensor' | 'contact' | 'occupancy' | 'heating' | 'fireplace' | 'automation';
 
 const TYPE_WORDS: [RegExp, SpokenType][] = [
   [/^(swiat|lamp|oswietl|zarow|zyrandol)/, 'light'],
   [/^(gniazd|wtycz)/, 'plug'],
   [/^(telewiz|tv$|tiwi|telewizj)/, 'tv'],
   [/^(wentylat|wiatrak)/, 'fan'],
+  [/^odkurzacz/, 'vacuum'],
   [/^(termostat|glowic|kaloryfer|grzejnik)/, 'climate'],
   [/^(czujnik|termometr)/, 'sensor'],
   [/^(drzwi|okn|okien|brama|bramy|furtk)/, 'contact'],

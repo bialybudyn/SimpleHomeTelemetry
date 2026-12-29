@@ -796,7 +796,7 @@ export class AnalyticsModal {
     if (!d || this.isEventSensor()) return false;
     const cat = this.category();
     // Telewizor i elektrozawór też: nie mierzą temperatury, a karty „Średnia temp.” były puste
-    if (cat === 'switch' || cat === 'plug' || cat === 'fan' || cat === 'tv' || cat === 'valve') return true;
+    if (cat === 'switch' || cat === 'plug' || cat === 'fan' || cat === 'tv' || cat === 'valve' || cat === 'vacuum') return true;
     // Urządzenie bez kategorii, ze stanem i bez czujnika temperatury
     return cat === 'sensor' && d.state != null && d.last_temperature == null;
   });
