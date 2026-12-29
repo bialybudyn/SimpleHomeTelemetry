@@ -8,6 +8,7 @@ import { Zigbee2MqttDriver } from './drivers/zigbee2mqtt';
 import { SonoffDriver } from './drivers/sonoff';
 import { TuyaDriver } from './drivers/tuya';
 import { TuyaCloudSync } from './tuya-cloud-sync';
+import { VacuumRuns } from './vacuum-runs';
 import { TvDriver } from './drivers/tv/tv';
 import { Watchdog } from './watchdog';
 import { InverterService } from './inverter/service';
@@ -67,6 +68,7 @@ export interface Backend {
   sonoff: SonoffDriver;
   tuya: TuyaDriver;
   tuyaCloud: TuyaCloudSync;
+  vacuumRuns: VacuumRuns;
   tv: TvDriver;
   watchdog: Watchdog;
   inverter: InverterService;
@@ -147,6 +149,8 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   // Gdy urządzenie Tuya uporczywie nie łączy (po przeparowaniu zmienił się Local Key),
   // sterownik prosi o pobranie aktualnych kluczy z chmury (z wbudowanym debounce).
   tuya.onConnectTrouble = () => tuyaCloud.onDeviceTrouble();
+  const vacuumRuns = new VacuumRuns(db);
+  tuya.onMessage = (dev, payload) => vacuumRuns.onMessage(dev, payload);
   const tv = new TvDriver(registry);
   registry.registerDriver(z2m);
   registry.registerDriver(sonoff);
@@ -643,6 +647,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     sonoff,
     tuya,
     tuyaCloud,
+    vacuumRuns,
     tv,
     watchdog,
     inverter,
@@ -680,6 +685,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       cameraListener.start();
       z2m.start();
       sonoff.start();
+      vacuumRuns.start();
       tuya.start();
       tuyaCloud.start();
       tv.start();
@@ -728,6 +734,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       oneShot?.stop();
       cameraFinder.stop();
       rules.stop();
+      vacuumRuns.stop();
       presence.stop();
       calendar.stop();
       heating.stop();

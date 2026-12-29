@@ -62,6 +62,7 @@ export class History {
   deleteDevice(device: string): void {
     this.db.sql.prepare('DELETE FROM samples WHERE device = ?').run(device);
     this.db.sql.prepare('DELETE FROM hourly WHERE device = ?').run(device);
+    this.db.sql.prepare('DELETE FROM vacuum_runs WHERE device = ?').run(device);
     for (const k of this.last.keys()) if (k.startsWith(`${device}\u0000`)) this.last.delete(k);
   }
 
@@ -71,7 +72,7 @@ export class History {
   }
 
   clear(): void {
-    this.db.sql.exec('DELETE FROM samples; DELETE FROM hourly;');
+    this.db.sql.exec('DELETE FROM samples; DELETE FROM hourly; DELETE FROM vacuum_runs;');
     this.last.clear();
   }
 

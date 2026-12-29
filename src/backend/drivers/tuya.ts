@@ -41,6 +41,8 @@ export class TuyaDriver implements Driver {
 
   /** Wywoływane, gdy urządzenie uporczywie nie łączy (podejrzenie zmienionego Local Key po przeparowaniu). */
   onConnectTrouble?: () => void;
+  /** Każda wiadomość z urządzenia, po uwzględnieniu jej w stanie (dziennik sprzątań robota). */
+  onMessage?: (dev: Device, payload: unknown) => void;
 
   constructor(
     private readonly registry: DeviceRegistry,
@@ -125,9 +127,9 @@ export class TuyaDriver implements Driver {
     const id = dev.ieee_address;
 
     const onData = (data: { dps?: Record<string, unknown> }) => {
-      if (!data?.dps) return;
       const current = this.registry.get(id);
-      this.registry.applyState(id, normalizeTuyaDps(data.dps, current ? effectiveDpMap(current) : null));
+      if (data?.dps) this.registry.applyState(id, normalizeTuyaDps(data.dps, current ? effectiveDpMap(current) : null));
+      if (current && data) this.onMessage?.(current, data.dps ?? data);
     };
     api.on('data', onData);
     api.on('dp-refresh', onData);

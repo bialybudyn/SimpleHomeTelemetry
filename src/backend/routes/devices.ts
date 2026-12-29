@@ -138,6 +138,11 @@ export function devicesRouter(b: Backend): Router {
     res.json({ device_ieee: id(req), range, count: points.length, stats, history: points });
   });
 
+  /** Zapisane sprzątania robota (najnowsze pierwsze). */
+  r.get('/api/devices/:id/vacuum-runs', (req, res) => {
+    res.json({ runs: b.vacuumRuns.list(id(req)) });
+  });
+
   /** Zużycie energii dzień po dniu (z licznika urządzenia). */
   r.get('/api/devices/:id/daily-energy', (req, res) => {
     if (climateForbidden(req, b.registry.get(id(req)))) return void res.status(403).json({ detail: 'Termostaty/głowice są dostępne tylko dla administratora.' });

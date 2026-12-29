@@ -58,6 +58,7 @@ const RULES: Rule[] = [
   { method: 'GET', path: re(`/api/devices/(${ID})`), device: true },
   { method: 'GET', path: re(`/api/devices/(${ID})/history`), device: true },
   { method: 'GET', path: re(`/api/devices/(${ID})/daily-energy`), device: true },
+  { method: 'GET', path: re(`/api/devices/(${ID})/vacuum-runs`), device: true },
   { method: 'POST', path: re(`/api/devices/(${ID})/set`), device: true },
   { method: 'POST', path: re(`/api/devices/(${ID})/refresh`), device: true },
   // Kamery: oglądanie i obracanie, bez konfiguracji

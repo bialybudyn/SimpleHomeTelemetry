@@ -63,6 +63,19 @@ export class Db {
         device_name TEXT,
         message TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS vacuum_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        device TEXT NOT NULL,
+        started INTEGER NOT NULL,
+        ended INTEGER,
+        minutes INTEGER,
+        battery_start INTEGER,
+        battery_end INTEGER,
+        result TEXT,
+        fault INTEGER NOT NULL DEFAULT 0,
+        raw TEXT
+      );
+      CREATE INDEX IF NOT EXISTS vacuum_runs_device ON vacuum_runs (device, started);
     `);
   }
 

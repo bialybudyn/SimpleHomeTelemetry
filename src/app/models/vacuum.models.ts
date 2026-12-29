@@ -51,3 +51,16 @@ export function vacuumFaultText(fault: number | null | undefined): string {
   const names = FAULTS.filter((_, i) => fault & (1 << i));
   return names.length ? names.join(', ') : `kod ${fault}`;
 }
+
+/** Jedno zapisane sprzątanie. */
+export interface VacuumRun {
+  id: number;
+  started: string;
+  /** null = jeszcze trwa. */
+  ended: string | null;
+  minutes: number;
+  batteryUsed: number | null;
+  /** done = wrócił do bazy, stopped = stanął poza bazą, fault = stanął z błędem, null = trwa. */
+  result: 'done' | 'stopped' | 'fault' | null;
+  fault: number;
+}

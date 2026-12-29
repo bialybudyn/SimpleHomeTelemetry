@@ -20,11 +20,13 @@ import { Telemetry } from '../../services/telemetry';
 import { Chart, registerables } from 'chart.js';
 import { formatEuropeanDateTime, formatChartTimeLabel } from '../../utils/date-format';
 import { Hint } from '../../utils/hint';
+import { VacuumPanel } from '../vacuum-panel/vacuum-panel';
+import { VACUUM_ACTIVITY_LABELS, vacuumActivity } from '../../models/vacuum.models';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-analytics-modal',
-  imports: [Hint, Icon],
+  imports: [Hint, Icon, VacuumPanel],
   template: `
     @if (device()) {
       <div class="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-150">
@@ -139,6 +141,9 @@ import { Hint } from '../../utils/hint';
 
           <!-- Treść modala -->
           <div class="p-5 space-y-6 overflow-y-auto">
+            @if (category() === 'vacuum') {
+              <app-vacuum-panel [device]="device()!" />
+            }
             <!-- Wybór zakresu czasowego -->
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <span class="text-xs font-medium text-slate-400">Zakres analizy telemetrycznej:</span>
@@ -453,7 +458,7 @@ import { Hint } from '../../utils/hint';
                     <mat-icon class="!w-3.5 !h-3.5 text-xs" [class.text-emerald-400]="device()?.state === 'ON'" [class.text-slate-500]="device()?.state !== 'ON'">power_settings_new</mat-icon>
                   </div>
                   <div class="text-xl font-bold font-mono tabular-nums" [class.text-emerald-400]="device()?.state === 'ON'" [class.text-slate-300]="device()?.state !== 'ON'">
-                    {{ device()?.state === 'ON' ? 'WŁĄCZONY' : device()?.state === 'OFF' ? 'WYŁĄCZONY' : 'brak danych' }}
+                    {{ vacuumLabel() ?? (device()?.state === 'ON' ? 'WŁĄCZONY' : device()?.state === 'OFF' ? 'WYŁĄCZONY' : 'brak danych') }}
                   </div>
                   <div class="text-[11px] text-slate-500 mt-1">
                     Ostatnia zmiana: <span class="text-slate-300 font-mono">{{ stats()?.last_state_change ? formatPointTime(stats()!.last_state_change!) : 'brak w zakresie' }}</span>
@@ -499,6 +504,13 @@ import { Hint } from '../../utils/hint';
                       {{ stats()?.avg_power !== undefined ? stats()?.avg_power + ' W' : 'brak danych' }}
                     </div>
                     <div class="text-[11px] text-slate-500 font-mono mt-1">Max: <span class="text-slate-300">{{ stats()?.max_power !== undefined ? stats()?.max_power + ' W' : '—' }}</span></div>
+                  } @else if (category() === 'vacuum') {
+                    <div class="text-slate-400 mb-1 flex items-center justify-between">
+                      <span>Bateria</span>
+                      <mat-icon class="text-slate-400 !w-3.5 !h-3.5 text-xs">battery_full</mat-icon>
+                    </div>
+                    <div class="text-xl font-bold font-mono text-slate-200 tabular-nums">{{ device()?.battery ?? '—' }}%</div>
+                    <div class="text-[11px] text-slate-500 mt-1">Ostatni odczyt</div>
                   } @else {
                     <div class="text-slate-400 mb-1 flex items-center justify-between">
                       <span>Sygnał (LQI)</span>
@@ -801,6 +813,11 @@ export class AnalyticsModal {
     return cat === 'sensor' && d.state != null && d.last_temperature == null;
   });
 
+  readonly vacuumLabel = computed(() => {
+    const d = this.device();
+    return d && this.category() === 'vacuum' ? VACUUM_ACTIVITY_LABELS[vacuumActivity(d)] : null;
+  });
+
   readonly hasPower = computed(() => {
     const d = this.device();
     return d?.power != null || this.historyPoints().some((p) => p.power != null);
@@ -952,7 +969,8 @@ export class AnalyticsModal {
     const pts = history.filter((p) => p.values?.['state'] !== undefined || p.power != null);
     // Ostatni znany stan ciągniemy do „teraz”, żeby wykres nie kończył się na ostatniej zmianie
     const lastState = [...pts].reverse().find((p) => p.values?.['state'] !== undefined)?.values?.['state'];
-    const now = new Date().toISOString();
+    // Zegar przeglądarki bywa spóźniony względem serwera — „teraz” nie może wypaść przed ostatnim odczytem
+    const now = new Date(Math.max(Date.now(), ...pts.slice(-1).map((p) => Date.parse(p.timestamp)))).toISOString();
     const series = lastState !== undefined ? [...pts, { timestamp: now, values: { state: lastState } } as unknown as TelemetryPoint] : pts;
 
     const labels = series.map((p) => formatChartTimeLabel(p.timestamp, range));
