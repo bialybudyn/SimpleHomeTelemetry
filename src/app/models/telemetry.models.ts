@@ -136,7 +136,7 @@ export interface Device {
   vacuum_filter?: number | null;            // pozostała żywotność filtra (%)
   vacuum_time?: number | null;              // czas sprzątania (min)
   vacuum_fault?: number | null;             // bity błędów, 0 = brak
-  vacuum_caps?: { modes: string[]; suction: string[]; locate: boolean } | null;
+  vacuum_caps?: { modes: string[]; suction: string[]; locate: boolean; reset?: string[] } | null;
 
   // Telewizory (LG webOS / Philips JointSPACE)
   tv_brand?: TvBrand | null;

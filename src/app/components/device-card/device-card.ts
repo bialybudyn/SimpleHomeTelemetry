@@ -1320,9 +1320,18 @@ import {
             <div class="space-y-1 text-[11px]">
               <div class="text-slate-400">Zużycie części (ile zostało)</div>
               @for (p of vacuumParts(); track p.label) {
-                <div class="flex justify-between">
+                <div class="flex items-center justify-between gap-2">
                   <span class="text-slate-400">{{ p.label }}</span>
-                  <span class="font-mono font-semibold" [class]="p.value <= 10 ? 'text-rose-400' : 'text-slate-200'">{{ p.value }}%{{ p.value === 0 ? ' — do wymiany' : '' }}</span>
+                  <span class="flex items-center gap-2">
+                    <span class="font-mono font-semibold" [class]="p.value <= 10 ? 'text-rose-400' : 'text-slate-200'">{{ p.value }}%{{ p.value === 0 ? ' — do wymiany' : '' }}</span>
+                    @if (device().vacuum_caps?.reset?.includes(p.part)) {
+                      <button
+                        (click)="resetVacuumPart(p.part, p.label, $event)"
+                        [disabled]="toggleCooldown()"
+                        class="px-2 py-1 rounded-lg border border-slate-700 bg-slate-950 text-slate-300 hover:text-white font-semibold cursor-pointer disabled:opacity-40"
+                      >Resetuj</button>
+                    }
+                  </span>
                 </div>
               }
             </div>
@@ -2301,10 +2310,10 @@ export class DeviceCard {
   readonly vacuumParts = computed(() => {
     const d = this.device();
     return [
-      { label: 'Szczotka boczna', value: d.vacuum_edge_brush },
-      { label: 'Szczotka główna', value: d.vacuum_roll_brush },
-      { label: 'Filtr', value: d.vacuum_filter },
-    ].filter((p): p is { label: string; value: number } => typeof p.value === 'number');
+      { part: 'edge_brush', label: 'Szczotka boczna', value: d.vacuum_edge_brush },
+      { part: 'roll_brush', label: 'Szczotka główna', value: d.vacuum_roll_brush },
+      { part: 'filter', label: 'Filtr', value: d.vacuum_filter },
+    ].filter((p): p is { part: string; label: string; value: number } => typeof p.value === 'number');
   });
 
   vacuumModeLabel(mode: string): string {
@@ -2313,6 +2322,17 @@ export class DeviceCard {
 
   vacuumSuctionLabel(suction: string): string {
     return VACUUM_SUCTION_LABELS[suction] ?? suction;
+  }
+
+  /** Licznika nie da się cofnąć, więc najpierw pytamy. */
+  async resetVacuumPart(part: string, label: string, event: Event): Promise<void> {
+    event.stopPropagation();
+    const ok = await this.confirmDialog.ask({
+      title: `Zresetować licznik: ${label.toLowerCase()}?`,
+      message: 'Zrób to po wymianie części. Licznik zacznie od nowa i nie da się tego cofnąć.',
+      confirmLabel: 'Resetuj',
+    });
+    if (ok) this.vacuumCommand({ vacuum_reset: part }, event);
   }
 
   vacuumCommand(command: Record<string, unknown>, event: Event): void {

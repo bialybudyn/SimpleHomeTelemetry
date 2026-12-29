@@ -15,6 +15,7 @@ const cloudMap: Record<string, TuyaDpSpec> = {
   '7': { code: 'edge_brush', type: 'Integer', values: { scale: 0 } },
   '8': { code: 'roll_brush', type: 'Integer', values: { scale: 0 } },
   '9': { code: 'filter', type: 'Integer', values: { scale: 0 } },
+  '12': { code: 'reset_filter', type: 'Boolean', values: {} },
   '13': { code: 'seek', type: 'Boolean', values: {} },
   '14': { code: 'suction', type: 'Enum', values: { range: ['strong', 'normal', 'quiet', 'gentle', 'closed'] } },
   '17': { code: 'clean_time', type: 'Integer', values: { scale: 0 } },
@@ -43,6 +44,9 @@ describe('Tuya — robot odkurzający', () => {
     expect(commandToDps({ vacuum_action: 'pause' }, map)).toEqual({ '2': false });
     expect(commandToDps({ vacuum_action: 'dock' }, map)).toEqual({ '3': 'chargego' });
     expect(commandToDps({ vacuum_action: 'locate' }, map)).toEqual({ '13': true });
+    expect(commandToDps({ vacuum_reset: 'filter' }, map)).toEqual({ '12': true });
+    expect(commandToDps({ vacuum_reset: 'edge_brush' }, map)).toEqual({}); // robot bez tego kodu
+    expect(commandToDps({ vacuum_reset: 'nieznane' }, map)).toEqual({});
     expect(commandToDps({ state: 'ON' }, map)).toEqual({ '2': true });
     expect(commandToDps({ state: 'OFF' }, map)).toEqual({ '3': 'chargego' });
     expect(commandToDps({ vacuum_mode: 'wall_follow' }, map)).toEqual({ '3': 'wall_follow' });
@@ -57,7 +61,7 @@ describe('Tuya — robot odkurzający', () => {
   it('bez mapy z chmury używa układu standardowego', () => {
     const std = effectiveDpMap({ category: 'vacuum', tuya_dp_map: null });
     expect(normalizeTuyaDps(local, std)).toMatchObject({ battery: 90, vacuum_suction: 'gentle' });
-    expect(vacuumCapabilities(std)).toEqual({ modes: ['smart', 'wall_follow', 'spiral'], suction: ['strong', 'normal', 'quiet', 'gentle'], locate: true });
+    expect(vacuumCapabilities(std)).toEqual({ modes: ['smart', 'wall_follow', 'spiral'], suction: ['strong', 'normal', 'quiet', 'gentle'], locate: true, reset: ['edge_brush', 'roll_brush', 'filter'] });
   });
 
   it('nazwy stanów różnych modeli i błędy', () => {

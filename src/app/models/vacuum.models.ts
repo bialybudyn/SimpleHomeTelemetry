@@ -52,6 +52,9 @@ export function vacuumFaultText(fault: number | null | undefined): string {
   return names.length ? names.join(', ') : `kod ${fault}`;
 }
 
+/** Części z licznikiem zużycia, który zeruje się po wymianie. */
+export const VACUUM_PARTS = ['edge_brush', 'roll_brush', 'filter'] as const;
+
 /** Jedno zapisane sprzątanie. */
 export interface VacuumRun {
   id: number;

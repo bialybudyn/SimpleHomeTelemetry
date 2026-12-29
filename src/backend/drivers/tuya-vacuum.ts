@@ -1,5 +1,5 @@
 import type { TuyaDpSpec } from '../../app/models/telemetry.models';
-import { VACUUM_MODE_LABELS } from '../../app/models/vacuum.models';
+import { VACUUM_MODE_LABELS, VACUUM_PARTS } from '../../app/models/vacuum.models';
 
 /**
  * Roboty odkurzające Tuya (kategoria „sd”). Osobno od reszty DP, bo te same kody znaczą tu co innego
@@ -32,6 +32,9 @@ export const DEFAULT_VACUUM_DP_MAP: DpMap = {
   '7': { code: 'edge_brush', type: 'Integer', values: { scale: 0, unit: '%' } },
   '8': { code: 'roll_brush', type: 'Integer', values: { scale: 0, unit: '%' } },
   '9': { code: 'filter', type: 'Integer', values: { scale: 0, unit: '%' } },
+  '10': { code: 'reset_edge_brush', type: 'Boolean' },
+  '11': { code: 'reset_roll_brush', type: 'Boolean' },
+  '12': { code: 'reset_filter', type: 'Boolean' },
   '13': { code: 'seek', type: 'Boolean' },
   '14': { code: 'suction', type: 'Enum', values: range('strong', 'normal', 'quiet', 'gentle', 'closed') },
   '17': { code: 'clean_time', type: 'Integer', values: { scale: 0, unit: 'min' } },
@@ -72,7 +75,8 @@ export function normalizeVacuumDps(dps: Record<string, unknown>, map: DpMap): Re
 
 /**
  * Polecenia kafelka: `state` ON/OFF (sprzątaj / wróć do bazy — dla automatyzacji i głosu),
- * `vacuum_action` start | pause | dock | locate, `vacuum_mode`, `vacuum_suction`.
+ * `vacuum_action` start | pause | dock | locate, `vacuum_mode`, `vacuum_suction`,
+ * `vacuum_reset` edge_brush | roll_brush | filter (licznik zużycia po wymianie części).
  * `rawState` mówi, w jakiej postaci robot podaje siłę ssania (nazwa czy numer) — tak samo ją wysyłamy.
  */
 export function vacuumCommandToDps(command: Record<string, unknown>, map: DpMap, rawState?: Record<string, unknown> | null): Record<string, unknown> {
@@ -99,6 +103,9 @@ export function vacuumCommandToDps(command: Record<string, unknown>, map: DpMap,
   const mode = command['vacuum_mode'];
   if (typeof mode === 'string' && rangeOf(find('mode')?.[1]).includes(mode)) put('mode', mode);
 
+  const part = command['vacuum_reset'];
+  if (typeof part === 'string' && (VACUUM_PARTS as readonly string[]).includes(part)) put(`reset_${part}`, true);
+
   const suction = command['vacuum_suction'];
   const suctionDp = find('suction');
   if (typeof suction === 'string' && suctionDp) {
@@ -112,12 +119,13 @@ export function vacuumCommandToDps(command: Record<string, unknown>, map: DpMap,
 }
 
 /** Co kafelek może pokazać dla tego robota. */
-export function vacuumCapabilities(map: DpMap | null | undefined): { modes: string[]; suction: string[]; locate: boolean } | undefined {
+export function vacuumCapabilities(map: DpMap | null | undefined): { modes: string[]; suction: string[]; locate: boolean; reset: string[] } | undefined {
   if (!map || !isVacuumMap(map)) return undefined;
   const byCode = (code: string) => Object.values(map).find((s) => s.code === code);
   return {
     modes: rangeOf(byCode('mode')).filter((m) => m in VACUUM_MODE_LABELS),
     suction: rangeOf(byCode('suction')).filter((s) => s !== 'closed'),
     locate: !!byCode('seek'),
+    reset: VACUUM_PARTS.filter((p) => !!byCode(`reset_${p}`)),
   };
 }
