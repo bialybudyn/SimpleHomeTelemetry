@@ -62,6 +62,8 @@ export interface VacuumRun {
   /** null = jeszcze trwa. */
   ended: string | null;
   minutes: number;
+  /** Sprzątnięty metraż (m²); null, gdy robot go nie podał. */
+  area: number | null;
   batteryUsed: number | null;
   /** done = wrócił do bazy, stopped = stanął poza bazą, fault = stanął z błędem, null = trwa. */
   result: 'done' | 'stopped' | 'fault' | null;

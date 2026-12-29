@@ -69,6 +69,7 @@ export class Db {
         started INTEGER NOT NULL,
         ended INTEGER,
         minutes INTEGER,
+        area REAL,
         battery_start INTEGER,
         battery_end INTEGER,
         result TEXT,
@@ -77,6 +78,8 @@ export class Db {
       );
       CREATE INDEX IF NOT EXISTS vacuum_runs_device ON vacuum_runs (device, started);
     `);
+    const runs = this.sql.prepare('PRAGMA table_info(vacuum_runs)').all() as unknown as { name: string }[];
+    if (!runs.some((c) => c.name === 'area')) this.sql.exec('ALTER TABLE vacuum_runs ADD COLUMN area REAL');
   }
 
   // --- ustawienia (JSON) ---

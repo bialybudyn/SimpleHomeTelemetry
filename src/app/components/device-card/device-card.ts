@@ -1249,7 +1249,7 @@ import {
             <div class="min-w-0">
               <div class="text-base font-bold tracking-tight" [class.text-teal-300]="vacuumBusy()" [class.text-slate-200]="!vacuumBusy()">{{ vacuumLabel() }}</div>
               @if (vacuumBusy() && device().vacuum_time) {
-                <div class="text-[11px] text-slate-400">Sprząta od {{ device().vacuum_time }} min</div>
+                <div class="text-[11px] text-slate-400">Sprząta od {{ device().vacuum_time }} min{{ device().vacuum_area ? ' · ' + device().vacuum_area + ' m²' : '' }}</div>
               }
             </div>
           </div>

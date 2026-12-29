@@ -93,6 +93,7 @@ interface Draft {
           <div class="flex flex-wrap items-center gap-x-4 gap-y-0.5 px-3 py-2 rounded-lg bg-slate-950/80 border border-slate-800 text-xs">
             <span class="font-mono text-slate-200">{{ when(r) }}</span>
             <span class="text-slate-300">{{ r.minutes }} min</span>
+            @if (r.area) { <span class="text-slate-300">{{ r.area }} m²</span> }
             @if (r.batteryUsed) { <span class="text-slate-400">zużył {{ r.batteryUsed }}% baterii</span> }
             <span class="ml-auto font-semibold" [class]="r.result === 'done' ? 'text-emerald-400' : r.result === null ? 'text-teal-300' : 'text-amber-300'">{{ resultText(r) }}</span>
           </div>

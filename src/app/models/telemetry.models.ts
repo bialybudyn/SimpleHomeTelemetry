@@ -134,6 +134,7 @@ export interface Device {
   vacuum_edge_brush?: number | null;        // pozostała żywotność szczotki bocznej (%)
   vacuum_roll_brush?: number | null;        // pozostała żywotność szczotki głównej (%)
   vacuum_filter?: number | null;            // pozostała żywotność filtra (%)
+  vacuum_area?: number | null;              // sprzątnięty metraż (m²)
   vacuum_time?: number | null;              // czas sprzątania (min)
   vacuum_fault?: number | null;             // bity błędów, 0 = brak
   vacuum_caps?: { modes: string[]; suction: string[]; locate: boolean; reset?: string[] } | null;

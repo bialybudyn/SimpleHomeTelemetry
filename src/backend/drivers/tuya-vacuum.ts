@@ -18,6 +18,7 @@ const CODE_TO_ATTR: Record<string, string> = {
   filter: 'vacuum_filter',
   suction: 'vacuum_suction',
   clean_time: 'vacuum_time',
+  clean_area: 'vacuum_area',
   fault: 'vacuum_fault',
 };
 
@@ -37,6 +38,7 @@ export const DEFAULT_VACUUM_DP_MAP: DpMap = {
   '12': { code: 'reset_filter', type: 'Boolean' },
   '13': { code: 'seek', type: 'Boolean' },
   '14': { code: 'suction', type: 'Enum', values: range('strong', 'normal', 'quiet', 'gentle', 'closed') },
+  '16': { code: 'clean_area', type: 'Integer' },
   '17': { code: 'clean_time', type: 'Integer', values: { scale: 0, unit: 'min' } },
   '18': { code: 'fault', type: 'Bitmap' },
 };
@@ -65,6 +67,8 @@ export function normalizeVacuumDps(dps: Record<string, unknown>, map: DpMap): Re
     const attr = spec && CODE_TO_ATTR[spec.code];
     if (!attr) continue;
     if (attr === 'state') out[attr] = raw === true ? 'ON' : 'OFF';
+    // E30 liczy metraż w dziesiątych częściach m² (82 = 8,2 m² w aplikacji), choć chmura podaje jednostkę m²
+    else if (attr === 'vacuum_area') out[attr] = Number(raw) / 10;
     else if (attr === 'vacuum_status') out[attr] = String(raw).toLowerCase();
     // E30 podaje siłę ssania numerem pozycji z listy („3” = gentle), nie nazwą
     else if (attr === 'vacuum_suction') out[attr] = /^\d+$/.test(String(raw)) ? (rangeOf(spec)[Number(raw)] ?? String(raw)) : raw;

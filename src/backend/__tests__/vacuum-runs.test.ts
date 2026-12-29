@@ -24,15 +24,15 @@ describe('Dziennik sprzątań robota', () => {
     const { runs, at } = setup();
     at(0, {});
     expect(runs.list('tuya_v')).toHaveLength(0);
-    at(1, { state: 'ON', vacuum_status: 'smart_clean', vacuum_time: 55 }); // licznik jeszcze z poprzedniego razu
-    expect(runs.list('tuya_v')[0]).toMatchObject({ ended: null, result: null });
+    at(1, { state: 'ON', vacuum_status: 'smart_clean', vacuum_time: 55, vacuum_area: 29 }); // licznik jeszcze z poprzedniego razu
+    expect(runs.list('tuya_v')[0]).toMatchObject({ ended: null, result: null, area: null });
     at(31, { vacuum_time: 30, battery: 70 });
-    at(41, { vacuum_time: 40, battery: 62 });
+    at(41, { vacuum_time: 40, battery: 62, vacuum_area: 31.4 }, { '16': 314 });
     at(41, { state: 'OFF', vacuum_status: 'goto_charge' });
     at(44, { vacuum_status: 'charging_base', battery: 61 });
     const list = runs.list('tuya_v');
     expect(list).toHaveLength(1);
-    expect(list[0]).toMatchObject({ minutes: 40, batteryUsed: 37, result: 'done', started: '2026-12-29T10:01:00.000Z', ended: '2026-12-29T10:41:00.000Z' });
+    expect(list[0]).toMatchObject({ minutes: 40, area: 31.4, batteryUsed: 37, result: 'done', started: '2026-12-29T10:01:00.000Z', ended: '2026-12-29T10:41:00.000Z' });
   });
 
   it('pauza nie dzieli sprzątania, a porzucony robot zamyka je jako przerwane', () => {
