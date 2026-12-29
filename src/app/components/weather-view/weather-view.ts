@@ -12,6 +12,7 @@ import {
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { Icon } from '../../utils/icon';
+import { DeviceSelect } from '../device-select/device-select';
 import {
   Weather,
   ImgwWarning,
@@ -32,7 +33,7 @@ import { HelpIcon } from '../help-icon/help-icon';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-weather-view',
-  imports: [Icon, HelpIcon, CollapsibleSection, WeatherExtras, HomeAlerts],
+  imports: [DeviceSelect, Icon, HelpIcon, CollapsibleSection, WeatherExtras, HomeAlerts],
   template: `
     <div class="flex flex-col gap-6">
 
@@ -527,25 +528,18 @@ import { HelpIcon } from '../help-icon/help-icon';
         <div class="flex flex-col md:flex-row md:items-center justify-end gap-4">
           <!-- Selektor domowego czujnika temperatury -->
           <div class="flex items-center gap-2 w-full md:w-auto">
-            <label for="comparisonSensorSelect" class="text-xs font-semibold text-slate-300 shrink-0">{{ weather.canEditComparison() ? 'Wybierz czujnik:' : 'Czujnik:' }}</label>
-            <div class="relative w-full md:w-64">
-              <select
-                id="comparisonSensorSelect"
-                [value]="weather.comparisonSensorIeee() || ''"
-                (change)="weather.setComparisonSensor($any($event.target).value)"
-                [disabled]="!weather.canEditComparison()"
-                [title]="weather.canEditComparison() ? '' : 'Czujnik porównawczy ustawia administrator (globalnie dla wszystkich kont)'"
-                class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs font-semibold focus:outline-none focus:border-cyan-500 appearance-none pr-8 disabled:opacity-60 disabled:cursor-not-allowed"
-                [class.cursor-pointer]="weather.canEditComparison()"
-              >
-                @for (d of weather.temperatureSensors(); track d.ieee_address) {
-                  <option [value]="d.ieee_address">
-                    {{ d.friendly_name || d.ieee_address }} ({{ d.last_temperature }}°C)
-                  </option>
-                }
-              </select>
-              <mat-icon class="absolute right-2.5 top-2.5 text-slate-400 pointer-events-none text-sm !w-4 !h-4">sensors</mat-icon>
-            </div>
+            <span class="text-xs font-semibold text-slate-300 shrink-0">{{ weather.canEditComparison() ? 'Wybierz czujnik:' : 'Czujnik:' }}</span>
+            <app-device-select
+              class="block w-full md:w-64"
+              label="Czujnik do porównania"
+              [emptyLabel]="null"
+              [devices]="weather.temperatureSensors()"
+              [detail]="tempDetail"
+              [value]="weather.comparisonSensorIeee() || ''"
+              [disabled]="!weather.canEditComparison()"
+              [title]="weather.canEditComparison() ? '' : 'Czujnik porównawczy ustawia administrator (globalnie dla wszystkich kont)'"
+              (valueChange)="weather.setComparisonSensor($event)"
+            />
             @if (weather.selectedSensor()) {
               <label class="flex items-center gap-1.5 text-xs text-slate-300 shrink-0" [class.cursor-pointer]="weather.canEditComparison()" title="Czujnik za oknem: opis różnicy bez „ogrzewania budynku”">
                 <input type="checkbox" class="accent-cyan-500" [checked]="weather.sensorOutdoor()" [disabled]="!weather.canEditComparison()" (change)="weather.setSensorOutdoor($any($event.target).checked)" />
@@ -709,6 +703,7 @@ import { HelpIcon } from '../help-icon/help-icon';
   `,
 })
 export class WeatherView implements OnDestroy {
+  readonly tempDetail = (d: { last_temperature?: number | null }): string => `${d.last_temperature}°C`;
   readonly weather = inject(Weather);
   private readonly platformId = inject(PLATFORM_ID);
 

@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { Icon } from '../../utils/icon';
+import { DeviceSelect } from '../device-select/device-select';
 import { Telemetry } from '../../services/telemetry';
 import { defaultSchedule, newHeatingController, type HeatingController, type HeatingSchedulePoint } from '../../models/heating.models';
 
@@ -38,7 +39,7 @@ function homeSchedule(p: HeatingController['presets']): HeatingSchedulePoint[][]
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-heating-wizard',
-  imports: [Icon],
+  imports: [DeviceSelect, Icon],
   template: `
     <div class="space-y-4">
       <!-- Postęp -->
@@ -203,10 +204,7 @@ function homeSchedule(p: HeatingController['presets']): HeatingSchedulePoint[][]
               }
             </div>
             @if (d().summerCutoff !== null) {
-              <select class="field" (change)="patch({ outdoorSensorId: val($event) || null })">
-                <option value="" [selected]="!d().outdoorSensorId">temperatura z prognozy (lokalizacja z automatyzacji)</option>
-                @for (s of tempSensors(); track s.ieee_address) { <option [value]="s.ieee_address" [selected]="d().outdoorSensorId === s.ieee_address">czujnik: {{ s.friendly_name }}</option> }
-              </select>
+              <app-device-select class="block" label="Temperatura na zewnątrz" emptyLabel="temperatura z prognozy (lokalizacja z automatyzacji)" [devices]="tempSensors()" [value]="d().outdoorSensorId ?? ''" (valueChange)="patch({ outdoorSensorId: $event || null })" />
             }
           </div>
           <div class="p-3 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">

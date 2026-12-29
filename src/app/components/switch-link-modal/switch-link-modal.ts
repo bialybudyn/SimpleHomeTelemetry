@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Icon } from '../../utils/icon';
+import { DeviceSelect } from '../device-select/device-select';
 import { firstValueFrom } from 'rxjs';
 import { Telemetry } from '../../services/telemetry';
 import { ConfirmDialog } from '../../services/confirm-dialog';
@@ -34,7 +35,7 @@ export function defaultRules(dev: Device | undefined): SwitchLinkRule[] {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-switch-link-modal',
-  imports: [Icon],
+  imports: [DeviceSelect, Icon],
   template: `
     <div class="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/85 backdrop-blur-md" (click)="closed.emit()">
       <div class="w-full max-w-xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl flex flex-col max-h-[96vh]" (click)="$event.stopPropagation()">
@@ -58,12 +59,7 @@ export function defaultRules(dev: Device | undefined): SwitchLinkRule[] {
 
           <label class="block">
             <span class="lbl">Włącznik</span>
-            <select class="field" (change)="setSource(val($event))">
-              <option value="" [selected]="!draft().sourceId">— wybierz (np. SNZB-01P, włącznik ścienny) —</option>
-              @for (d of sources(); track d.ieee_address) {
-                <option [value]="d.ieee_address" [selected]="draft().sourceId === d.ieee_address">{{ d.friendly_name }} · {{ d.model }}{{ isButton(d) ? ' (przycisk)' : '' }}</option>
-              }
-            </select>
+            <app-device-select class="block" label="Włącznik" emptyLabel="— wybierz (np. SNZB-01P, włącznik ścienny) —" [devices]="sources()" [detail]="sourceDetail" [value]="draft().sourceId" (valueChange)="setSource($event)" />
           </label>
 
           <div>
@@ -175,6 +171,7 @@ export class SwitchLinkModal {
     });
   }
 
+  readonly sourceDetail = (d: Device): string => `${d.model}${this.isButton(d) ? ' (przycisk)' : ''}`;
   isButton(d: Device): boolean {
     return actionValues(d).length > 0 && d.category !== 'switch' && d.category !== 'plug';
   }

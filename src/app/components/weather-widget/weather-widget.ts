@@ -8,6 +8,7 @@ import {
   PLATFORM_ID,
 } from '@angular/core';
 import { Icon } from '../../utils/icon';
+import { DeviceSelect } from '../device-select/device-select';
 import { HttpClient } from '@angular/common/http';
 import { isPlatformBrowser } from '@angular/common';
 import { firstValueFrom } from 'rxjs';
@@ -46,7 +47,7 @@ export interface WeatherRainForecast {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-weather-widget',
-  imports: [Icon],
+  imports: [DeviceSelect, Icon],
   template: `
     <div
       class="p-4 rounded-2xl bg-gradient-to-br from-slate-900/95 via-slate-900/90 to-slate-950/95 border border-slate-800 hover:border-cyan-500/40 shadow-xl transition-all relative overflow-hidden group"
@@ -305,12 +306,7 @@ export interface WeatherRainForecast {
             </div>
             <label class="flex flex-wrap items-center gap-2">
               <span class="text-[11px] font-bold text-sky-300">Czujnik na zewnątrz:</span>
-              <select class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 cursor-pointer" (change)="draftOutdoor.set($any($event.target).value || null)" aria-label="Czujnik na zewnątrz">
-                <option value="" [selected]="!draftOutdoor()">— brak —</option>
-                @for (c of candidates(); track c.id) {
-                  <option [value]="c.id" [selected]="c.id === draftOutdoor()">{{ c.label }} ({{ c.temp }}°)</option>
-                }
-              </select>
+              <app-device-select class="compact" label="Czujnik na zewnątrz" emptyLabel="— brak —" [devices]="outdoorDevices()" [detail]="tempDetail" [value]="draftOutdoor() ?? ''" (valueChange)="draftOutdoor.set($event || null)" />
             </label>
             <div class="flex justify-end gap-2">
               <button type="button" (click)="pickerOpen.set(false)" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer">Anuluj</button>
@@ -391,6 +387,8 @@ export class WeatherWidget {
     return (Math.round(v * 10) / 10).toLocaleString('pl-PL', { maximumFractionDigits: 1 });
   }
 
+  readonly outdoorDevices = computed(() => this.telemetry.devices().filter((d) => !d.is_deleted && WeatherWidget.tempOf(d) !== null));
+  readonly tempDetail = (d: Device): string => `${WeatherWidget.r1(WeatherWidget.tempOf(d) ?? 0)}°`;
   readonly candidates = computed(() =>
     this.telemetry
       .devices()

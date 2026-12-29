@@ -16,6 +16,7 @@ import {
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { Icon } from '../../utils/icon';
+import { DeviceSelect } from '../device-select/device-select';
 import { FireplacePanel } from './fireplace-panel';
 import { HeatingWizard } from './heating-wizard';
 import { firstValueFrom } from 'rxjs';
@@ -66,7 +67,7 @@ export function tempColor(t: number): string {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-heating-modal',
-  imports: [Hint, Icon, FireplacePanel, HeatingWizard],
+  imports: [DeviceSelect, Hint, Icon, FireplacePanel, HeatingWizard],
   template: `
     <div class="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/85 backdrop-blur-md" (click)="closed.emit()">
       <div class="w-full max-w-3xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl flex flex-col max-h-[96vh]" (click)="$event.stopPropagation()">
@@ -373,10 +374,7 @@ export function tempColor(t: number): string {
                 <label class="block"><span class="lbl">Nazwa</span><input class="field" [value]="draft().name" (input)="patch({ name: val($event) })" /></label>
                 <label class="block">
                   <span class="lbl">Przekaźnik pieca</span>
-                  <select class="field" (change)="patch({ boilerId: val($event) })">
-                    <option value="" [selected]="!draft().boilerId">— wybierz (np. MINI-ZBD na zaciskach termostatu) —</option>
-                    @for (d of relays(); track d.ieee_address) { <option [value]="d.ieee_address" [selected]="draft().boilerId === d.ieee_address">{{ d.friendly_name }} · {{ d.model }}</option> }
-                  </select>
+                  <app-device-select class="block" label="Sterownik pieca" emptyLabel="— wybierz (np. MINI-ZBD na zaciskach termostatu) —" [devices]="relays()" [detail]="modelDetail" [value]="draft().boilerId" (valueChange)="patch({ boilerId: $event })" />
                 </label>
                 <div>
                   <span class="lbl">Skąd wiadomo, że trzeba grzać</span>
@@ -508,10 +506,7 @@ export function tempColor(t: number): string {
                     <label class="flex items-center gap-2 text-xs text-slate-200"><input type="checkbox" [checked]="draft().summerCutoff !== null" (change)="patch({ summerCutoff: chk($event) ? 16 : null })" />Tryb letni</label>
                     @if (draft().summerCutoff !== null) {
                       <div class="flex items-center gap-2 mt-1 text-xs text-slate-400">nie grzej, gdy na zewnątrz ≥<input type="number" class="field !w-20" [value]="draft().summerCutoff" (change)="patch({ summerCutoff: num($event) })" />°C</div>
-                      <select class="field mt-2" (change)="patch({ outdoorSensorId: val($event) || null })">
-                        <option value="" [selected]="!draft().outdoorSensorId">temperatura z prognozy (lokalizacja z automatyzacji)</option>
-                        @for (d of tempSensors(); track d.ieee_address) { <option [value]="d.ieee_address" [selected]="draft().outdoorSensorId === d.ieee_address">czujnik: {{ d.friendly_name }}</option> }
-                      </select>
+                      <app-device-select class="block mt-2" label="Temperatura na zewnątrz" emptyLabel="temperatura z prognozy (lokalizacja z automatyzacji)" [devices]="tempSensors()" [value]="draft().outdoorSensorId ?? ''" (valueChange)="patch({ outdoorSensorId: $event || null })" />
                     }
                   </div>
                   <div>
@@ -630,6 +625,7 @@ export class HeatingModal implements OnDestroy {
   private messageTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly devices = computed(() => this.telemetry.devices().filter((d) => !d.is_deleted));
+  readonly modelDetail = (d: Device): string => d.model;
   readonly relays = computed(() => this.devices().filter((d) => d.category === 'switch' || d.category === 'plug'));
   readonly tempSensors = computed(() => this.devices().filter((d) => typeof d.last_temperature === 'number' && d.category !== 'climate'));
   readonly trvs = computed(() => this.devices().filter((d) => d.category === 'climate'));

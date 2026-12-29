@@ -6,6 +6,7 @@ import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { AnnouncePanel } from '../tv-section/announce-panel';
 import { Icon } from '../../utils/icon';
+import { DeviceSelect } from '../device-select/device-select';
 import { firstValueFrom } from 'rxjs';
 import { Telemetry } from '../../services/telemetry';
 import type {
@@ -86,7 +87,7 @@ function newDraft(): Automation {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-automations-view',
-  imports: [Hint, Icon, HeatingModal, SwitchLinkModal, AnnouncePanel],
+  imports: [DeviceSelect, Hint, Icon, HeatingModal, SwitchLinkModal, AnnouncePanel],
   template: `
     <div class="max-w-5xl mx-auto space-y-4">
       <div class="flex items-center justify-between gap-3">
@@ -290,10 +291,7 @@ function newDraft(): Automation {
                 }
                 @case ('button') {
                   <div class="space-y-2">
-                    <select class="field" [value]="anyTrig().deviceId" (change)="setButton(val($event))">
-                      <option value="">— wybierz przycisk —</option>
-                      @for (dev of buttons(); track dev.ieee_address) { <option [value]="dev.ieee_address" [selected]="dev.ieee_address === anyTrig().deviceId">{{ dev.friendly_name }}</option> }
-                    </select>
+                    <app-device-select class="block" label="Przycisk" emptyLabel="— wybierz przycisk —" [devices]="buttons()" [value]="anyTrig().deviceId ?? ''" (valueChange)="setButton($event)" />
                     @if (anyTrig().deviceId) {
                       <div class="flex flex-wrap gap-1.5">
                         @for (act of buttonActions(anyTrig().deviceId); track act) {
@@ -309,10 +307,7 @@ function newDraft(): Automation {
                 }
                 @case ('device_state') {
                   <div class="grid grid-cols-2 gap-2">
-                    <select class="field col-span-2" [value]="anyTrig().deviceId" (change)="setStateDevice(null, val($event))">
-                      <option value="">— wybierz urządzenie —</option>
-                      @for (dev of telemetry.devices(); track dev.ieee_address) { <option [value]="dev.ieee_address" [selected]="dev.ieee_address === anyTrig().deviceId">{{ dev.friendly_name }}</option> }
-                    </select>
+                    <app-device-select class="block col-span-2" label="Urządzenie" emptyLabel="— wybierz urządzenie —" [devices]="telemetry.devices()" [value]="anyTrig().deviceId ?? ''" (valueChange)="setStateDevice(null, $event)" />
                     <select class="field" [value]="anyTrig().attribute" (change)="setStateAttr(null, val($event))">
                       @for (at of attrsFor(anyTrig().deviceId); track at.v) { <option [value]="at.v" [selected]="at.v === anyTrig().attribute">{{ at.label }}</option> }
                     </select>
@@ -452,7 +447,7 @@ function newDraft(): Automation {
                   </select>
                   @switch (c.kind) {
                     @case ('device_state') {
-                      <select class="field !w-auto" [value]="anyC(c).deviceId" (change)="setStateDevice($index, val($event))"><option value="">— urządzenie —</option>@for (dev of telemetry.devices(); track dev.ieee_address) { <option [value]="dev.ieee_address" [selected]="dev.ieee_address === anyC(c).deviceId">{{ dev.friendly_name }}</option> }</select>
+                      <app-device-select label="Urządzenie" [devices]="telemetry.devices()" [value]="anyC(c).deviceId ?? ''" (valueChange)="setStateDevice($index, $event)" />
                       <select class="field !w-auto" [value]="anyC(c).attribute" (change)="setStateAttr($index, val($event))">@for (at of attrsFor(anyC(c).deviceId); track at.v) { <option [value]="at.v" [selected]="at.v === anyC(c).attribute">{{ at.label }}</option> }</select>
                       <select class="field !w-16" [value]="anyC(c).op" (change)="patchCond($index, { op: val($event) })">@for (o of opsFor(anyC(c).attribute, true); track o.v) { <option [value]="o.v" [selected]="o.v === anyC(c).op">{{ o.label }}</option> }</select>
                       @if (attrDef(anyC(c).attribute)?.states; as st) {
@@ -597,7 +592,7 @@ function newDraft(): Automation {
                       </label>
                     }
                   } @else if (act.kind === 'device_command') {
-                    <select class="field !w-auto" [value]="anyA(act).deviceId" (change)="patchAct($index, { deviceId: val($event) })"><option value="">— urządzenie —</option>@for (dev of telemetry.devices(); track dev.ieee_address) { <option [value]="dev.ieee_address" [selected]="dev.ieee_address === anyA(act).deviceId">{{ dev.friendly_name }}</option> }</select>
+                    <app-device-select label="Urządzenie" [devices]="telemetry.devices()" [value]="anyA(act).deviceId ?? ''" (valueChange)="patchAct($index, { deviceId: $event })" />
                     @if (isValve(anyA(act).deviceId)) {
                       <select class="field !w-auto" [value]="cmdMode(act)" (change)="setCmd($index, val($event))">
                         <option value="on">Otwórz</option>
