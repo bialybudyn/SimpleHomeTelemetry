@@ -335,6 +335,19 @@ export function devicesRouter(b: Backend): Router {
     res.status(400).json({ success: false, message: 'Szukanie adresu działa tylko dla urządzeń Wi-Fi (Tuya/Sonoff).' });
   });
 
+  /** Aktualizacja oprogramowania urządzenia Zigbee: start (albo zaplanowanie dla bateryjnych) i przerwanie. */
+  r.post('/api/devices/:id/firmware', async (req, res) => {
+    if ((req.account?.role ?? 'admin') !== 'admin') return void res.status(403).json({ success: false, message: 'Oprogramowanie urządzeń aktualizuje tylko administrator.' });
+    const dev = b.registry.get(id(req));
+    if (!dev || dev.is_deleted) return void res.status(404).json({ success: false, message: 'Nie znaleziono urządzenia.' });
+    if (dev.driver !== 'zigbee2mqtt') return void res.status(400).json({ success: false, message: 'Aktualizacja z panelu działa tylko dla urządzeń Zigbee.' });
+    const action = req.body?.action;
+    if (action !== 'start' && action !== 'cancel') return void res.status(400).json({ success: false, message: 'Nieznane polecenie.' });
+    const result = action === 'start' ? await b.z2m.startFirmware(dev) : await b.z2m.cancelFirmware(dev);
+    b.registry.audit(result.success ? 'control' : 'warning', dev, `Oprogramowanie (${action === 'start' ? 'aktualizacja' : 'przerwanie'}): ${result.message}`);
+    res.json({ ...result, device: pub(b.registry.get(dev.ieee_address) ?? dev) });
+  });
+
   r.post('/api/devices/:id/rename', async (req, res) => {
     const dev = b.registry.get(id(req));
     const name = String(req.body?.friendly_name ?? '').trim();

@@ -36,6 +36,8 @@ export const ACTION_LABELS: Record<string, string> = {
   long: 'długie przytrzymanie',
   hold: 'przytrzymanie',
   release: 'puszczenie',
+  double_click: 'podwójne kliknięcie',
+  long_press: 'długie przytrzymanie',
   toggle: 'przełącz',
   on: 'włącz',
   off: 'wyłącz',

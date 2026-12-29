@@ -20,6 +20,8 @@ import { Auth } from '../../services/auth';
 import { CctvCameras } from '../../services/cctv-cameras';
 import { ConfirmDialog } from '../../services/confirm-dialog';
 import { flattenExposes } from '../../../backend/state-mapper';
+import { FirmwareUpdate } from '../firmware-update/firmware-update';
+import { firmwareVisible } from '../../utils/firmware';
 import { ZigbeeSettings } from '../zigbee-settings/zigbee-settings';
 import { ScheduleEditor } from '../cctv-view/schedule-editor';
 import type { CameraSchedule } from '../../models/cctv-schedule.models';
@@ -35,7 +37,7 @@ import {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-device-card',
-  imports: [Icon, ZigbeeSettings, SensorFeedPicker, ScheduleEditor],
+  imports: [Icon, FirmwareUpdate, ZigbeeSettings, SensorFeedPicker, ScheduleEditor],
   template: `
     <div
       tabindex="0"
@@ -1609,6 +1611,9 @@ import {
 
       <!-- Konto ograniczone do pomieszczeń tylko steruje — ustawień urządzenia nie widzi -->
       @if (canConfigure()) {
+      @if (showFirmware()) {
+        <app-firmware-update [device]="device()" />
+      }
       <!-- Ustawienia zapisywane w urządzeniu przez Zigbee2MQTT (MINI-ZBD/ZBMINIR2, SNZB-02DR2) -->
       @if (zigbeeSettingDefs().length > 0) {
         @defer (on idle) {
@@ -2119,7 +2124,7 @@ export class DeviceCard {
 
   /** Nazwy kliknięć przycisku po polsku (wartości „action” z Zigbee2MQTT). */
   actionLabel(a: string): string {
-    const map: Record<string, string> = { single: 'pojedyncze', double: 'podwójne', triple: 'potrójne', long: 'długie', hold: 'przytrzymanie', release: 'puszczenie' };
+    const map: Record<string, string> = { single: 'pojedyncze', double: 'podwójne', triple: 'potrójne', long: 'długie', hold: 'przytrzymanie', release: 'puszczenie', toggle: 'naciśnięcie', double_click: 'podwójne', long_press: 'długie' };
     return map[a] ?? a;
   }
 
@@ -2155,6 +2160,9 @@ export class DeviceCard {
   readonly isDetachedRelay = computed<boolean>(() => this.device().raw_state?.['detach_relay_mode'] === true);
 
   /** Ustawienia zapisywane w urządzeniu; komponent pokaże tylko te, które urządzenie zgłasza. */
+  /** Aktualizacja oprogramowania (Zigbee): dostępna, w toku albo świeżo zakończona — tylko dla administratora. */
+  readonly showFirmware = computed(() => this.auth.isAdmin() && this.device().driver === 'zigbee2mqtt' && firmwareVisible(this.device()));
+
   readonly zigbeeSettingDefs = computed<ZigbeeSettingDef[]>(() => {
     const d = this.device();
     if (d.driver !== 'zigbee2mqtt' || !d.exposes?.length) return [];

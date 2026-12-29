@@ -1,0 +1,72 @@
+import type { Device, FirmwareResult } from '../models/telemetry.models';
+
+/** Stan aktualizacji oprogramowania wg Zigbee2MQTT (pole `update` w stanie urządzenia). */
+export interface FirmwareState {
+  state: 'idle' | 'available' | 'updating' | 'scheduled';
+  installed: number | null;
+  latest: number | null;
+  /** Postęp w % i pozostały czas w sekundach (tylko w trakcie aktualizacji). */
+  progress: number | null;
+  remaining: number | null;
+  notes: string | null;
+}
+
+const STATES = ['idle', 'available', 'updating', 'scheduled'];
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/** Odczytuje pole `update`; null, gdy urządzenie nie zgłasza aktualizacji. */
+export function readFirmware(raw: Record<string, unknown> | null | undefined): FirmwareState | null {
+  const u = raw?.['update'];
+  if (!u || typeof u !== 'object') return null;
+  const o = u as Record<string, unknown>;
+  if (!STATES.includes(String(o['state']))) return null;
+  return {
+    state: o['state'] as FirmwareState['state'],
+    installed: num(o['installed_version']),
+    latest: num(o['latest_version']),
+    progress: num(o['progress']),
+    remaining: num(o['remaining']),
+    notes: typeof o['latest_release_notes'] === 'string' && o['latest_release_notes'].trim() ? o['latest_release_notes'].trim() : null,
+  };
+}
+
+/** Numer wersji dla człowieka. SONOFF koduje go w liczbie: 4353 = 0x1101 = 1.1.1. */
+export function firmwareVersion(v: number | null, vendor?: string | null): string {
+  if (v === null) return '?';
+  if ((vendor ?? '').toUpperCase() === 'SONOFF' && v >= 0x1000 && v <= 0xffff) return `${v >> 12}.${(v >> 8) & 0xf}.${v & 0xff}`;
+  return String(v);
+}
+
+/** Urządzenie na baterii śpi — aktualizację trzeba zaplanować, odbierze ją przy następnym zgłoszeniu. */
+export function needsScheduledUpdate(d: Pick<Device, 'power_source'>): boolean {
+  return d.power_source === 'Battery';
+}
+
+/**
+ * Wynik zakończonej aktualizacji na podstawie zmiany stanu; null, gdy nic się nie zakończyło.
+ * Udana = zmienił się numer wersji (po restarcie Zigbee2MQTT w trakcie stan też wraca do „idle”, ale ze starą wersją).
+ */
+export function firmwareResult(prev: FirmwareState | null, next: FirmwareState | null, vendor?: string | null): Omit<FirmwareResult, 'at'> | null {
+  if (prev?.state !== 'updating' || !next || next.state === 'updating') return null;
+  if (next.state === 'idle' && next.installed !== null && next.installed !== prev.installed) {
+    return { ok: true, text: `Zaktualizowano do wersji ${firmwareVersion(next.installed, vendor)}.` };
+  }
+  return {
+    ok: false,
+    text: next.state === 'scheduled' ? 'Aktualizacja przerwana — urządzenie spróbuje ponownie przy następnym zgłoszeniu.' : 'Aktualizacja nie została dokończona.',
+  };
+}
+
+/** Wynik aktualizacji pokazujemy na kafelku przez dobę. */
+const RESULT_VISIBLE_MS = 24 * 3_600_000;
+
+export function recentResult(d: Pick<Device, 'firmware_result'>, now = Date.now()): FirmwareResult | null {
+  const r = d.firmware_result;
+  return r && now - Date.parse(r.at) < RESULT_VISIBLE_MS ? r : null;
+}
+
+/** Czy kafelek ma co pokazać: nowsza wersja, aktualizacja w toku lub zaplanowana, świeży wynik. */
+export function firmwareVisible(d: Pick<Device, 'raw_state' | 'firmware_result'>): boolean {
+  const fw = readFirmware(d.raw_state);
+  return (!!fw && fw.state !== 'idle') || !!recentResult(d);
+}

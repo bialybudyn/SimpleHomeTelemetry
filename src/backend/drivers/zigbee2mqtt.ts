@@ -3,6 +3,7 @@ import type { EventBus } from '../events';
 import type { CommandResult, DeviceRegistry, Driver } from '../registry';
 import { PANEL_SETTING_KEYS } from '../registry';
 import { buildGetPayload, categoryFromExposes, flattenExposes, resolveTopic } from '../state-mapper';
+import { firmwareResult, needsScheduledUpdate, readFirmware } from '../../app/utils/firmware';
 import type { Device, MqttStatus, Z2mExpose } from '../../app/models/telemetry.models';
 
 interface Z2mBridgeDevice {
@@ -31,6 +32,10 @@ const ACCESS_SET = 0b010;
 const CACHED_STATE_WINDOW_MS = 30_000;
 /** Wiadomość z last_seen starszym niż tyle to powtórka starego stanu. */
 const FRESH_MAX_AGE_MS = 120_000;
+/** Tyle czekamy na ewentualną odmowę startu aktualizacji; odpowiedź o sukcesie przychodzi dopiero po jej końcu. */
+const FIRMWARE_START_MS = 8_000;
+/** Aktualizacja przez radio trwa od kilkunastu minut do paru godzin. */
+const FIRMWARE_MAX_MS = 6 * 3_600_000;
 /** Limit wiadomości buforowanych, zanim przyjdzie lista urządzeń (bridge/devices). */
 const PENDING_MAX = 500;
 
@@ -53,6 +58,8 @@ export class Zigbee2MqttDriver implements Driver {
   private nameToId = new Map<string, string>();
   private permitJoinEnd = 0;
   private txCounter = 0;
+  /** Aktualizacje przerwane przez użytkownika — błąd z Zigbee2MQTT jest wtedy spodziewany. */
+  private readonly firmwareAborted = new Set<string>();
   private readonly pendingRequests = new Map<string, (res: CommandResult) => void>();
   /** Do tej chwili stan urządzeń traktujemy jako zapamiętany przez mostek, a nie świeży pomiar. */
   private cachedStateUntil = 0;
@@ -184,7 +191,9 @@ export class Zigbee2MqttDriver implements Driver {
           ? Date.now() - Date.parse(seenAt) > FRESH_MAX_AGE_MS
           : Date.now() < this.cachedStateUntil;
         this.renameBatteryVoltage(id, state);
+        const before = readFirmware(this.registry.get(id)?.raw_state);
         this.registry.applyState(id, state, { cached, seenAt: seenAt ?? undefined });
+        if (state['update'] !== undefined) this.trackFirmware(id, before);
       }
     } else if (resolved.rest === 'availability') {
       const parsed = parseJson(text);
@@ -330,6 +339,66 @@ export class Zigbee2MqttDriver implements Driver {
 
   async remove(dev: Device): Promise<CommandResult> {
     return this.publish('bridge/request/device/remove', { id: dev.ieee_address, force: false });
+  }
+
+  /**
+   * Aktualizacja oprogramowania urządzenia (OTA). Zasilane z sieci — od razu; bateryjne — zaplanowana,
+   * bo odbiorą ją dopiero po przebudzeniu. Postęp przychodzi w stanie urządzenia (pole `update`).
+   */
+  async startFirmware(dev: Device): Promise<CommandResult> {
+    const fw = readFirmware(dev.raw_state);
+    if (fw?.state !== 'available') return { success: false, message: 'Dla tego urządzenia nie ma teraz nowszej wersji do wgrania.' };
+    // Jedna naraz: przesyłanie oprogramowania mocno obciąża sieć Zigbee
+    const other = this.registry.byDriver('zigbee2mqtt').find((d) => !d.is_deleted && d !== dev && readFirmware(d.raw_state)?.state === 'updating');
+    if (other) return { success: false, message: `Trwa już aktualizacja „${other.friendly_name}”. Poczekaj, aż się skończy.` };
+
+    this.firmwareAborted.delete(dev.ieee_address);
+    this.registry.upsert(dev.ieee_address, { firmware_result: null });
+    if (needsScheduledUpdate(dev)) {
+      const res = await this.bridgeRequest('device/ota_update/schedule', { id: dev.ieee_address });
+      return res.success ? { success: true, message: 'Zaplanowano. Ruszy, gdy urządzenie samo zgłosi się po aktualizację.' } : res;
+    }
+    const done = this.bridgeRequest('device/ota_update/update', { id: dev.ieee_address }, FIRMWARE_MAX_MS);
+    const early = await Promise.race([
+      done,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), FIRMWARE_START_MS)),
+    ]);
+    if (early) return early;
+    void done.then((res) => {
+      if (!res.success && !this.firmwareAborted.has(dev.ieee_address)) this.saveFirmwareResult(dev.ieee_address, { ok: false, text: `Aktualizacja nie została dokończona: ${res.message}` });
+    });
+    return { success: true, message: 'Aktualizacja rozpoczęta.' };
+  }
+
+  /** Przerywa trwającą aktualizację albo odwołuje zaplanowaną. */
+  async cancelFirmware(dev: Device): Promise<CommandResult> {
+    const state = readFirmware(dev.raw_state)?.state;
+    if (state === 'updating') {
+      this.firmwareAborted.add(dev.ieee_address);
+      const res = await this.bridgeRequest('device/ota_update/update/abort', { id: dev.ieee_address });
+      if (!res.success) this.firmwareAborted.delete(dev.ieee_address);
+      return res;
+    }
+    if (state === 'scheduled') {
+      const res = await this.bridgeRequest('device/ota_update/unschedule', { id: dev.ieee_address });
+      // Zigbee2MQTT po odwołaniu zapomina, że nowsza wersja istnieje — pytamy ponownie w tle
+      if (res.success) void this.bridgeRequest('device/ota_update/check', { id: dev.ieee_address }, 60_000);
+      return res;
+    }
+    return { success: false, message: 'Nie ma czego przerwać — aktualizacja nie trwa.' };
+  }
+
+  private trackFirmware(id: string, before: ReturnType<typeof readFirmware>): void {
+    const dev = this.registry.get(id);
+    const result = firmwareResult(before, readFirmware(dev?.raw_state), dev?.vendor);
+    if (result) this.saveFirmwareResult(id, !result.ok && this.firmwareAborted.has(id) ? { ok: false, text: 'Aktualizacja przerwana na życzenie.' } : result);
+  }
+
+  private saveFirmwareResult(id: string, result: { ok: boolean; text: string }): void {
+    const dev = this.registry.get(id);
+    if (!dev) return;
+    this.registry.upsert(id, { firmware_result: { ...result, at: new Date().toISOString() } });
+    this.registry.audit(result.ok ? 'control' : 'warning', dev, `Oprogramowanie: ${result.text}`);
   }
 
   async permitJoin(seconds: number): Promise<CommandResult> {

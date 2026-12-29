@@ -73,6 +73,10 @@ export const BUTTON_ACTION_LABELS: Record<string, string> = {
   long: 'długie przytrzymanie',
   hold: 'przytrzymanie',
   release: 'puszczenie',
+  // Włącznik ścienny podłączony do przekaźnika (SONOFF ZBMINIR2)
+  toggle: 'naciśnięcie włącznika',
+  double_click: 'podwójne kliknięcie',
+  long_press: 'długie przytrzymanie',
 };
 
 /** Warunek-strażnik sprawdzany przed wykonaniem akcji. */

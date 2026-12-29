@@ -484,6 +484,14 @@ export class Telemetry {
     }));
   }
 
+  /** Aktualizacja oprogramowania urządzenia Zigbee: rozpoczęcie albo przerwanie. */
+  firmware(ieee: string, action: 'start' | 'cancel'): Promise<ApiResult> {
+    return firstValueFrom(this.http.post<ApiResult>(`/api/devices/${encodeURIComponent(ieee)}/firmware`, { action })).catch((err) => ({
+      success: false,
+      message: err?.error?.message || 'Nie udało się wysłać polecenia.',
+    }));
+  }
+
   /**
    * Wysyła polecenie do urządzenia. Kafelek zmieni stan dopiero, gdy urządzenie potwierdzi zmianę
    * (zdarzenie device_updated) — dzięki temu panel nie pokazuje stanu, którego nie ma.
