@@ -14,7 +14,7 @@ import { ChatView } from './components/chat-view/chat-view';
 import { Chat } from './services/chat';
 import { CalendarWidget } from './components/calendar-widget/calendar-widget';
 import { Calendar } from './services/calendar';
-import { CdkDragDrop, CdkDropList, CdkDrag, CdkDragHandle, moveItemInArray } from '@angular/cdk/drag-drop';
+import { CdkDragDrop, CdkDropList, CdkDrag, CdkDragHandle } from '@angular/cdk/drag-drop';
 import { Telemetry } from './services/telemetry';
 import { Rooms } from './services/rooms';
 import { AppRefresh } from './services/app-refresh';
@@ -38,6 +38,11 @@ import { HeatingTiles } from './components/heating-modal/heating-tiles';
 import { ScenesPanel } from './components/scenes-panel/scenes-panel';
 import { ArmToggle } from './components/arm-toggle/arm-toggle';
 import { PresenceCard } from './components/presence-card/presence-card';
+import { NgTemplateOutlet } from '@angular/common';
+import { DashboardEditor, type LayoutList, type LayoutMove, type LayoutRow } from './components/dashboard-editor/dashboard-editor';
+import { DashboardLayout } from './services/dashboard-layout';
+import { DASHBOARD_SECTIONS, type DashboardSectionId } from './models/dashboard.models';
+import { applyOrder, moveWithin } from './utils/order';
 import { AlarmPhotos } from './components/arm-toggle/alarm-photos';
 import { AlarmOverlay } from './components/arm-toggle/alarm-overlay';
 import { DeviceSearch, normalizeSearch } from './services/device-search';
@@ -83,6 +88,8 @@ interface DashGroup {
   imports: [Hint, 
     Icon,
     VoiceControl,
+    NgTemplateOutlet,
+    DashboardEditor,
     CdkDropList,
     CdkDrag,
     CdkDragHandle,
@@ -308,9 +315,90 @@ export class App {
   // Filtry kategorii dla Pulpitu Wi-Fi
   readonly selectedWifiFilter = signal<'all' | 'plug' | 'switch' | 'fan' | 'climate' | 'sensor'>('all');
 
-  // Własna kolejność kafelków (Drag & Drop) zapisywana w localStorage
-  readonly zigbeeCustomOrder = signal<string[]>(this.loadOrder('z2m_zigbee_custom_order'));
-  readonly wifiCustomOrder = signal<string[]>(this.loadOrder('z2m_wifi_custom_order'));
+  // --- UKŁAD PULPITU (per konto): kolejność i ukrycie sekcji, kolejność pomieszczeń / rodzajów i kafelków ---
+  readonly dashLayout = inject(DashboardLayout);
+  private readonly sectionLabels: Record<DashboardSectionId, { label: string; icon: string }> = {
+    calendar: { label: 'Kalendarz', icon: 'calendar_month' },
+    search: { label: 'Szukajka urządzeń', icon: 'search' },
+    scenes: { label: 'Sceny', icon: 'touch_app' },
+    presence: { label: 'Obecność', icon: 'home_pin' },
+    weather: { label: 'Pogoda', icon: 'cloud' },
+    heating: { label: 'Ogrzewanie', icon: 'local_fire_department' },
+    house: { label: 'Plan domu', icon: 'home' },
+    devices: { label: 'Urządzenia', icon: 'devices_other' },
+    wifi: { label: 'Urządzenia Wi-Fi', icon: 'wifi' },
+  };
+  private readonly orderedSections = computed(() => applyOrder(DASHBOARD_SECTIONS, this.dashLayout.layout().sections, (id) => id));
+  /** Sekcje, które to konto w ogóle ma (uprawnienia; w widoku pomieszczeń Wi-Fi jest w pokojach). */
+  private readonly availableSections = computed(() => this.orderedSections().filter((id) => {
+    if (id === 'weather' || id === 'heating') return this.can(id);
+    if (id === 'scenes') return !this.restricted();
+    if (id === 'wifi') return this.dashGroupBy() !== 'room';
+    return true;
+  }));
+  /** Sekcje do narysowania. Przy układaniu tylko kafelki urządzeń, a szukanie pokazuje też schowane urządzenia. */
+  readonly visibleSections = computed(() => {
+    const hidden = new Set(this.dashLayout.layout().hidden);
+    const editing = this.dashLayout.editing();
+    return this.availableSections().filter((id) => {
+      const devices = id === 'devices' || id === 'wifi';
+      if (editing && !devices) return false;
+      return !hidden.has(id) || (devices && this.deviceSearch.active());
+    });
+  });
+  /** Listy w trybie układania: sekcje oraz pomieszczenia (osobno na każdym piętrze) albo rodzaje urządzeń. */
+  readonly layoutLists = computed<LayoutList[]>(() => {
+    const hidden = new Set(this.dashLayout.layout().hidden);
+    const lists: LayoutList[] = [{
+      key: 'sections',
+      title: 'Sekcje',
+      rows: this.availableSections().map((id) => ({ id, ...this.sectionLabels[id], hidden: hidden.has(id) })),
+    }];
+    const row = (g: DashGroup): LayoutRow => ({ id: g.key, label: g.label, icon: g.icon });
+    if (this.dashGroupBy() === 'room') {
+      const floors = new Map<string, LayoutRow[]>();
+      for (const g of this.roomGroups()) {
+        if (g.key === 'room:') continue; // „Bez pomieszczenia” zawsze na końcu
+        const f = g.floor ?? '';
+        floors.set(f, [...(floors.get(f) ?? []), row(g)]);
+      }
+      for (const [f, rows] of floors) lists.push({ key: 'floor:' + f, title: f ? `Pomieszczenia: ${f}` : 'Pomieszczenia', rows });
+    } else {
+      lists.push({ key: 'types', title: 'Rodzaje urządzeń', rows: this.zigbeeGroups().map(row) });
+    }
+    return lists.filter((l) => l.key === 'sections' || l.rows.length > 1);
+  });
+
+  startLayoutEdit(): void {
+    this.setTab('dashboard');
+    this.clearSearch();
+    void this.dashLayout.load();
+    this.dashLayout.saveState.set('idle');
+    this.dashLayout.editing.set(true);
+    if (isPlatformBrowser(this.platformId)) setTimeout(() => window.scrollTo({ top: 0 }));
+  }
+
+  finishLayoutEdit(): void {
+    this.dashLayout.editing.set(false);
+    if (isPlatformBrowser(this.platformId)) setTimeout(() => window.scrollTo({ top: 0 }));
+  }
+
+  moveLayoutRow({ list, from, to }: LayoutMove): void {
+    const subset = list.rows.map((r) => r.id);
+    const l = this.dashLayout.layout();
+    if (list.key === 'sections') this.dashLayout.patch({ sections: moveWithin(this.orderedSections(), subset, from, to) });
+    else {
+      const all = this.dashGroupBy() === 'room' ? this.roomGroups().map((g) => g.key) : this.zigbeeGroups().map((g) => g.key);
+      this.dashLayout.patch({ groups: moveWithin(all, subset, from, to, l.groups) });
+    }
+  }
+
+  toggleSection(id: string): void {
+    const hidden = this.dashLayout.layout().hidden;
+    this.dashLayout.patch({ hidden: hidden.includes(id) ? hidden.filter((x) => x !== id) : [...hidden, id] });
+  }
+
+  private readonly tileOrder = computed(() => this.dashLayout.layout().tiles);
 
   readonly selectedDeviceForModal = signal<Device | null>(null);
   readonly renamingDevice = signal<Device | null>(null);
@@ -486,28 +574,7 @@ export class App {
     return this.telemetry.devices().filter((d) => !this.isWifiDevice(d));
   });
 
-  readonly sortedZigbeeDevices = computed(() => {
-    const list = this.allZigbeeDevices();
-    const order = this.zigbeeCustomOrder();
-    if (order.length === 0) return list;
-
-    const map = new Map(list.map((d) => [d.ieee_address, d]));
-    const result: Device[] = [];
-
-    // Najpierw według zdefiniowanej kolejności użytkownika
-    for (const id of order) {
-      const dev = map.get(id);
-      if (dev) {
-        result.push(dev);
-        map.delete(id);
-      }
-    }
-    // Pozostałe nowo dodane urządzenia
-    for (const dev of map.values()) {
-      result.push(dev);
-    }
-    return result;
-  });
+  readonly sortedZigbeeDevices = computed(() => applyOrder(this.allZigbeeDevices(), this.tileOrder(), (d) => d.ieee_address));
 
   /** Mapuje urządzenie na klucz podzakładki (typu). fan/smoke/nieznane -> 'other'. */
   private zigbeeGroupKey(d: Device): Exclude<ZigbeeGroupKey, 'all'> {
@@ -541,7 +608,7 @@ export class App {
   readonly zigbeeGroups = computed(() => {
     const list = this.sortedZigbeeDevices().filter((d) => this.deviceSearch.matches(d));
     const sortModes = this.zigbeeGroupSort();
-    return this.zigbeeGroupDefs
+    return applyOrder(this.zigbeeGroupDefs, this.dashLayout.layout().groups, (g) => g.key)
       .map((def) => {
         let devices = list.filter((d) => this.zigbeeGroupKey(d) === def.key);
         const mode = sortModes[def.key] || 'manual';
@@ -576,7 +643,7 @@ export class App {
   /** Wszystkie urządzenia (Zigbee, Wi-Fi i telewizory) w sekcjach pomieszczeń, piętro po piętrze. */
   readonly roomGroups = computed<DashGroup[]>(() => {
     const tvs = this.telemetry.devices().filter((d) => d.driver === 'tv' || d.category === 'tv');
-    const devs = [...this.sortedZigbeeDevices(), ...this.sortedWifiDevices(), ...tvs].filter((d) => this.deviceSearch.matches(d));
+    const devs = applyOrder([...this.sortedZigbeeDevices(), ...this.sortedWifiDevices(), ...tvs], this.tileOrder(), (d) => d.ieee_address).filter((d) => this.deviceSearch.matches(d));
     const floors = this.roomsSvc.floors();
     const rooms = this.roomsSvc.list();
     const k = (s: string) => s.toLocaleLowerCase('pl-PL');
@@ -588,6 +655,8 @@ export class App {
       else byRoom.set(r, [...(byRoom.get(r) ?? []), d]);
     }
     const sortModes = this.zigbeeGroupSort();
+    const groupOrder = this.dashLayout.layout().groups;
+    const inOrder = (names: string[]) => applyOrder(names, groupOrder, (r) => 'room:' + r);
     const make = (room: string, floor: string | null): DashGroup => {
       let devices = byRoom.get(room) ?? [];
       const mode = sortModes['room:' + room] || 'manual';
@@ -598,7 +667,7 @@ export class App {
     const done = new Set<string>();
     for (const f of floors) {
       let first = true;
-      for (const r of f.rooms) {
+      for (const r of inOrder(f.rooms)) {
         done.add(r);
         if (!byRoom.has(r)) continue;
         out.push({ ...make(r, f.name), floorStart: first });
@@ -606,7 +675,7 @@ export class App {
       }
     }
     let first = true;
-    for (const r of [...rooms, ...[...byRoom.keys()].filter((x) => !rooms.includes(x))]) {
+    for (const r of inOrder([...rooms, ...[...byRoom.keys()].filter((x) => !rooms.includes(x))])) {
       if (done.has(r) || !byRoom.has(r)) continue;
       done.add(r);
       out.push({ ...make(r, null), floorStart: floors.length > 0 && first });
@@ -664,26 +733,7 @@ export class App {
     return this.telemetry.devices().filter((d) => this.isWifiDevice(d) && d.driver !== 'tv' && d.category !== 'tv');
   });
 
-  readonly sortedWifiDevices = computed(() => {
-    const list = this.allWifiDevices();
-    const order = this.wifiCustomOrder();
-    if (order.length === 0) return list;
-
-    const map = new Map(list.map((d) => [d.ieee_address, d]));
-    const result: Device[] = [];
-
-    for (const id of order) {
-      const dev = map.get(id);
-      if (dev) {
-        result.push(dev);
-        map.delete(id);
-      }
-    }
-    for (const dev of map.values()) {
-      result.push(dev);
-    }
-    return result;
-  });
+  readonly sortedWifiDevices = computed(() => applyOrder(this.allWifiDevices(), this.tileOrder(), (d) => d.ieee_address));
 
   readonly filteredWifiDevices = computed(() => {
     const list = this.sortedWifiDevices().filter((d) => this.deviceSearch.matches(d));
@@ -739,50 +789,13 @@ export class App {
     return 'sensor';
   }
 
-  // --- OBSŁUGA DRAG & DROP DLA KAFELKÓW ZIGBEE ---
-  onZigbeeDrop(event: CdkDragDrop<Device[]>): void {
-    const currentList = [...this.sortedZigbeeDevices()];
-    moveItemInArray(currentList, event.previousIndex, event.currentIndex);
-    const newOrder = currentList.map((d) => d.ieee_address);
-    this.zigbeeCustomOrder.set(newOrder);
-    this.saveOrder('z2m_zigbee_custom_order', newOrder);
-  }
-
-  /** Drag & Drop wewnątrz jednej podgrupy typu: zmienia kolejność w obrębie grupy,
-   *  nie ruszając pozycji urządzeń z pozostałych grup w globalnej kolejności. */
-  onZigbeeGroupDrop(event: CdkDragDrop<Device[]>, groupDevices: Device[]): void {
-    const subset = [...groupDevices];
-    moveItemInArray(subset, event.previousIndex, event.currentIndex);
-    const ids = new Set(groupDevices.map((d) => d.ieee_address));
-    let i = 0;
-    const newOrder = this.sortedZigbeeDevices().map((d) =>
-      ids.has(d.ieee_address) ? subset[i++].ieee_address : d.ieee_address,
-    );
-    this.zigbeeCustomOrder.set(newOrder);
-    this.saveOrder('z2m_zigbee_custom_order', newOrder);
-  }
-
-  resetZigbeeOrder(): void {
-    this.zigbeeCustomOrder.set([]);
-    this.saveOrder('z2m_zigbee_custom_order', []);
-  }
-
-  // --- OBSŁUGA DRAG & DROP DLA KAFELKÓW WI-FI ---
-  onWifiDrop(event: CdkDragDrop<Device[]>): void {
-    // Przeciąganie w widocznym (przefiltrowanym) podzbiorze — reszta kafelków zostaje na swoich miejscach
-    const visible = this.filteredWifiDevices();
-    const subset = [...visible];
-    moveItemInArray(subset, event.previousIndex, event.currentIndex);
-    const ids = new Set(visible.map((d) => d.ieee_address));
-    let i = 0;
-    const newOrder = this.sortedWifiDevices().map((d) => (ids.has(d.ieee_address) ? subset[i++].ieee_address : d.ieee_address));
-    this.wifiCustomOrder.set(newOrder);
-    this.saveOrder('z2m_wifi_custom_order', newOrder);
-  }
-
-  resetWifiOrder(): void {
-    this.wifiCustomOrder.set([]);
-    this.saveOrder('z2m_wifi_custom_order', []);
+  // --- PRZECIĄGANIE KAFELKÓW ---
+  /** Zmienia kolejność w obrębie widocznych kafelków (pokój, rodzaj, filtr); pozostałe zostają na swoich miejscach. */
+  onTileDrop(event: CdkDragDrop<unknown>, shown: Device[]): void {
+    if (event.previousIndex === event.currentIndex) return;
+    const saved = this.tileOrder();
+    const all = applyOrder(this.telemetry.devices(), saved, (d) => d.ieee_address).map((d) => d.ieee_address);
+    this.dashLayout.patch({ tiles: moveWithin(all, shown.map((d) => d.ieee_address), event.previousIndex, event.currentIndex, saved) });
   }
 
   // --- ZWIJANIE / ROZWIJANIE PULPITÓW ---
@@ -830,6 +843,7 @@ export class App {
     if (!this.tabAllowed(tab)) tab = 'dashboard';
     this.activeTab.set(tab);
     this.mobileMenuOpen.set(false);
+    this.dashLayout.editing.set(false);
   }
 
   setZigbeeFilter(filter: ZigbeeGroupKey): void {
@@ -890,25 +904,6 @@ export class App {
   async handleTvCommand(event: TvCommandEvent): Promise<void> {
     const ok = await this.telemetry.sendDeviceCommand(event.device.ieee_address, event.command);
     if (!ok) this.telemetry.showActionMessage(this.telemetry.devices().find((d) => d.ieee_address === event.device.ieee_address)?.last_error || 'Telewizor nie wykonał polecenia.', false);
-  }
-
-  private loadOrder(key: string): string[] {
-    if (!isPlatformBrowser(this.platformId)) return [];
-    try {
-      const data = localStorage.getItem(key);
-      return data ? JSON.parse(data) : [];
-    } catch {
-      return [];
-    }
-  }
-
-  private saveOrder(key: string, order: string[]): void {
-    if (!isPlatformBrowser(this.platformId)) return;
-    try {
-      localStorage.setItem(key, JSON.stringify(order));
-    } catch {
-      // ignore
-    }
   }
 
   private loadBoolean(key: string, fallback: boolean): boolean {

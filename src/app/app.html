@@ -89,6 +89,7 @@
         @if (tabAllowed('chat')) { <button (click)="setTab('chat')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='chat'" [class.text-white]="activeTab()==='chat'" [class.text-slate-300]="activeTab()!=='chat'"><mat-icon class="text-base !w-5 !h-5 text-sky-400">forum</mat-icon>Czat @if (chat.totalUnread() > 0) { <span class="ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">{{ chat.totalUnread() }}</span> }</button> }
         <button (click)="setTab('settings')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='settings'" [class.text-white]="activeTab()==='settings'" [class.text-slate-300]="activeTab()!=='settings'"><mat-icon class="text-base !w-5 !h-5 text-slate-400">settings</mat-icon>Ustawienia serwera</button>
         <div class="h-px bg-slate-800 my-1"></div>
+        <button (click)="startLayoutEdit()" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-slate-200 bg-slate-800 border border-slate-700 cursor-pointer"><mat-icon class="text-base !w-5 !h-5 text-cyan-400">swap_vert</mat-icon>Ułóż Pulpit</button>
         <button (click)="telemetry.toggleMuted()" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-slate-200 bg-slate-800 border border-slate-700 cursor-pointer"><mat-icon class="text-base !w-5 !h-5" [class.text-rose-400]="telemetry.isMuted()" [class.text-emerald-400]="!telemetry.isMuted()">{{ telemetry.isMuted() ? 'volume_off' : 'volume_up' }}</mat-icon>{{ telemetry.isMuted() ? 'Włącz dźwięk alarmów' : 'Wycisz dźwięk alarmów' }}</button>
         @if (!restricted()) {
         <button (click)="openDeviceConfigModal(); mobileMenuOpen.set(false)" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-cyan-300 bg-cyan-500/10 border border-cyan-500/30 cursor-pointer"><mat-icon class="text-base !w-5 !h-5 text-cyan-400">tune</mat-icon>Konfiguracja (Sonoff/Tuya)</button>
@@ -360,9 +361,63 @@
       }
     }
 
+    <!-- Ostrzeżenie o baterii < 15% w głównym pulpicie -->
+    @if (telemetry.lowBatteryDevices().length > 0) {
+      <div class="mb-6 p-4 rounded-2xl bg-rose-950/70 border border-rose-800 text-rose-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg shadow-rose-950/30">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-rose-900/80 border border-rose-700 flex items-center justify-center text-rose-300 shrink-0">
+            <mat-icon class="text-xl animate-pulse">battery_alert</mat-icon>
+          </div>
+          <div>
+            <h4 class="text-sm font-bold text-white">
+              Wykryto niski stan baterii (&lt; 15%) w czujnikach Zigbee
+            </h4>
+            <div class="flex flex-wrap gap-2 mt-1.5">
+              @for (dev of telemetry.lowBatteryDevices(); track dev.ieee_address) {
+                <span class="text-xs px-2.5 py-1 rounded-lg bg-rose-900/90 border border-rose-700 font-mono text-rose-200 flex items-center gap-1.5">
+                  <mat-icon class="text-xs !w-3.5 !h-3.5 text-rose-400">battery_alert</mat-icon>
+                  <strong>{{ dev.friendly_name || dev.ieee_address }}</strong>: {{ dev.battery }}%
+                </span>
+              }
+            </div>
+          </div>
+        </div>
+        <span class="text-xs font-mono text-rose-300 shrink-0 self-end sm:self-center">
+          Wymagana wymiana baterii
+        </span>
+      </div>
+    }
+
+    <!-- Zdjęcia z kamer przy uzbrojonym domu (uzbrajanie jest w menu, ustawienia w Ustawieniach serwera) -->
+    @if (can('alarm') && telemetry.armState()?.armed) {
+      <app-alarm-photos class="block mb-6 empty:hidden" [minutes]="12 * 60" />
+    }
+
+    @if (dashLayout.editing()) {
+      <app-dashboard-editor [lists]="layoutLists()" (moved)="moveLayoutRow($event)" (toggled)="toggleSection($event)" (done)="finishLayoutEdit()" />
+    }
+
+    <!-- SEKCJE PULPITU w kolejności zapisanej na koncie (menu → „Ułóż Pulpit”) -->
+    @for (id of visibleSections(); track id) {
+      @switch (id) {
+        @case ('calendar') { <ng-container [ngTemplateOutlet]="secCalendar" /> }
+        @case ('search') { <ng-container [ngTemplateOutlet]="secSearch" /> }
+        @case ('scenes') { <ng-container [ngTemplateOutlet]="secScenes" /> }
+        @case ('presence') { <ng-container [ngTemplateOutlet]="secPresence" /> }
+        @case ('weather') { <ng-container [ngTemplateOutlet]="secWeather" /> }
+        @case ('heating') { <ng-container [ngTemplateOutlet]="secHeating" /> }
+        @case ('house') { <ng-container [ngTemplateOutlet]="secHouse" /> }
+        @case ('devices') { <ng-container [ngTemplateOutlet]="secDevices" /> }
+        @case ('wifi') { <ng-container [ngTemplateOutlet]="secWifi" /> }
+      }
+    }
+
+    <ng-template #secCalendar>
     <!-- KALENDARZ DOMOWY: zwijany widget (domyślnie zwinięty) między górnym paskiem a wyszukiwarką -->
     <app-calendar-widget />
+    </ng-template>
 
+    <ng-template #secSearch>
     <!-- GLOBALNA SZUKAJKA URZĄDZEŃ: filtruje kafelki Zigbee, Wi-Fi i telewizory, lista trafień z przeskokiem -->
     <div class="mb-6 relative z-30">
       <div class="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-slate-900/90 border transition-colors" [class]="deviceSearch.active() ? 'border-cyan-700/70' : 'border-slate-800 focus-within:border-cyan-800'">
@@ -421,64 +476,44 @@
         </div>
       }
     </div>
+    </ng-template>
 
-    <!-- Ostrzeżenie o baterii < 15% w głównym pulpicie -->
-    @if (telemetry.lowBatteryDevices().length > 0) {
-      <div class="mb-6 p-4 rounded-2xl bg-rose-950/70 border border-rose-800 text-rose-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg shadow-rose-950/30">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-xl bg-rose-900/80 border border-rose-700 flex items-center justify-center text-rose-300 shrink-0">
-            <mat-icon class="text-xl animate-pulse">battery_alert</mat-icon>
-          </div>
-          <div>
-            <h4 class="text-sm font-bold text-white">
-              Wykryto niski stan baterii (&lt; 15%) w czujnikach Zigbee
-            </h4>
-            <div class="flex flex-wrap gap-2 mt-1.5">
-              @for (dev of telemetry.lowBatteryDevices(); track dev.ieee_address) {
-                <span class="text-xs px-2.5 py-1 rounded-lg bg-rose-900/90 border border-rose-700 font-mono text-rose-200 flex items-center gap-1.5">
-                  <mat-icon class="text-xs !w-3.5 !h-3.5 text-rose-400">battery_alert</mat-icon>
-                  <strong>{{ dev.friendly_name || dev.ieee_address }}</strong>: {{ dev.battery }}%
-                </span>
-              }
-            </div>
-          </div>
-        </div>
-        <span class="text-xs font-mono text-rose-300 shrink-0 self-end sm:self-center">
-          Wymagana wymiana baterii
-        </span>
-      </div>
-    }
-
-    <!-- Zdjęcia z kamer przy uzbrojonym domu (uzbrajanie jest w menu, ustawienia w Ustawieniach serwera) -->
-    @if (can('alarm') && telemetry.armState()?.armed) {
-      <app-alarm-photos class="block mb-6 empty:hidden" [minutes]="12 * 60" />
-    }
-
+    <ng-template #secScenes>
     <!-- SCENY: przyciski uruchamiające automatyzacje (widoczne, gdy jakaś jest dodana do Pulpitu) -->
     @if (!auth.user()?.access) {
       <app-scenes-panel class="block mb-6 empty:hidden" />
     }
+    </ng-template>
 
+    <ng-template #secPresence>
     <!-- OBECNOŚĆ: kto jest w domu (widoczne, gdy skonfigurowano podsieć domową) -->
     <app-presence-card class="block mb-6 empty:hidden" />
+    </ng-template>
 
+    <ng-template #secWeather>
     <!-- WIDŻET POGODY IMGW DLA WYBRANEJ ULUBIONEJ LOKALIZACJI -->
     @if (can('weather')) {
       <div class="mb-6">
         <app-weather-widget (navigateToWeatherTab)="setTab('weather')"></app-weather-widget>
       </div>
     }
+    </ng-template>
 
+    <ng-template #secHeating>
     <!-- PIEC: grzeje / nie grzeje, boost, kominek, urlop (tylko gdy piec jest utworzony) -->
     @if (can('heating')) {
       <app-heating-tiles class="block mb-6 empty:hidden" />
     }
+    </ng-template>
 
+    <ng-template #secHouse>
     <!-- 0. TOPOLOGIA HYBRYDOWA SIECI (POZA PULPITEM ZIGBEE) -->
     <div class="mb-10">
       <app-house-view (selectDevice)="openAnalytics($event)"></app-house-view>
     </div>
+    </ng-template>
 
+    <ng-template #secDevices>
     <!-- 1. PULPIT URZĄDZEŃ ZIGBEE -->
     <div class="mb-10">
       <!-- Nagłówek Pulpitu Zigbee z możliwością zwijania -->
@@ -517,16 +552,6 @@
             <span>Urządzenia Zigbee:</span>
             <span class="text-white font-bold ml-1">{{ allZigbeeDevices().length }}</span>
           </div>
-          @if (zigbeeCustomOrder().length > 0) {
-            <button
-              (click)="resetZigbeeOrder()"
-              class="flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-cyan-300 border border-slate-700 transition-colors cursor-pointer"
-              title="Przywróć domyślny układ kafelków Zigbee"
-            >
-              <mat-icon class="text-xs !w-3.5 !h-3.5">restart_alt</mat-icon>
-              <span>Domyślny układ</span>
-            </button>
-          }
           <button
             (click)="toggleZigbeeCollapse()"
             class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold flex items-center gap-1.5 border border-slate-700/80 transition-colors cursor-pointer"
@@ -676,21 +701,22 @@
                 <div
                   cdkDropList
                   cdkDropListOrientation="mixed"
-                  (cdkDropListDropped)="onZigbeeGroupDrop($event, group.devices)"
+                  (cdkDropListDropped)="onTileDrop($event, group.devices)"
                   class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5"
                 >
                   @for (device of group.devices; track device.ieee_address) {
                     <div
                       cdkDrag
                       [cdkDragData]="device"
-                      [cdkDragDisabled]="groupSortMode(group.key) !== 'manual' || dashGroupBy() === 'room'"
+                      [cdkDragDisabled]="groupSortMode(group.key) !== 'manual'"
                       [attr.id]="'dev-' + device.ieee_address"
                       class="group/card relative rounded-2xl transition-all scroll-mt-24"
                     >
                       <!-- Uchwyt drag'n'drop (tylko w trybie ręcznym) -->
-                      @if (groupSortMode(group.key) === 'manual' && dashGroupBy() !== 'room') {
+                      @if (groupSortMode(group.key) === 'manual') {
                         <div
                           cdkDragHandle
+                          [style.opacity]="dashLayout.editing() ? 1 : null" [style.padding]="dashLayout.editing() ? '0.625rem' : null"
                           class="absolute top-3.5 right-3.5 z-20 p-1 rounded-md bg-slate-950/90 hover:bg-slate-800 text-slate-500 hover:text-cyan-400 cursor-grab active:cursor-grabbing border border-slate-800 transition-all opacity-0 group-hover/card:opacity-100 shadow-md"
                           title="Przeciągnij kafelek aby zmienić kolejność w tej grupie"
                         >
@@ -792,7 +818,9 @@
         }
       }
     </div>
+    </ng-template>
 
+    <ng-template #secWifi>
     <!-- 2. PULPIT URZĄDZEŃ WI-FI (w trybie „Pomieszczenia" urządzenia Wi-Fi i telewizory są w sekcjach pokoi) -->
     @if (dashGroupBy() !== 'room') {
     <div class="border-t border-slate-800/80 pt-8 mb-10">
@@ -837,16 +865,6 @@
             <mat-icon class="text-xs !w-3.5 !h-3.5">add</mat-icon>
             <span>Paruj Wi-Fi</span>
           </button>
-          @if (wifiCustomOrder().length > 0) {
-            <button
-              (click)="resetWifiOrder()"
-              class="flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-indigo-300 border border-slate-700 transition-colors cursor-pointer"
-              title="Przywróć domyślny układ kafelków Wi-Fi"
-            >
-              <mat-icon class="text-xs !w-3.5 !h-3.5">restart_alt</mat-icon>
-              <span>Domyślny układ</span>
-            </button>
-          }
           <button
             (click)="toggleWifiCollapse()"
             class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold flex items-center gap-1.5 border border-slate-700/80 transition-colors cursor-pointer"
@@ -967,7 +985,7 @@
           <div
             cdkDropList
             cdkDropListOrientation="mixed"
-            (cdkDropListDropped)="onWifiDrop($event)"
+            (cdkDropListDropped)="onTileDrop($event, filteredWifiDevices())"
             class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5"
           >
             @for (device of filteredWifiDevices(); track device.ieee_address) {
@@ -980,7 +998,8 @@
                 <!-- Uchwyt drag'n'drop w prawym górnym rogu -->
                 <div
                   cdkDragHandle
-                  class="absolute top-3.5 right-3.5 z-20 p-1 rounded-md bg-slate-950/90 hover:bg-slate-800 text-slate-500 hover:text-indigo-400 cursor-grab active:cursor-grabbing border border-slate-800 transition-all opacity-0 group-hover/card:opacity-100 shadow-md"
+                  [style.opacity]="dashLayout.editing() ? 1 : null" [style.padding]="dashLayout.editing() ? '0.625rem' : null"
+                          class="absolute top-3.5 right-3.5 z-20 p-1 rounded-md bg-slate-950/90 hover:bg-slate-800 text-slate-500 hover:text-indigo-400 cursor-grab active:cursor-grabbing border border-slate-800 transition-all opacity-0 group-hover/card:opacity-100 shadow-md"
                   title="Przeciągnij kafelek aby zmienić kolejność"
                 >
                   <mat-icon class="text-xs !w-3.5 !h-3.5">drag_indicator</mat-icon>
@@ -1043,6 +1062,7 @@
       }
     </div>
     }
+    </ng-template>
 
   }
 

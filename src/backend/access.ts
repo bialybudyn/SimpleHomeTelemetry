@@ -42,6 +42,9 @@ const RULES: Rule[] = [
   { method: 'GET', path: re('/api/chat/usage') },
   { method: 'POST', path: re('/api/chat/upload') },
   { method: 'GET', path: re(`/api/chat/media/${ID}`) },
+  // Własny układ Pulpitu
+  { method: 'GET', path: re('/api/dashboard/layout') },
+  { method: 'PUT', path: re('/api/dashboard/layout') },
   // Sterowanie głosem: polecenia działają tylko na pomieszczenia/sekcje, do których konto ma dostęp
   // (filtr w VoiceService). Edycja pomieszczeń i konfiguracja nasłuchu kamer zostają adminowi.
   { method: 'GET', path: re('/api/voice') },

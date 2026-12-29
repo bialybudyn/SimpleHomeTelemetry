@@ -8,6 +8,15 @@ export interface HelpTopic {
 }
 
 export const HELP_TOPICS: Record<string, HelpTopic> = {
+  dashboard: {
+    title: 'Układanie Pulpitu',
+    icon: 'swap_vert',
+    body: [
+      'Menu ☰ → „Ułóż Pulpit". Przeciągnij sekcje i pomieszczenia za uchwyt po lewej, a okiem schowaj to, czego nie używasz.',
+      'Kafelki urządzeń przesuwasz w obrębie pomieszczenia (albo rodzaju) za uchwyt w prawym górnym rogu.',
+      'Układ zapisuje się sam na Twoim koncie: widzisz go na każdym swoim urządzeniu, a inni domownicy mają własny.',
+    ],
+  },
   arm: {
     title: 'Uzbrojenie i alarm',
     icon: 'shield',
