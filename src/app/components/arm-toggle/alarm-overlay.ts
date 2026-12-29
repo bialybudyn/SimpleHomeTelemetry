@@ -1,14 +1,18 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, PLATFORM_ID, computed, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, PLATFORM_ID, computed, effect, inject, signal, untracked } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
 import { PinPad } from './pin-pad';
 import { AlarmPhotos } from './alarm-photos';
 
+/** Powrót do aplikacji po tylu ms w tle liczy się jak jej włączenie. */
+const REOPEN_AFTER_MS = 60_000;
+
 /**
  * Alarm na każdym otwartym panelu: odliczanie na wyjście, odliczanie na rozbrojenie po wejściu
  * (pikanie) i ALARM — czerwony ekran z syreną (Web Audio; przeglądarka gra dopiero po pierwszym
  * dotknięciu strony, dlatego panel na ścianie wystarczy raz dotknąć po załadowaniu).
+ * Po włączeniu aplikacji przy uzbrojonym domu najpierw jest ekran rozbrajania (PIN).
  */
 @Component({
   selector: 'app-alarm-overlay',
@@ -43,6 +47,29 @@ import { AlarmPhotos } from './alarm-photos';
               </button>
             </div>
             }
+          </div>
+        </div>
+      } @else if (prompt() && (s.phase === 'armed' || s.phase === 'entry')) {
+        <div class="fixed inset-0 z-[200] overflow-y-auto bg-slate-950" role="dialog" aria-modal="true" aria-label="Rozbrój alarm">
+          <div class="min-h-full flex flex-col items-center justify-center gap-5 p-6 text-center">
+            <mat-icon class="!text-6xl !w-16 !h-16 text-rose-500">shield</mat-icon>
+            <div>
+              <div class="text-2xl font-black text-white">Dom uzbrojony</div>
+              @if (s.phase === 'entry') {
+                <div class="mt-1 text-amber-300 font-bold">{{ s.sensor }}: syrena za {{ left() }}</div>
+              } @else if (s.lastAlarm; as la) {
+                <div class="mt-1 text-sm text-rose-300">Ostatni alarm: {{ la.sensor }}</div>
+              }
+            </div>
+            @if (s.pin) {
+              <app-pin-pad label="Wpisz PIN, żeby rozbroić alarm" [busy]="busy()" [error]="error()" (submitted)="act('disarm', $event)" />
+            } @else {
+              <button type="button" (click)="act('disarm')" [disabled]="busy()" class="px-6 py-3 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-lg font-black cursor-pointer disabled:opacity-50 flex items-center gap-2">
+                <mat-icon>lock_open</mat-icon>Rozbrój alarm
+              </button>
+              @if (error(); as e) { <div class="text-sm font-semibold text-rose-400">{{ e }}</div> }
+            }
+            <button type="button" (click)="keepArmed()" class="px-4 py-2 text-sm text-slate-300 underline cursor-pointer">Zostaw uzbrojony</button>
           </div>
         </div>
       } @else if (s.phase === 'entry') {
@@ -95,6 +122,12 @@ export class AlarmOverlay {
   /** Czeka na PIN: do rozbrojenia albo wyciszenia. */
   readonly pinFor = signal<'disarm' | 'silence' | null>(null);
   readonly error = signal<string | null>(null);
+  /** Ekran rozbrajania po włączeniu aplikacji (do rozbrojenia albo „Zostaw uzbrojony”). */
+  readonly prompt = signal(false);
+  private readonly phase = computed(() => this.status()?.phase);
+  /** Aplikacja właśnie włączona: czekamy na pierwszy stan alarmu z serwera. */
+  private opened = true;
+  private hiddenAt: number | null = null;
   private readonly tick = signal(Date.now());
   private ctx: AudioContext | null = null;
   private sound: { stop(): void } | null = null;
@@ -114,10 +147,13 @@ export class AlarmOverlay {
     const unlock = () => this.unlock();
     document.addEventListener('pointerdown', unlock, { passive: true });
     document.addEventListener('keydown', unlock);
+    const visibility = () => this.visibilityChanged();
+    document.addEventListener('visibilitychange', visibility);
     inject(DestroyRef).onDestroy(() => {
       clearInterval(timer);
       document.removeEventListener('pointerdown', unlock);
       document.removeEventListener('keydown', unlock);
+      document.removeEventListener('visibilitychange', visibility);
       this.stopSound();
     });
     effect(() => {
@@ -126,12 +162,47 @@ export class AlarmOverlay {
       const want = phase === 'alarm' && siren ? 'siren' : phase === 'entry' && siren ? 'beep' : null;
       if (want !== this.soundKind) this.play(want);
     });
-    // nowa faza: klawiatura i błąd od zera
+    // nowa faza: klawiatura i błąd od zera (samo odświeżenie stanu nie kasuje komunikatu o złym PIN-ie)
     effect(() => {
-      this.status()?.phase;
-      this.pinFor.set(null);
-      this.error.set(null);
+      const phase = this.phase();
+      untracked(() => {
+        this.pinFor.set(null);
+        this.error.set(null);
+        if (phase === 'off' || phase === 'exit') this.prompt.set(false);
+        if (phase === 'alarm' && this.prompt()) this.promptInAlarm();
+      });
     });
+    // pierwszy stan po włączeniu aplikacji: uzbrojony dom od razu pyta o PIN
+    effect(() => {
+      const s = this.status();
+      if (!s || !this.opened) return;
+      this.opened = false;
+      if (s.phase === 'armed' || s.phase === 'entry') this.prompt.set(true);
+      else if (s.phase === 'alarm') untracked(() => this.promptInAlarm());
+    });
+  }
+
+  /** Trwa alarm: ekran alarmu ma już własną klawiaturę, wystarczy ją otworzyć. */
+  private promptInAlarm(): void {
+    this.prompt.set(false);
+    if (this.status()?.pin) this.pinFor.set('disarm');
+  }
+
+  private visibilityChanged(): void {
+    if (document.hidden) {
+      this.hiddenAt = Date.now();
+      return;
+    }
+    const away = this.hiddenAt === null ? 0 : Date.now() - this.hiddenAt;
+    this.hiddenAt = null;
+    if (away < REOPEN_AFTER_MS) return;
+    this.opened = true;
+    this.telemetry.fetchArmState();
+  }
+
+  keepArmed(): void {
+    this.prompt.set(false);
+    this.error.set(null);
   }
 
   /** Przeglądarka pozwala grać dopiero po geście użytkownika. */
@@ -227,6 +298,7 @@ export class AlarmOverlay {
       if (what === 'disarm') await this.telemetry.setArmed(false, pin);
       else await this.telemetry.silenceAlarm(pin);
       this.pinFor.set(null);
+      this.prompt.set(false);
     } catch (err) {
       this.error.set(this.telemetry.alarmError(err, 'Nie udało się.'));
     } finally {

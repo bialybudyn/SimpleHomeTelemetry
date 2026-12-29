@@ -25,7 +25,7 @@ export type AutomationTrigger =
   | { kind: 'weather_warning'; minLevel: 1 | 2 | 3; match?: string }
   /** Burza w pobliżu: wyładowanie w promieniu alarmu burzowego (raz na burzę). */
   | { kind: 'storm_near' }
-  /** Uzbrojenie (armed: true) albo rozbrojenie domu — z Pulpitu, głosem albo z innej automatyzacji. */
+  /** Uzbrojenie (armed: true) albo rozbrojenie domu — z menu, głosem albo z innej automatyzacji. */
   | { kind: 'arm'; armed: boolean }
   /** Alarm wywołany (czujnik alarmu przy uzbrojonym domu, Ustawienia alarmu). */
   | { kind: 'alarm' }
@@ -193,7 +193,7 @@ export interface Automation {
   room?: string | null;
   /** Przycisk w sekcji „Sceny” na Pulpicie; brak = nie pokazuj. */
   scene?: { icon: string } | null;
-  /** Działa tylko, gdy dom jest uzbrojony (przycisk „Uzbrój alarm” na Pulpicie albo głosem). */
+  /** Działa tylko, gdy dom jest uzbrojony (przycisk „Uzbrój alarm” w menu albo głosem). */
   armedOnly?: boolean;
   /**
    * Czy anulować akcję czekającą na opóźnienie, gdy stan wyzwalacza wróci przed jej wykonaniem

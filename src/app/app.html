@@ -57,6 +57,12 @@
       @if (chat.totalUnread() > 0 && !mobileMenuOpen()) {
       <span class="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">{{ chat.totalUnread() }}</span>
       }
+      <!-- Dom uzbrojony: stan widoczny bez otwierania menu -->
+      @if (can('alarm') && telemetry.armState()?.armed) {
+        <button type="button" (click)="mobileMenuOpen.set(true)" class="flex items-center justify-center p-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white cursor-pointer" title="Dom uzbrojony" aria-label="Dom uzbrojony — otwórz menu">
+          <mat-icon>shield</mat-icon>
+        </button>
+      }
       <button
         (click)="toggleMobileMenu()"
         class="flex items-center justify-center p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
@@ -69,7 +75,10 @@
 
     <!-- Rozwijane menu: wszystkie zakładki + akcje + konto -->
     @if (mobileMenuOpen()) {
-      <div class="w-full flex flex-col gap-1.5 pt-2">
+      <div class="w-full flex flex-col gap-1.5 pt-2 max-h-[calc(100dvh-5rem)] overflow-y-auto overscroll-contain">
+        @if (can('alarm')) {
+          <app-arm-toggle class="block shrink-0" />
+        }
         <button (click)="setTab('dashboard')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='dashboard'" [class.text-white]="activeTab()==='dashboard'" [class.text-slate-300]="activeTab()!=='dashboard'"><mat-icon class="text-base !w-5 !h-5 text-cyan-400">dashboard</mat-icon>Pulpit na żywo</button>
         <button (click)="setTab('analytics')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='analytics'" [class.text-white]="activeTab()==='analytics'" [class.text-slate-300]="activeTab()!=='analytics'"><mat-icon class="text-base !w-5 !h-5 text-violet-400">insights</mat-icon>Analityka</button>
         @if (tabAllowed('weather')) { <button (click)="setTab('weather')" class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer" [class.bg-slate-800]="activeTab()==='weather'" [class.text-white]="activeTab()==='weather'" [class.text-slate-300]="activeTab()!=='weather'"><mat-icon class="text-base !w-5 !h-5 text-sky-400">cloud</mat-icon>Pogoda IMGW</button> }
@@ -440,9 +449,9 @@
       </div>
     }
 
-    <!-- UZBROJENIE DOMU -->
-    @if (can('alarm')) {
-      <app-arm-toggle class="block mb-6" />
+    <!-- Zdjęcia z kamer przy uzbrojonym domu (uzbrajanie jest w menu, ustawienia w Ustawieniach serwera) -->
+    @if (can('alarm') && telemetry.armState()?.armed) {
+      <app-alarm-photos class="block mb-6 empty:hidden" [minutes]="12 * 60" />
     }
 
     <!-- SCENY: przyciski uruchamiające automatyzacje (widoczne, gdy jakaś jest dodana do Pulpitu) -->

@@ -38,6 +38,7 @@ import { HeatingTiles } from './components/heating-modal/heating-tiles';
 import { ScenesPanel } from './components/scenes-panel/scenes-panel';
 import { ArmToggle } from './components/arm-toggle/arm-toggle';
 import { PresenceCard } from './components/presence-card/presence-card';
+import { AlarmPhotos } from './components/arm-toggle/alarm-photos';
 import { AlarmOverlay } from './components/arm-toggle/alarm-overlay';
 import { DeviceSearch, normalizeSearch } from './services/device-search';
 import { DeviceConfigModal } from './components/device-config-modal/device-config-modal';
@@ -99,6 +100,7 @@ interface DashGroup {
     ArmToggle,
     ScenesPanel,
     AlarmOverlay,
+    AlarmPhotos,
     DeviceConfigModal,
     AutomationsView,
     UptimeView,

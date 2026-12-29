@@ -14,7 +14,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     body: [
       'Uzbrojenie domu włącza alarm oraz automatyzacje oznaczone „tylko gdy dom uzbrojony" (np. syrena w kamerze).',
       'Przy uzbrojonym domu otwarcie wybranego okna lub drzwi albo ruch na czujniku alarmu wywołuje alarm: głośne, pełnoekranowe powiadomienie na telefonie i powiadomienia zewnętrzne.',
-      'Rozbrojenie wymaga PIN-u, jeśli został ustawiony. Czujniki alarmu i PIN wybierzesz ikoną ⚙ na kafelku alarmu (dom musi być rozbrojony).',
+      'Rozbrojenie wymaga PIN-u, jeśli został ustawiony. Czujniki alarmu i PIN wybierzesz w Ustawieniach serwera → Alarm (dom musi być rozbrojony). Dom uzbroisz i rozbroisz w menu ☰; przy uzbrojonym domu aplikacja zaraz po włączeniu prosi o PIN, a „Zostaw uzbrojony" zamyka to pytanie.',
       'Głosem: powiedz „uzbrój alarm" lub „rozbrój alarm".',
     ],
   },
@@ -24,7 +24,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     body: [
       'Zaznacz, które czujniki (okna, drzwi, ruch, zalanie) mają wyzwalać alarm po uzbrojeniu. Dla każdego możesz włączyć osobno alarm pełnoekranowy.',
       'Możesz też włączyć „Alarm dźwiękowy" na pojedynczym urządzeniu — wtedy alarm pełnoekranowy zadziała niezależnie od uzbrojenia (np. gdy zostanie otwarta bramka).',
-      'Przy uzbrojonym domu ruch lub otwarcie na czujniku i wykrycie przez kamerę robi serię zdjęć, które zobaczysz na kafelku alarmu i w powiadomieniach.',
+      'Przy uzbrojonym domu ruch lub otwarcie na czujniku i wykrycie przez kamerę robi serię zdjęć, które zobaczysz na Pulpicie i w powiadomieniach.',
     ],
   },
   hotword: {

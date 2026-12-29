@@ -18,6 +18,7 @@ import { UpdateManager } from './update-manager';
 import { AccountsManager } from './accounts-manager';
 import { HelpManual } from './help-manual';
 import { PresenceSettings } from './presence-settings';
+import { AlarmSettings } from '../arm-toggle/alarm-settings';
 import { CalendarSettings } from './calendar-settings';
 import { Auth } from '../../services/auth';
 import { Telemetry } from '../../services/telemetry';
@@ -27,6 +28,7 @@ export type ServerSubTab =
   | 'rooms'
   | 'backup'
   | 'notifications'
+  | 'alarm'
   | 'accounts'
   | 'update'
   | 'presence'
@@ -57,6 +59,7 @@ interface SubTabItem {
     HelpManual,
     PresenceSettings,
     CalendarSettings,
+    AlarmSettings,
   ],
   template: `
     <div class="space-y-6">
@@ -166,6 +169,14 @@ interface SubTabItem {
             @case ('notifications') {
               <app-notifications-config></app-notifications-config>
             }
+            @case ('alarm') {
+              <!-- Dopiero po pobraniu ustawień: formularz bierze z nich wartości początkowe -->
+              @if (telemetry.alarmConfig()) {
+                <app-alarm-settings></app-alarm-settings>
+              } @else {
+                <div class="p-5 text-sm text-slate-400">Wczytywanie…</div>
+              }
+            }
             @case ('backup') {
               <app-backup-manager></app-backup-manager>
             }
@@ -250,6 +261,14 @@ export class ServerSettings {
         title: 'Powiadomienia (SMTP & Telegram)',
         subtitle: 'E-mail i Telegram przy alarmach',
         icon: 'notifications',
+      },
+      {
+        id: 'alarm',
+        title: 'Alarm',
+        subtitle: 'Czujniki, PIN, syrena i kamery',
+        icon: 'shield',
+        badge: this.telemetry.armState()?.armed ? 'uzbrojony' : undefined,
+        badgeClass: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
       },
       {
         id: 'accounts',

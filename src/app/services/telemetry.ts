@@ -173,7 +173,7 @@ export class Telemetry {
     for (const id of ids) this.http.post(`/api/notifications/${id}/acknowledge`, {}).subscribe({ error: () => this.fetchNotifications() });
   }
 
-  /** Uzbrojenie domu (przycisk na Pulpicie); null = jeszcze nie pobrane. */
+  /** Uzbrojenie domu (przycisk w menu); null = jeszcze nie pobrane. */
   readonly armState = signal<ArmState | null>(null);
 
   /** Alarm: faza (wyjście / czuwa / wejście / ALARM) i ustawienia. */

@@ -398,7 +398,7 @@ function newDraft(): Automation {
                       <option value="1" [selected]="anyTrig().armed">Dom uzbrojony</option>
                       <option value="0" [selected]="!anyTrig().armed">Dom rozbrojony</option>
                     </select>
-                    <span class="text-[11px] text-slate-500">Przycisk „Uzbrój alarm” na Pulpicie, głos („uzbrój alarm”) albo akcja innej automatyzacji. Np. uzbrojenie → włącz syrenę w kamerze.</span>
+                    <span class="text-[11px] text-slate-500">Przycisk „Uzbrój alarm” w menu, głos („uzbrój alarm”) albo akcja innej automatyzacji. Np. uzbrojenie → włącz syrenę w kamerze.</span>
                   </div>
                 }
                 @case ('storm_near') {
@@ -684,7 +684,7 @@ function newDraft(): Automation {
               <input type="checkbox" class="accent-rose-500" [checked]="d.armedOnly === true" (change)="patch({ armedOnly: checked($event) })" />
               <mat-icon class="text-sm !w-4 !h-4 text-rose-400">shield</mat-icon>
               Tylko gdy dom uzbrojony
-              <span class="text-[11px] text-slate-500">(przycisk „Uzbrój alarm” na Pulpicie albo głosem)</span>
+              <span class="text-[11px] text-slate-500">(przycisk „Uzbrój alarm” w menu albo głosem)</span>
             </label>
 
             @if (showCancelOnRevert(d)) {
@@ -786,7 +786,7 @@ export class AutomationsView {
   alarmHint(id: string): string {
     const c = this.cctv.cameras().find((x) => x.id === id);
     if (!c) return '';
-    const prefix = 'Przy uzbrojonym domu tego nie potrzebujesz: alarm sam włącza kamery zaznaczone w ⚙ ustawieniach alarmu, a rozbrojenie je wycisza. ';
+    const prefix = 'Przy uzbrojonym domu tego nie potrzebujesz: alarm sam włącza kamery zaznaczone w Ustawieniach serwera → Alarm, a rozbrojenie je wycisza. ';
     return prefix + (cameraAlarmKind(c) === 'deterrent'
       ? 'Włącza odstraszanie — kamera sama zawyje i błyśnie światłem, gdy wykryje ruch albo człowieka (dźwięk, czas i rodzaj ustawisz w CCTV → ustawienia kamery). Nie da się jej kazać zawyć od razu.'
       : 'Przełącza wyjście alarmowe kamery (przekaźnik). Zadziała tylko z podłączoną do kamery syreną. Wyłącz po czasie: druga akcja „Wyłącz” z opóźnieniem.');

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { Icon } from '../../utils/icon';
 import { Telemetry } from '../../services/telemetry';
 import { CctvCameras } from '../../services/cctv-cameras';
@@ -18,11 +18,10 @@ import { Hint } from '../../utils/hint';
     .field:focus { outline: none; border-color: #f43f5e; }
   `,
   template: `
-    <div class="mt-3 p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 text-sm">
+    <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 text-sm">
       <div class="flex items-center gap-2">
         <mat-icon class="text-rose-400">tune</mat-icon>
         <h3 class="font-bold text-white flex-1">Ustawienia alarmu</h3>
-        <button (click)="closed.emit()" class="text-slate-400 hover:text-white cursor-pointer" aria-label="Zamknij ustawienia alarmu"><mat-icon>close</mat-icon></button>
       </div>
       <p appHint class="text-xs text-slate-400">
         Przy uzbrojonym domu otwarcie zaznaczonego okna/drzwi albo ruch na czujniku wywołuje alarm: powiadomienie krytyczne
@@ -188,7 +187,6 @@ import { Hint } from '../../utils/hint';
 export class AlarmSettings {
   private readonly telemetry = inject(Telemetry);
   private readonly cctv = inject(CctvCameras);
-  readonly closed = output<void>();
   readonly cfg = signal<AlarmConfig>({ ...ALARM_DEFAULTS, ...structuredClone(this.telemetry.alarmConfig() ?? ALARM_DEFAULTS) });
   readonly busy = signal(false);
   readonly msg = signal<{ ok: boolean; text: string } | null>(null);
