@@ -15,7 +15,7 @@ import type {
   AutomationOp,
   InverterMetric,
 } from '../../models/automation.models';
-import { BUTTON_ACTION_LABELS, TEXT_VARS, activeWindowLabel } from '../../models/automation.models';
+import { APPROACH_RADIUS_M, BUTTON_ACTION_LABELS, DEFAULT_MIN_AWAY_MIN, TEXT_VARS, activeWindowLabel } from '../../models/automation.models';
 import type { PresenceSnapshot } from '../../models/presence.models';
 import type { Device } from '../../models/telemetry.models';
 import type { FireplaceMode, HeatingController, HeatingStatus } from '../../models/heating.models';
@@ -403,8 +403,29 @@ function newDraft(): Automation {
                     <select class="field !w-auto" [value]="anyTrig().event" (change)="patchTrig({ event: val($event) })" aria-label="Zdarzenie">
                       <option value="arrive" [selected]="anyTrig().event === 'arrive'">przyjście</option>
                       <option value="leave" [selected]="anyTrig().event === 'leave'">wyjście</option>
+                      <option value="approach" [selected]="anyTrig().event === 'approach'">podjazd pod dom</option>
                     </select>
-                    <span class="basis-full text-[11px] text-slate-500">Dom = telefon w zasięgu domowej sieci. „ktokolwiek”: przyjście po pustym domu / wyjście ostatniej osoby.</span>
+                    @if (anyTrig().event === 'approach') {
+                      <label class="basis-full flex items-center gap-2 text-xs text-slate-300">
+                        <span>Gdy telefon jest bliżej niż</span>
+                        <input type="number" class="field !w-24" [min]="approachRadius.min" [max]="approachRadius.max" step="50" [value]="anyTrig().radiusM ?? approachRadius.default" (input)="patchTrig({ radiusM: num($event) })" />
+                        <span>m od domu</span>
+                      </label>
+                    }
+                    @if (anyTrig().event !== 'leave') {
+                      <label class="basis-full flex items-center gap-2 text-xs text-slate-300">
+                        <span>Tylko po nieobecności co najmniej</span>
+                        <input type="number" class="field !w-20" min="0" max="1440" [value]="anyTrig().minAwayMin ?? 0" (input)="patchTrig({ minAwayMin: num($event) })" />
+                        <span>min</span>
+                      </label>
+                    }
+                    @if (anyTrig().event === 'approach') {
+                      <span class="basis-full text-[11px] text-slate-500">Działa z GPS telefonu. Godziny ustawisz niżej w harmonogramie zadziałania, a „tylko po zmroku” w warunkach.</span>
+                      @if (!homeLocated()) { <span class="basis-full text-[11px] text-amber-300">Najpierw ustaw położenie domu: Ustawienia → Obecność.</span> }
+                      @if (notSharing(); as names) { <span class="basis-full text-[11px] text-amber-300">Bez udostępniania pozycji w aplikacji nie zadziała: {{ names }}.</span> }
+                    } @else {
+                      <span class="basis-full text-[11px] text-slate-500">„ktokolwiek”: przyjście po pustym domu / wyjście ostatniej osoby.</span>
+                    }
                     @if (!presenceConfigured()) { <span class="basis-full text-[11px] text-amber-300">Najpierw ustaw podsieć domową: Ustawienia → Obecność.</span> }
                   </div>
                 }
@@ -751,8 +772,17 @@ export class AutomationsView {
 
   readonly automations = signal<Automation[]>([]);
   /** Osoby (konta) do wyboru w wyzwalaczu/warunku „obecność”. */
-  readonly people = signal<{ accountId: number; name: string }[]>([]);
+  readonly people = signal<{ accountId: number; name: string; sharing: boolean }[]>([]);
   readonly presenceConfigured = signal(false);
+  readonly homeLocated = signal(false);
+  readonly approachRadius = APPROACH_RADIUS_M;
+  /** Osoby z wyzwalacza, których telefon nie podaje pozycji („ktokolwiek”: tylko gdy nikt nie podaje). */
+  readonly notSharing = computed(() => {
+    const t = this.draft()?.trigger;
+    if (t?.kind !== 'presence') return '';
+    if (t.who === 'anyone') return this.people().some((p) => p.sharing) ? '' : 'nikt nie udostępnia';
+    return this.people().filter((p) => p.accountId === t.who && !p.sharing).map((p) => p.name).join(', ');
+  });
   readonly roomsSvc = inject(Rooms);
   /** Zwinięte sekcje pomieszczeń (klucz: nazwa pomieszczenia, '' = Cały dom). Domyślnie rozwinięte. */
   readonly collapsedRooms = signal<Set<string>>(new Set());
@@ -875,8 +905,9 @@ export class AutomationsView {
     }
     try {
       const snap = await firstValueFrom(this.http.get<PresenceSnapshot>('/api/presence'));
-      this.people.set((snap.people ?? []).map((p) => ({ accountId: p.accountId, name: p.name })));
+      this.people.set((snap.people ?? []).map((p) => ({ accountId: p.accountId, name: p.name, sharing: p.sharing })));
       this.presenceConfigured.set(!!snap.configured);
+      this.homeLocated.set(!!snap.home);
     } catch {
       /* obecność jest opcjonalna — brak nie przeszkadza w edycji pozostałych reguł */
     }
@@ -1045,7 +1076,7 @@ export class AutomationsView {
     if (t.kind === 'motion') return `ruch/otwarcie: ${t.deviceIds.map((id) => this.deviceName(id)).join(', ') || '—'}`;
     if (t.kind === 'weather_warning') return `ostrzeżenie IMGW od ${t.minLevel}°${t.match ? ` („${t.match}”)` : ''}`;
     if (t.kind === 'sun') return `${t.event === 'sunrise' ? 'wschód' : 'zachód'} słońca${t.offsetMin ? (t.offsetMin > 0 ? ' +' : ' ') + t.offsetMin + ' min' : ''}`;
-    if (t.kind === 'presence') return `obecność: ${this.presenceWhoLabel(t.who)} — ${t.event === 'arrive' ? 'przyjście' : 'wyjście'}`;
+    if (t.kind === 'presence') return `obecność: ${this.presenceWhoLabel(t.who)} — ${t.event === 'approach' ? `podjazd (do ${t.radiusM ?? APPROACH_RADIUS_M.default} m)` : t.event === 'arrive' ? 'przyjście' : 'wyjście'}${t.minAwayMin ? ` po min. ${t.minAwayMin} min nieobecności` : ''}`;
     return `falownik: ${METRICS.find((m) => m.v === t.metric)?.label} ${t.op}${t.op === 'changed' ? '' : ' ' + t.value}`;
   }
 
@@ -1087,7 +1118,7 @@ export class AutomationsView {
         d.trigger = { kind, minLevel: 1, match: '' };
         d.cooldownSec = 1;
       } else if (kind === 'presence') {
-        d.trigger = { kind, who: 'anyone', event: 'arrive' };
+        d.trigger = { kind, who: 'anyone', event: 'arrive', minAwayMin: DEFAULT_MIN_AWAY_MIN };
       } else d.trigger = { kind: 'inverter', metric: 'pv_power', op: '>', value: 1000 };
     });
   }

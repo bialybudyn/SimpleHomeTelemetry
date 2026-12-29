@@ -29,7 +29,8 @@ export function presenceRouter(b: Backend): Router {
     // Diagnostyka: potwierdza, że raport pozycji z aplikacji realnie dociera (konto + czy jest pozycja).
     console.log(`[PRESENCE/REPORT] konto=${req.account.id} sharing=${body.sharing} pozycja=${body.lat != null && body.lon != null}`);
     presence.report(req.account.id, body);
-    res.json({ success: true });
+    // Telefon dostosowuje częstość odczytów GPS do odległości od domu
+    res.json({ success: true, tracking: presence.trackingHint(req.account.id) });
   });
 
   r.put('/api/presence/config', (req, res) => {

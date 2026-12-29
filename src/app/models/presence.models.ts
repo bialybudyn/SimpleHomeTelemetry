@@ -111,6 +111,10 @@ export interface PresenceReport {
   lat?: number;
   lon?: number;
   accuracyM?: number;
+  /** Ile sekund temu powstał ten odczyt (brak = teraz). */
+  ageSec?: number;
+  /** Odczyty z czasu, gdy telefon nie miał łączności z panelem (od najstarszego). */
+  backlog?: { lat: number; lon: number; accuracyM?: number; ageSec: number }[];
   /** Czy udostępniać pozycję na mapie (opt-in). false = wyczyść pozycję. */
   sharing?: boolean;
 }

@@ -183,7 +183,7 @@
   // Natywne udostępnianie pozycji GPS: start/stop wg przełącznika (tylko w apce). Usługa wysyła
   // pozycję POST-em do /api/presence/report, a panel pokazuje ją na mapie rodziny.
   function configureGeo(base) {
-    try { const g = geoPlugin(); if (g && g.configure) g.configure({ base: base, enabled: localStorage.getItem(GEOSHARE) === '1' }); } catch (_) {}
+    try { const g = geoPlugin(); if (g && g.configure) g.configure({ base: base, bases: candidates(), enabled: localStorage.getItem(GEOSHARE) === '1' }); } catch (_) {}
     refreshGeoStatus();
   }
 
@@ -415,7 +415,7 @@
     refreshGeoStatus();
     $('hwBattery').addEventListener('click', () => { try { const ap = alarmPlugin(); if (ap && ap.openSetting) ap.openSetting({ which: 'battery' }); } catch (_) {} });
     $('openPanel').addEventListener('click', () => { const last = localStorage.getItem(LAST); if (last) goTo(last); });
-    $('ver').textContent = 'SimpleHome mobile 0.9.6';
+    $('ver').textContent = 'SimpleHome mobile 0.9.7';
     // Wejście z panelu („Ustawienia aplikacji") — pokaż ustawienia, nie łącz automatycznie.
     if (location.hash === '#app') {
       showConfig();

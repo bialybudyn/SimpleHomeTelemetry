@@ -35,6 +35,14 @@ final class AlarmPrefs {
     static String locBase(Context ctx) { return prefs(ctx).getString("locBase", ""); }
     static void setLocBase(Context ctx, String base) { prefs(ctx).edit().putString("locBase", base == null ? "" : base).apply(); }
 
+    /** Wszystkie adresy panelu (domowy i ZeroTier), po jednym w wierszu — poza domem działa inny niż w domu. */
+    static String[] locBases(Context ctx) {
+        String s = prefs(ctx).getString("locBases", "");
+        if (s.isEmpty()) s = locBase(ctx);
+        return s.isEmpty() ? new String[0] : s.split("\n");
+    }
+    static void setLocBases(Context ctx, String joined) { prefs(ctx).edit().putString("locBases", joined).apply(); }
+
     private static SharedPreferences prefs(Context ctx) {
         return ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }

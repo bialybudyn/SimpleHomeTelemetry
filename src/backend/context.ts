@@ -226,6 +226,8 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   const calendar = new CalendarService(db, events, notifier, accounts);
   rules.presenceHome = (who) => presence.isHome(who);
   presence.onTransition = (t) => rules.onPresence(t);
+  presence.onPosition = (p) => rules.onPosition(p);
+  presence.approachRadius = (id) => rules.approachRadius(id);
   rules.cctvAlarm = async (act) => {
     const r = await cctv.cameraAlarm(act.cameraId, act.on);
     alarm.noteCameraAlarm(act.cameraId, act.on);

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import type { Backend } from '../context';
-import { MAX_ACTION_DELAY_SEC, MAX_SUN_OFFSET_MIN, type Automation } from '../../app/models/automation.models';
+import { APPROACH_RADIUS_M, MAX_ACTION_DELAY_SEC, MAX_MIN_AWAY_MIN, MAX_SUN_OFFSET_MIN, type Automation } from '../../app/models/automation.models';
 
 const OPS = new Set(['<', '<=', '>', '>=', '==', '!=', 'changed']);
 
@@ -35,6 +35,20 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
     // bez parametrów: czujniki w ustawieniach alarmu
   } else if (kind === 'sun') {
     if (trigger?.['event'] !== 'sunrise' && trigger?.['event'] !== 'sunset') return { ok: false, error: 'Nieprawidłowe zdarzenie słoneczne.' };
+  } else if (kind === 'presence') {
+    const t = trigger as Record<string, unknown>;
+    if (t['who'] !== 'anyone' && !(Number.isInteger(Number(t['who'])) && Number(t['who']) > 0)) return { ok: false, error: 'Wybierz osobę.' };
+    if (t['who'] !== 'anyone') t['who'] = Number(t['who']);
+    if (!['arrive', 'leave', 'approach'].includes(String(t['event']))) return { ok: false, error: 'Wybierz: przyjście, wyjście albo podjazd.' };
+    const away = Number(t['minAwayMin'] ?? 0);
+    if (!Number.isFinite(away) || away < 0 || away > MAX_MIN_AWAY_MIN) return { ok: false, error: `Czas poza domem: od 0 do ${MAX_MIN_AWAY_MIN} min.` };
+    if (t['event'] !== 'leave' && Math.round(away)) t['minAwayMin'] = Math.round(away);
+    else delete t['minAwayMin'];
+    if (t['event'] === 'approach') {
+      const r = Number(t['radiusM'] ?? APPROACH_RADIUS_M.default);
+      if (!Number.isFinite(r) || r < APPROACH_RADIUS_M.min || r > APPROACH_RADIUS_M.max) return { ok: false, error: `Odległość od domu: od ${APPROACH_RADIUS_M.min} do ${APPROACH_RADIUS_M.max} m.` };
+      t['radiusM'] = Math.round(r);
+    } else delete t['radiusM'];
   } else {
     return { ok: false, error: 'Nieprawidłowy typ wyzwalacza.' };
   }

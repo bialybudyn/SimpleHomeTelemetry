@@ -15,8 +15,17 @@ import {
   type HomeGeofence,
 } from '../../app/models/presence.models';
 import { ipInCidr } from './cidr';
+import { zonePosition, type ZoneFix } from './zones';
 
 const CONFIG_KEY = 'presence.config';
+const STATE_KEY = 'presence.state';
+const STATE_SAVE_MS = 10 * 60_000;
+/** Najstarszy odczyt z zaległych, który jeszcze coś wnosi. */
+const MAX_FIX_AGE_SEC = 48 * 3600;
+const MAX_BACKLOG = 400;
+/** Telefon „stoi”, gdy przez tyle nie oddalił się od punktu odniesienia. */
+const STILL_MS = 5 * 60_000;
+const STILL_RADIUS_M = 150;
 const TICK_MS = 30_000;
 /** Jak długo ufać ostatniemu sygnałowi z telefonu (Wi-Fi/GPS), zanim wrócimy do wariantu sieciowego.
  *  Pokrywa luki między zdarzeniami (wejście/wyjście bywają godziny od siebie); apka dosyła stan. */
@@ -44,6 +53,20 @@ interface State {
   home: boolean;
   source: 'gps' | 'wifi' | 'network' | null;
   since: number | null;
+  // punkt odniesienia do rozpoznania, czy telefon jedzie, czy stoi
+  anchorLat: number | null;
+  anchorLon: number | null;
+  anchorTs: number | null;
+}
+
+/** Część stanu zapisywana w bazie, żeby restart serwera nie udawał przyjścia. Bez pozycji GPS. */
+type SavedState = Pick<State, 'lastHome' | 'lastAway' | 'devHome' | 'devTs' | 'devSource' | 'sharing' | 'home' | 'source' | 'since'>;
+
+/** Odczyty GPS jednej osoby (odległości od domu, od najstarszego) — dla wyzwalacza „podjazd”. */
+export interface PresencePosition {
+  accountId: number;
+  name: string;
+  fixes: ZoneFix[];
 }
 
 /** Zmiana obecności jednej osoby, przekazywana do silnika reguł. */
@@ -54,6 +77,8 @@ export interface PresenceTransition {
   anyoneHome: boolean;
   /** Czy TA zmiana przełączyła zajętość domu (pusty↔zajęty) — dla wyzwalacza „ktokolwiek”. */
   houseFlipped: boolean;
+  /** Przyjście: jak długo osoby nie było (ms); null = nie wiadomo. */
+  awayMs: number | null;
 }
 
 function normBssid(s: string): string {
@@ -76,22 +101,47 @@ export class PresenceService {
 
   /** Wpięcie w silnik reguł (ustawiane w context.ts). */
   onTransition: ((t: PresenceTransition) => void) | null = null;
+  /** Odczyty GPS dla wyzwalacza „podjazd pod dom”. */
+  onPosition: ((p: PresencePosition) => void) | null = null;
+  /** Promień najdalszej strefy podjazdu dotyczącej tej osoby (null = żadna automatyzacja jej nie używa). */
+  approachRadius: ((accountId: number) => number | null) | null = null;
+  private lastSave = 0;
 
   constructor(
     private readonly db: Db,
     private readonly events: EventBus,
     private readonly accounts: AccountStore,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    const saved = this.db.getSetting<Record<string, SavedState>>(STATE_KEY, {});
+    for (const [id, s] of Object.entries(saved ?? {})) {
+      if (Number.isFinite(Number(id)) && s && typeof s === 'object') this.states.set(Number(id), { ...this.blank(), ...s });
+    }
+  }
 
   start(): void {
     this.stop();
-    this.timer = setInterval(() => this.recompute(true), TICK_MS);
+    this.timer = setInterval(() => {
+      this.recompute(true);
+      if (this.now() - this.lastSave >= STATE_SAVE_MS) this.save();
+    }, TICK_MS);
     this.timer.unref?.();
   }
   stop(): void {
-    if (this.timer) clearInterval(this.timer);
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.save();
+    }
     this.timer = null;
+  }
+
+  private save(): void {
+    this.lastSave = this.now();
+    const out: Record<string, SavedState> = {};
+    for (const [id, s] of this.states) {
+      out[id] = { lastHome: s.lastHome, lastAway: s.lastAway, devHome: s.devHome, devTs: s.devTs, devSource: s.devSource, sharing: s.sharing, home: s.home, source: s.source, since: s.since };
+    }
+    this.db.setSetting(STATE_KEY, out);
   }
 
   config(): PresenceConfig {
@@ -157,7 +207,7 @@ export class PresenceService {
   }
 
   private blank(): State {
-    return { lastHome: null, lastAway: null, devHome: null, devTs: null, devSource: null, lat: null, lon: null, accuracyM: null, lastLat: null, lastLon: null, lastFixTs: null, sharing: false, home: false, source: null, since: null };
+    return { lastHome: null, lastAway: null, devHome: null, devTs: null, devSource: null, lat: null, lon: null, accuracyM: null, lastLat: null, lastLon: null, lastFixTs: null, sharing: false, home: false, source: null, since: null, anchorLat: null, anchorLon: null, anchorTs: null };
   }
 
   /** Aktywność konta z danego IP (z middleware HTTP / WS) — wariant sieciowy. */
@@ -206,8 +256,12 @@ export class PresenceService {
     } else if (typeof r.lat === 'number' && typeof r.lon === 'number') {
       const gf = this.homeGeofence();
       if (gf) {
-        home = this.distanceM(r.lat, r.lon, gf.lat, gf.lon) <= gf.radiusM;
-        src = 'gps';
+        // Niedokładny odczyt (np. ±400 m) nie rozstrzyga — zostaje poprzedni stan
+        const pos = zonePosition({ distanceM: this.distanceM(r.lat, r.lon, gf.lat, gf.lon), accuracyM: st.accuracyM ?? r.accuracyM ?? null }, gf.radiusM);
+        if (pos) {
+          home = pos === 'in';
+          src = 'gps';
+        }
       }
     }
     if (home !== null) {
@@ -216,11 +270,54 @@ export class PresenceService {
       st.devSource = src;
     }
     this.states.set(accountId, st);
+    this.emitPosition(accountId, st, r, t);
     const flips = this.recompute(true);
     // Sama zmiana pozycji (bez przełączenia dom/poza) też odświeża mapę w panelu.
     if (flips === 0) {
       this.events.broadcast({ type: 'presence', accountId, name: this.nameOf(accountId), home: st.home, anyoneHome: this.anyoneHome(), homeCount: this.homeCount() } satisfies PresenceChangedEvent);
     }
+  }
+
+  /** Przekazuje odczyty GPS (zaległe i bieżący) jako odległości od domu. */
+  private emitPosition(accountId: number, st: State, r: PresenceReport, t: number): void {
+    const gf = this.homeGeofence();
+    if (!gf) return;
+    const fixes: ZoneFix[] = [];
+    const add = (f: { lat?: unknown; lon?: unknown; accuracyM?: unknown; ageSec?: unknown } | null) => {
+      if (typeof f?.lat !== 'number' || typeof f.lon !== 'number' || !Number.isFinite(f.lat) || !Number.isFinite(f.lon)) return;
+      const age = typeof f.ageSec === 'number' && Number.isFinite(f.ageSec) ? Math.max(0, f.ageSec) : 0;
+      if (age > MAX_FIX_AGE_SEC) return;
+      fixes.push({ distanceM: this.distanceM(f.lat, f.lon, gf.lat, gf.lon), accuracyM: typeof f.accuracyM === 'number' ? f.accuracyM : null, ts: t - age * 1000 });
+    };
+    for (const f of Array.isArray(r.backlog) ? r.backlog.slice(-MAX_BACKLOG) : []) add(f);
+    add(r);
+    if (typeof r.lat === 'number' && typeof r.lon === 'number') {
+      const moved = st.anchorLat == null || st.anchorLon == null || this.distanceM(r.lat, r.lon, st.anchorLat, st.anchorLon) > STILL_RADIUS_M;
+      if (moved) {
+        st.anchorLat = r.lat;
+        st.anchorLon = r.lon;
+        st.anchorTs = t;
+      }
+    }
+    if (!fixes.length) return;
+    fixes.sort((a, b) => a.ts - b.ts);
+    this.onPosition?.({ accountId, name: this.nameOf(accountId), fixes });
+  }
+
+  /**
+   * Jak często telefon ma podawać pozycję. Gęściej tylko wtedy, gdy ktoś ustawił automatyzację podjazdu,
+   * a telefon jedzie: tak, by do granicy strefy wypadły ze trzy odczyty. W domu i na postoju — rzadko (bateria).
+   */
+  trackingHint(accountId: number): { intervalSec: number; distanceM: number } {
+    const calm = { intervalSec: 90, distanceM: 25 };
+    const radius = this.approachRadius?.(accountId) ?? null;
+    const gf = this.homeGeofence();
+    const st = this.states.get(accountId);
+    if (radius == null || !gf || !st || st.anchorLat == null || st.anchorLon == null || st.anchorTs == null) return calm;
+    const d = this.distanceM(st.lat ?? st.anchorLat, st.lon ?? st.anchorLon, gf.lat, gf.lon);
+    if (d <= radius || this.now() - st.anchorTs > STILL_MS) return calm;
+    const secondsAway = (d - radius) / 25; // przy 90 km/h
+    return { intervalSec: Math.round(Math.max(10, Math.min(90, secondsAway / 3))), distanceM: 25 };
   }
 
   /** Odległość między dwoma punktami (m) — haversine. */
@@ -279,17 +376,18 @@ export class PresenceService {
     const cfg = this.config();
     const t = this.now();
     let liveCount = this.homeCount(); // stan sprzed zmian
-    const flips: { id: number; home: boolean }[] = [];
+    const flips: { id: number; home: boolean; awayMs: number | null }[] = [];
     for (const [id, st] of this.states) {
       st.source = this.sourceOf(st, t);
       const home = this.derive(st, cfg, t);
       if (home !== st.home) {
+        flips.push({ id, home, awayMs: home && st.since != null ? t - st.since : null });
         st.home = home;
         st.since = t;
-        flips.push({ id, home });
       }
     }
     if (!flips.length) return 0;
+    this.save();
     for (const f of flips) {
       const before = liveCount;
       liveCount += f.home ? 1 : -1;
@@ -297,7 +395,7 @@ export class PresenceService {
       const name = this.nameOf(f.id);
       const anyoneHome = liveCount > 0;
       this.events.broadcast({ type: 'presence', accountId: f.id, name, home: f.home, anyoneHome, homeCount: liveCount } satisfies PresenceChangedEvent);
-      if (fire) this.onTransition?.({ accountId: f.id, name, home: f.home, anyoneHome, houseFlipped });
+      if (fire) this.onTransition?.({ accountId: f.id, name, home: f.home, anyoneHome, houseFlipped, awayMs: f.awayMs });
     }
     return flips.length;
   }

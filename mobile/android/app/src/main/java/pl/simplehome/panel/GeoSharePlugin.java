@@ -34,6 +34,14 @@ public class GeoSharePlugin extends Plugin {
         String base = call.getString("base");
         boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
         if (base != null && !base.isEmpty()) AlarmPrefs.setLocBase(ctx, base.replaceAll("/+$", ""));
+        java.util.LinkedHashSet<String> bases = new java.util.LinkedHashSet<>();
+        if (base != null && !base.isEmpty()) bases.add(base.replaceAll("/+$", ""));
+        com.getcapacitor.JSArray extra = call.getArray("bases");
+        for (int i = 0; extra != null && i < extra.length(); i++) {
+            String b = extra.optString(i, "").replaceAll("/+$", "");
+            if (!b.isEmpty()) bases.add(b);
+        }
+        if (!bases.isEmpty()) AlarmPrefs.setLocBases(ctx, String.join("\n", bases));
         AlarmPrefs.setLocShare(ctx, enabled);
         if (enabled) {
             if (granted(ctx)) {

@@ -35,8 +35,16 @@ export type AutomationTrigger =
    * Obecność domowników (geofencing). who: id konta albo 'anyone' (ktokolwiek).
    * 'arrive' = przyjście, 'leave' = wyjście. Dla 'anyone': 'arrive' odpala, gdy dom był pusty
    * i ktoś wrócił; 'leave' — gdy wyszła ostatnia osoba (dom opustoszał).
+   * 'approach' = podjazd: telefon wjeżdża w strefę `radiusM` metrów wokół domu (GPS).
+   * `minAwayMin` (przyjście i podjazd): działa tylko, gdy osoby nie było co najmniej tyle minut —
+   * chroni przed skokami GPS, które na chwilę „wyprowadzają” telefon z domu.
    */
-  | { kind: 'presence'; who: 'anyone' | number; event: 'arrive' | 'leave' };
+  | { kind: 'presence'; who: 'anyone' | number; event: 'arrive' | 'leave' | 'approach'; minAwayMin?: number; radiusM?: number };
+
+/** Strefa podjazdu wokół domu (m) i minimalna nieobecność (min). */
+export const APPROACH_RADIUS_M = { min: 100, max: 5000, default: 500 };
+export const DEFAULT_MIN_AWAY_MIN = 15;
+export const MAX_MIN_AWAY_MIN = 1440;
 
 /**
  * Wstawki w treści komunikatu i powiadomienia z automatyzacji.

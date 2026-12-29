@@ -12,12 +12,13 @@ import type { Notifier } from '../notifications';
 import type { DeviceRegistry } from '../registry';
 import type { InverterLive } from '../../app/models/inverter.models';
 import type { Automation, AutomationAction, AutomationLocation } from '../../app/models/automation.models';
-import { BUTTON_ACTION_LABELS, DEFAULT_AUTOMATION_LOCATION, MAX_ACTION_DELAY_SEC } from '../../app/models/automation.models';
+import { APPROACH_RADIUS_M, BUTTON_ACTION_LABELS, DEFAULT_AUTOMATION_LOCATION, MAX_ACTION_DELAY_SEC } from '../../app/models/automation.models';
 import { activeWindowAllows, compareOp, evalConditionGroup, scheduleMatches, type EvalContext } from './engine';
 import { sunTimes } from './sun';
 import type { WeatherAlert } from '../../app/models/weather-alerts.models';
 import { cameraSensorActive, isOpenSensor, type Device } from '../../app/models/telemetry.models';
-import type { PresenceTransition } from '../presence/service';
+import type { PresencePosition, PresenceTransition } from '../presence/service';
+import { advanceZone, type ZoneState } from '../presence/zones';
 
 const TICK_MS = 20_000;
 
@@ -329,7 +330,10 @@ export class RulesService {
     for (const a of this.automations) {
       if (!a.enabled || a.trigger.kind !== 'presence') continue;
       const trig = a.trigger;
+      if (trig.event === 'approach') continue; // osobno, z odczytów GPS (onPosition)
       const wantArrive = trig.event === 'arrive';
+      // Za krótka albo nieznana nieobecność (np. skok GPS) — to nie był powrót do domu
+      if (wantArrive && trig.minAwayMin && (t.awayMs ?? 0) < trig.minAwayMin * 60_000) continue;
       if (trig.who === 'anyone') {
         // „ktokolwiek”: odpala tylko przy przełączeniu zajętości domu (pusty↔zajęty)
         if (t.houseFlipped && t.home === wantArrive) void this.fire(a, wantArrive ? 'ktoś wrócił do domu' : 'dom opustoszał');
@@ -337,6 +341,59 @@ export class RulesService {
         void this.fire(a, `${t.name}: ${wantArrive ? 'w domu' : 'poza domem'}`);
       }
     }
+  }
+
+  // --- podjazd pod dom (strefa GPS) ---
+
+  private static readonly ZONES_KEY = 'automations.zones';
+  private zones: Map<string, ZoneState> | null = null;
+
+  /** Stan stref przeżywa restart: inaczej po aktualizacji panelu w trakcie wyjazdu powrót by nie zadziałał. */
+  private zoneMap(): Map<string, ZoneState> {
+    this.zones ??= new Map(Object.entries(this.db.getSetting<Record<string, ZoneState>>(RulesService.ZONES_KEY, {})));
+    return this.zones;
+  }
+
+  private approachRules(accountId: number): { a: Automation; radius: number; minAwayMin: number }[] {
+    const out: { a: Automation; radius: number; minAwayMin: number }[] = [];
+    for (const a of this.automations) {
+      const t = a.trigger;
+      if (!a.enabled || t.kind !== 'presence' || t.event !== 'approach') continue;
+      if (t.who !== 'anyone' && Number(t.who) !== accountId) continue;
+      out.push({ a, radius: t.radiusM ?? APPROACH_RADIUS_M.default, minAwayMin: t.minAwayMin ?? 0 });
+    }
+    return out;
+  }
+
+  /** Najdalsza strefa podjazdu tej osoby — od niej zależy, jak często telefon podaje pozycję. */
+  approachRadius(accountId: number): number | null {
+    const r = this.approachRules(accountId).map((x) => x.radius);
+    return r.length ? Math.max(...r) : null;
+  }
+
+  onPosition(p: PresencePosition): void {
+    const rules = this.approachRules(p.accountId);
+    if (!rules.length) return;
+    const zones = this.zoneMap();
+    const now = Date.now();
+    let changed = false;
+    for (const { a, radius, minAwayMin } of rules) {
+      const key = `${a.id}:${p.accountId}:${radius}`;
+      const z = zones.get(key) ?? { outsideSince: null, lastTs: 0 };
+      const before = z.outsideSince;
+      const entry = advanceZone(z, p.fixes, radius, now);
+      zones.set(key, z);
+      if (z.outsideSince !== before) changed = true;
+      if (!entry) continue;
+      const min = Math.round(entry.outsideMs / 60_000);
+      const ok = entry.fresh && entry.outsideMs >= minAwayMin * 60_000;
+      console.log(`[PODJAZD] ${a.name}: konto ${p.accountId} w strefie ${radius} m po ${min} min poza nią (wymagane ${minAwayMin}) — ${ok ? 'uruchamiam' : entry.fresh ? 'za krótko, pomijam' : 'odczyt spóźniony, pomijam'}`);
+      if (ok) void this.fire(a, `${p.name} podjeżdża pod dom`);
+    }
+    if (!changed) return;
+    const alive = new Set(this.automations.map((a) => a.id));
+    for (const key of zones.keys()) if (!alive.has(key.split(':')[0])) zones.delete(key);
+    this.db.setSetting(RulesService.ZONES_KEY, Object.fromEntries(zones));
   }
 
   /** Podstawia {wstawki} w tekście (nieznane zostają bez zmian). */
