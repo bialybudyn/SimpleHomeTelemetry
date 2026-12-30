@@ -88,7 +88,7 @@ import {
             <div class="py-8 text-center space-y-2" role="status">
               <mat-icon class="text-4xl text-amber-300 animate-pulse">photo_camera</mat-icon>
               <p class="text-sm font-bold text-white">Wyzwolone: {{ state()?.by }}</p>
-              <p class="text-xs text-slate-400">Zbieram obraz po wyzwoleniu. Potrwa to około {{ recordSeconds() }} s.</p>
+              <p class="text-xs text-slate-400">Zbieram obraz, około {{ recordSeconds() }} s</p>
             </div>
           } @else {
             <div class="py-6 text-center space-y-3" role="status">
@@ -103,7 +103,7 @@ import {
                   <p class="text-xs text-slate-400">Ustaw się przed kamerą i naciśnij przycisk.</p>
                 } @else {
                   <p class="text-sm font-bold text-white">Teraz wyzwól: {{ c.triggerName }}</p>
-                  <p class="text-xs text-slate-400">Zrób to tak jak w prawdziwej sytuacji: przejdź przed czujnikiem albo otwórz drzwi. Jeśli czujnik już pokazuje ruch lub otwarcie, poczekaj, aż wróci do spoczynku.</p>
+                  <p class="text-xs text-slate-400">Tak jak w prawdziwej sytuacji.</p>
                 }
               } @else {
                 <p class="text-sm text-slate-400">Łączę z kamerą…</p>

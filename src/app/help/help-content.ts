@@ -34,7 +34,18 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
       'Zaznacz, które czujniki (okna, drzwi, ruch, zalanie) mają wyzwalać alarm po uzbrojeniu. Dla każdego możesz włączyć osobno alarm pełnoekranowy.',
       'Możesz też włączyć „Alarm dźwiękowy" na pojedynczym urządzeniu — wtedy alarm pełnoekranowy zadziała niezależnie od uzbrojenia (np. gdy zostanie otwarta bramka).',
       'Przy uzbrojonym domu ruch lub otwarcie na czujniku i wykrycie przez kamerę robi serię zdjęć, które zobaczysz na Pulpicie i w powiadomieniach.',
-      'Moment zdjęcia z czujnika z przypisaną kamerą ustawisz przyciskiem „Kalibruj" w ustawieniach czujnika, a dla akcji automatyzacji w jej edycji. Wyzwól czujnik i wybierz klatkę: 5 sprzed wyzwolenia, 5 po nim, z odstępem od 0,2 do 2 s. Kamera z tak ustawionym momentem jest połączona z serwerem na stałe (ostatnie kilkanaście sekund obrazu w pamięci), chyba że zdjęcie ma powstać co najmniej 4 s po wyzwoleniu. Seria zdjęć alarmowych się nie zmienia.',
+    ],
+  },
+  sensorCamera: {
+    title: 'Kamera przy czujniku',
+    icon: 'videocam',
+    body: [
+      'Po ruchu lub otwarciu na Pulpicie otwiera się okienko z podglądem przypisanej kamery, a zdjęcie trafia do CCTV → Zdjęcia. „Kiedy" ogranicza to do uzbrojonego domu albo wybranych godzin.',
+      'Kamera obrotowa może pojechać na zapisaną pozycję; zdjęcie robi po dojechaniu. Powrót do pozycji domowej liczy się od ostatniego wyzwolenia. Przez minutę po ręcznym sterowaniu czujnik nie obraca kamery.',
+      '„Moment zdjęcia" → „Kalibruj": poczekaj, aż panel zbierze obraz, wyzwól czujnik jak w prawdziwej sytuacji i wybierz klatkę (5 sprzed wyzwolenia, 5 po nim). Jeśli czujnik już pokazuje ruch lub otwarcie, poczekaj najpierw, aż wróci do spoczynku. Kamera obrotowa robi potem jedno zdjęcie, w wybranej chwili.',
+      'Tak samo ustawisz moment zdjęcia w akcjach automatyzacji; liczy się on od wykonania akcji, czyli po jej opóźnieniu.',
+      'Kamera z momentem wcześniejszym niż 4 s po wyzwoleniu jest stale połączona z serwerem, gdy zdjęcie może akurat powstać. Serwer trzyma w pamięci tylko ostatnie kilkanaście sekund obrazu.',
+      'Zdjęcia alarmowe przy uzbrojonym domu powstają niezależnie od tych ustawień.',
     ],
   },
   hotword: {

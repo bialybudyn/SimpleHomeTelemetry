@@ -22,6 +22,7 @@ import { ConfirmDialog } from '../../services/confirm-dialog';
 import { SnapshotCalibrator } from '../../services/snapshot-calibrator';
 import { offsetLabel } from '../../models/snapshot-calibration.models';
 import { flattenExposes } from '../../../backend/state-mapper';
+import { HelpIcon } from '../help-icon/help-icon';
 import { FirmwareUpdate } from '../firmware-update/firmware-update';
 import { firmwareVisible } from '../../utils/firmware';
 import { ZigbeeSettings } from '../zigbee-settings/zigbee-settings';
@@ -39,7 +40,7 @@ import {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-device-card',
-  imports: [Icon, FirmwareUpdate, ZigbeeSettings, SensorFeedPicker, ScheduleEditor],
+  imports: [Icon, HelpIcon, FirmwareUpdate, ZigbeeSettings, SensorFeedPicker, ScheduleEditor],
   template: `
     <div
       tabindex="0"
@@ -1740,6 +1741,7 @@ import {
               <span class="text-[11px] font-bold text-slate-400 flex items-center gap-1.5 shrink-0">
                 <mat-icon class="text-sm !w-4 !h-4" [class.text-rose-400]="!!device().motion_camera_id" [class.text-slate-500]="!device().motion_camera_id">videocam</mat-icon>
                 <span>{{ category() === 'contact' ? 'Kamera przy otwarciu' : 'Kamera przy ruchu' }}</span>
+                <app-help-icon topic="sensorCamera" />
               </span>
               @if (cameras().length > 0 || device().motion_camera_id) {
                 <select
@@ -1812,7 +1814,6 @@ import {
                     <mat-icon class="text-sm !w-3.5 !h-3.5 text-rose-400">tune</mat-icon>{{ photoMoment() }}
                   </button>
                 </div>
-                <div class="text-[10px] text-slate-500">{{ aimHint() }}</div>
               </div>
             }
           }
@@ -2007,16 +2008,6 @@ export class DeviceCard {
   });
 
   /** „w godzinach”: od razu zapisuje domyślne 21:00–06:00, żeby tryb działał bez dalszych kliknięć. */
-  readonly aimHint = computed(() => {
-    const d = this.device();
-    const when = d.motion_camera_aim === 'armed' ? 'Tylko przy uzbrojonym domu' : d.motion_camera_aim === 'hours' ? `Tylko ${d.motion_camera_from ?? '21:00'}–${d.motion_camera_to ?? '06:00'}` : 'Zawsze';
-    const at = d.motion_camera_offset_ms;
-    const photo = typeof at === 'number' ? `robi zdjęcie ${offsetLabel(at)}` : null;
-    const what = d.motion_camera_preset && this.assignedPtz() ? `kamera obraca się na pozycję i ${photo ?? 'po dojechaniu robi zdjęcie'}` : `otwiera się okienko z podglądem na Pulpicie i ${photo ?? 'robi zdjęcie'}`;
-    const extra = d.motion_camera_preset && this.assignedPtz() ? ' Powrót liczy się od ostatniego wyzwolenia; przez minutę po ręcznym sterowaniu czujnik nie obraca kamery.' : '';
-    return `${when}: ${what} (CCTV → Zdjęcia).${extra} Zdjęcia alarmowe przy uzbrojonym domu są robione niezależnie od tego.`;
-  });
-
   setAimMode(mode: string): void {
     const d = this.device();
     this.setAim(mode === 'hours' ? { motion_camera_aim: mode, motion_camera_from: d.motion_camera_from ?? '21:00', motion_camera_to: d.motion_camera_to ?? '06:00' } : { motion_camera_aim: mode });
