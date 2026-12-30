@@ -23,6 +23,8 @@ import type { FireplaceMode, HeatingController, HeatingStatus } from '../../mode
 import { ACTION_LABELS, MODE_LABELS, type SwitchLink } from '../../models/switch-link.models';
 import { HeatingModal } from '../heating-modal/heating-modal';
 import { CctvCameras } from '../../services/cctv-cameras';
+import { SnapshotCalibrator } from '../../services/snapshot-calibrator';
+import { offsetLabel, type CalibrationWatch } from '../../models/snapshot-calibration.models';
 import { PTZ_OP_LABELS, type PtzActionOp, type PtzState } from '../../models/cctv-ptz.models';
 import { SwitchLinkModal } from '../switch-link-modal/switch-link-modal';
 import { Hint } from '../../utils/hint';
@@ -543,6 +545,11 @@ function newDraft(): Automation {
                       <label class="flex items-center gap-1 text-xs text-slate-200">
                         <input type="checkbox" class="accent-sky-500" [checked]="(anyA(act).cameraIds ?? []).includes(c.id)" (change)="togglePhotoCam($index, c.id, checked($event))" />{{ c.name }}
                       </label>
+                      @if ((anyA(act).cameraIds ?? []).includes(c.id)) {
+                        <button type="button" (click)="calibrateTelegram($index, c.id)" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-white flex items-center gap-1 cursor-pointer" [title]="'Moment zdjęcia: ' + c.name">
+                          <mat-icon class="text-sm !w-3.5 !h-3.5 text-sky-400">tune</mat-icon>{{ momentLabel(anyA(act).offsets?.[c.id]) }}
+                        </button>
+                      }
                     }
                     <input class="field flex-1 min-w-[12rem]" maxlength="200" [value]="anyA(act).caption ?? ''" (input)="patchAct($index, { caption: val($event) })"
                       placeholder="Podpis (opcjonalnie), np. Ktoś przy bramie" aria-label="Podpis zdjęcia" />
@@ -595,11 +602,11 @@ function newDraft(): Automation {
                       <option value="">— kamera —</option>
                       @for (c of ptzCameras(); track c.id) { <option [value]="c.id" [selected]="c.id === anyA(act).cameraId">{{ c.name }}</option> }
                     </select>
-                    <select class="field !w-auto" [value]="anyA(act).op" (change)="patchAct($index, { op: val($event), target: '' })" aria-label="Polecenie">
+                    <select class="field !w-auto" [value]="anyA(act).op" (change)="patchAct($index, { op: val($event), target: '', snapshotOffsetMs: undefined })" aria-label="Polecenie">
                       @for (o of ptzOps; track o) { <option [value]="o" [selected]="o === anyA(act).op">{{ ptzOpLabels[o] }}</option> }
                     </select>
                     @if (anyA(act).op === 'preset' || anyA(act).op === 'tour') {
-                      <select class="field !w-auto" [value]="anyA(act).target" (change)="patchAct($index, { target: val($event) })" aria-label="Pozycja albo trasa">
+                      <select class="field !w-auto" [value]="anyA(act).target" (change)="patchAct($index, { target: val($event), snapshotOffsetMs: undefined })" aria-label="Pozycja albo trasa">
                         <option value="">— {{ anyA(act).op === 'tour' ? 'trasa' : 'pozycja' }} —</option>
                         @for (o of ptzTargets(anyA(act).cameraId, anyA(act).op); track o.id) { <option [value]="o.id" [selected]="o.id === anyA(act).target">{{ o.name }}</option> }
                       </select>
@@ -618,6 +625,11 @@ function newDraft(): Automation {
                         zrób zdjęcie po dojechaniu
                         <span class="text-slate-500">(np. kto wchodzi drzwiami; pokaże się w okienku na Pulpicie)</span>
                       </label>
+                      @if (anyA(act).snapshot === true && anyA(act).cameraId && anyA(act).target) {
+                        <button type="button" (click)="calibratePtz($index)" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-white flex items-center gap-1 cursor-pointer" title="Zobacz klatki sprzed i po wyzwoleniu i wybierz właściwą">
+                          <mat-icon class="text-sm !w-3.5 !h-3.5 text-fuchsia-400">tune</mat-icon>{{ momentLabel(anyA(act).snapshotOffsetMs) }}
+                        </button>
+                      }
                     }
                   } @else if (act.kind === 'device_command') {
                     <app-device-select label="Urządzenie" [devices]="telemetry.devices()" [value]="anyA(act).deviceId ?? ''" (valueChange)="patchAct($index, { deviceId: $event })" />
@@ -768,6 +780,7 @@ export class AutomationsView {
     }
   }
   private readonly cctv = inject(CctvCameras);
+  private readonly calibrator = inject(SnapshotCalibrator);
   /** Kamery obrotowe do akcji „Obróć kamerę”. */
   readonly ptzCameras = computed(() => this.cctv.cameras().filter((c) => c.ptz));
   /** Kamery z alarmem dźwiękowym (odstraszanie albo wyjście alarmowe). */
@@ -783,6 +796,50 @@ export class AutomationsView {
       act.cameraIds = [...ids];
     });
   }
+  momentLabel(ms: number | undefined): string {
+    return ms === undefined ? 'Kalibruj moment' : offsetLabel(ms);
+  }
+
+  /** Moment zdjęcia: klatki sprzed i po wyzwoleniu tej automatyzacji (warunki i godziny są przy tym pomijane). */
+  private calibrate(i: number, cameraId: string, current: number | undefined, ptz?: { preset: string; returnHome: boolean }): Promise<number | null | undefined> {
+    const d = this.draft();
+    const t = d?.trigger;
+    const name = (id: string) => this.telemetry.devices().find((x) => x.ieee_address === id)?.friendly_name ?? 'urządzenie';
+    let watch: CalibrationWatch = { kind: 'manual' };
+    let triggerName = 'wyzwolenie przyciskiem';
+    if (t?.kind === 'motion' && t.deviceIds.length) {
+      watch = { kind: 'sensors', deviceIds: [...t.deviceIds] };
+      triggerName = t.deviceIds.map(name).join(', ');
+    } else if (t?.kind === 'device_state' && t.deviceId && t.op !== 'changed') {
+      watch = { kind: 'state', deviceId: t.deviceId, attribute: t.attribute, op: t.op, value: t.value };
+      triggerName = name(t.deviceId);
+    }
+    return this.calibrator.open({
+      cameraName: this.cctv.cameras().find((c) => c.id === cameraId)?.name ?? 'kamera',
+      triggerName,
+      current: current ?? null,
+      request: { cameraId, watch, delaySec: Number(d?.actions[i]?.delaySec ?? 0), ...ptz },
+    });
+  }
+
+  async calibrateTelegram(i: number, cameraId: string): Promise<void> {
+    const act = this.draft()?.actions[i];
+    if (act?.kind !== 'telegram_photo') return;
+    const ms = await this.calibrate(i, cameraId, act.offsets?.[cameraId]);
+    if (ms === undefined) return;
+    const offsets = { ...act.offsets };
+    if (ms === null) delete offsets[cameraId];
+    else offsets[cameraId] = ms;
+    this.patchAct(i, { offsets });
+  }
+
+  async calibratePtz(i: number): Promise<void> {
+    const act = this.draft()?.actions[i];
+    if (act?.kind !== 'cctv_ptz') return;
+    const ms = await this.calibrate(i, act.cameraId, act.snapshotOffsetMs, { preset: act.target ?? '', returnHome: (act.returnAfterSec ?? 0) > 0 });
+    if (ms !== undefined) this.patchAct(i, { snapshotOffsetMs: ms ?? undefined });
+  }
+
   alarmHint(id: string): string {
     const c = this.cctv.cameras().find((x) => x.id === id);
     if (!c) return '';
@@ -1261,7 +1318,7 @@ export class AutomationsView {
 
   // --- akcja „Obróć kamerę” ---
   setPtzCamera(i: number, cameraId: string): void {
-    this.patchAct(i, { cameraId, target: '' });
+    this.patchAct(i, { cameraId, target: '', snapshotOffsetMs: undefined });
     if (cameraId) void this.loadPtz(cameraId);
   }
   ptzTargets(cameraId: string, op: string): { id: string; name: string }[] {

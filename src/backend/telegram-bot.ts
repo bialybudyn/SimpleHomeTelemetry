@@ -432,13 +432,13 @@ export class TelegramBot {
    * Zdjęcia z kamer na czat właściciela (komenda /foto i akcja automatyzacji). Kilka zdjęć idzie jednym albumem.
    * Zwraca opis do dziennika automatyzacji.
    */
-  async sendCameras(ids: string[], caption: string, cfg = this.deps.config()): Promise<string> {
+  async sendCameras(ids: string[], caption: string, cfg = this.deps.config(), capture = this.deps.snapshot): Promise<string> {
     if (!cfg.telegram_enabled || !cfg.telegram_token || !cfg.telegram_chat_id.trim()) return 'Telegram wyłączony w ustawieniach powiadomień';
     const names = new Map(this.deps.cameras().map((c) => [c.id, c.name]));
     const time = (this.deps.now?.() ?? new Date()).toLocaleTimeString('pl-PL', { timeZone: 'Europe/Warsaw', hour: '2-digit', minute: '2-digit' });
     const shots = await Promise.all(
       ids.filter((id) => names.has(id)).map(async (id) => {
-        const r = await this.deps.snapshot(id).catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }));
+        const r = await capture(id).catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }));
         return { id, name: names.get(id)!, r };
       }),
     );

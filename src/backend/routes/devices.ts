@@ -1,3 +1,4 @@
+import { CALIBRATION_RANGE_MS, validOffset } from '../../app/models/snapshot-calibration.models';
 import { RoomError } from '../rooms';
 import { isValidIpv4 } from '../net/arp';
 import { roomAllowed } from '../../app/models/access.models';
@@ -265,6 +266,19 @@ export function devicesRouter(b: Backend): Router {
     if ('motion_camera_return_sec' in panelPatch) {
       const s = panelPatch['motion_camera_return_sec'];
       if (s !== null && (typeof s !== 'number' || !Number.isInteger(s) || s < 0 || s > 3600)) return void res.status(400).json({ status: 'error', detail: 'Powrót kamery: 0–3600 s.' });
+    }
+    if ('motion_camera_offset_ms' in panelPatch) {
+      const v = panelPatch['motion_camera_offset_ms'];
+      const ms = validOffset(v);
+      if (v !== null && ms === null) return void res.status(400).json({ status: 'error', detail: `Moment zdjęcia: do ${CALIBRATION_RANGE_MS / 1000} s przed albo po wyzwoleniu.` });
+      panelPatch['motion_camera_offset_ms'] = ms;
+    } else if (
+      typeof dev.motion_camera_offset_ms === 'number' &&
+      (('motion_camera_id' in panelPatch && panelPatch['motion_camera_id'] !== dev.motion_camera_id) ||
+        ('motion_camera_preset' in panelPatch && (panelPatch['motion_camera_preset'] ?? null) !== (dev.motion_camera_preset ?? null)))
+    ) {
+      // inna kamera albo pozycja — wybrany moment do niej nie pasuje
+      panelPatch['motion_camera_offset_ms'] = null;
     }
     if ('room' in panelPatch) {
       const room = panelPatch['room'];

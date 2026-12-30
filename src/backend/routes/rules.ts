@@ -1,3 +1,4 @@
+import { validOffset } from '../../app/models/snapshot-calibration.models';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import type { Backend } from '../context';
@@ -75,6 +76,9 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
     else delete act['returnAfterSec'];
     if (act['op'] === 'preset' && act['snapshot'] === true) act['snapshot'] = true;
     else delete act['snapshot'];
+    const at = act['snapshot'] ? validOffset(act['snapshotOffsetMs']) : null;
+    if (at !== null) act['snapshotOffsetMs'] = at;
+    else delete act['snapshotOffsetMs'];
   }
   for (const act of actions as Record<string, unknown>[]) {
     if (act?.['kind'] === 'arm') act['armed'] = act['armed'] === true;
@@ -89,6 +93,10 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
       if (!ids.length) return { ok: false, error: 'Wybierz co najmniej jedną kamerę do zdjęcia na Telegram.' };
       act['cameraIds'] = ids;
       act['caption'] = typeof act['caption'] === 'string' ? act['caption'].trim().slice(0, 200) : '';
+      const raw = (act['offsets'] ?? {}) as Record<string, unknown>;
+      const offsets = Object.fromEntries(ids.flatMap((id) => { const ms = validOffset(raw[id]); return ms === null ? [] : [[id, ms]]; }));
+      if (Object.keys(offsets).length) act['offsets'] = offsets;
+      else delete act['offsets'];
     }
     if (act?.['kind'] === 'cctv_alarm') {
       if (typeof act['cameraId'] !== 'string' || !act['cameraId']) return { ok: false, error: 'Wybierz kamerę w akcji alarmu.' };

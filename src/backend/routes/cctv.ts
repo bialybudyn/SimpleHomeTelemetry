@@ -7,8 +7,11 @@ import { scheduleLocation } from '../cctv/schedule';
 import { applyTracking, trackingState } from '../cctv/tracking-toggle';
 import { sunTimes } from '../rules/sun';
 import type { SunInfo } from '../../app/models/cctv-schedule.models';
+import { CalibrationError } from '../cctv/snapshot-calibration';
+import { CALIBRATION_SIDE_FRAMES, validOffset } from '../../app/models/snapshot-calibration.models';
 import { VENDOR_ACTIONS, type VendorAction } from '../../app/models/cctv-vendor.models';
 
+const CALIBRATION_GONE = 'Kalibracja wygasła — zacznij od nowa.';
 const AUDIT_DEVICE = { ieee_address: 'cctv', friendly_name: 'CCTV' };
 
 /** Kamery RTSP: lista, dodawanie, edycja, kolejność i sprawdzenie połączenia. Obraz idzie przez /ws/cctv. */
@@ -116,6 +119,51 @@ export function cctvRouter(b: Backend): Router {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Detected-At', shot.detected_at);
     res.end(shot.jpeg);
+  });
+
+  // --- kalibracja momentu zdjęcia ---
+
+  r.post('/api/cctv/calibration', (req, res) => {
+    try {
+      res.json({ success: true, state: b.calibration.open(req.body) });
+    } catch (err) {
+      res.status(err instanceof CalibrationError ? 400 : 500).json({ success: false, message: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  r.get('/api/cctv/calibration/:id', (req, res) => {
+    const state = b.calibration.state(req.params['id']);
+    if (!state) return void res.status(404).json({ success: false, message: CALIBRATION_GONE });
+    res.json({ state });
+  });
+
+  r.post('/api/cctv/calibration/:id/trigger', (req, res) => {
+    if (!b.calibration.trigger(req.params['id'])) return void res.status(409).json({ success: false, message: CALIBRATION_GONE });
+    res.json({ success: true, state: b.calibration.state(req.params['id']) });
+  });
+
+  r.delete('/api/cctv/calibration/:id', (req, res) => {
+    b.calibration.close(req.params['id']);
+    res.json({ success: true });
+  });
+
+  /** Miniatury: ?at=-500,0,500 (ms względem wyzwolenia). */
+  r.get('/api/cctv/calibration/:id/frames', async (req, res) => {
+    const at = String(req.query['at'] ?? '').split(',').filter(Boolean).slice(0, 2 * CALIBRATION_SIDE_FRAMES + 1).map((x) => validOffset(Number(x)));
+    if (!at.length || at.includes(null)) return void res.status(400).json({ success: false, message: 'Nieprawidłowy moment klatki.' });
+    const frames = await b.calibration.frames(req.params['id'], at as number[]);
+    if (!frames) return void res.status(404).json({ success: false, message: CALIBRATION_GONE });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ frames });
+  });
+
+  r.get('/api/cctv/calibration/:id/frame', async (req, res) => {
+    const at = validOffset(Number(req.query['at']));
+    const jpeg = at === null ? null : await b.calibration.full(req.params['id'], at);
+    if (!jpeg) return void res.status(404).json({ success: false, message: CALIBRATION_GONE });
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.end(jpeg);
   });
 
   /** Rejestr zdjęć z ostatnich 48 h (ruch, otwarcie, osoba, automatyzacja). */

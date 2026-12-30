@@ -19,6 +19,8 @@ import { Telemetry } from '../../services/telemetry';
 import { Auth } from '../../services/auth';
 import { CctvCameras } from '../../services/cctv-cameras';
 import { ConfirmDialog } from '../../services/confirm-dialog';
+import { SnapshotCalibrator } from '../../services/snapshot-calibrator';
+import { offsetLabel } from '../../models/snapshot-calibration.models';
 import { flattenExposes } from '../../../backend/state-mapper';
 import { FirmwareUpdate } from '../firmware-update/firmware-update';
 import { firmwareVisible } from '../../utils/firmware';
@@ -1803,6 +1805,13 @@ import {
                   }
                   @if (!assignedPresets().length) { <div class="text-[10px] text-slate-500">Kamera nie ma zapisanych pozycji — zapisz je w CCTV (krzyżak → „Zapisz pozycję”).</div> }
                 }
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[11px] text-slate-400">Moment zdjęcia</span>
+                  <button type="button" (click)="calibratePhoto()" title="Zobacz klatki sprzed i po wyzwoleniu i wybierz właściwą"
+                    class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-white flex items-center gap-1 cursor-pointer">
+                    <mat-icon class="text-sm !w-3.5 !h-3.5 text-rose-400">tune</mat-icon>{{ photoMoment() }}
+                  </button>
+                </div>
                 <div class="text-[10px] text-slate-500">{{ aimHint() }}</div>
               </div>
             }
@@ -1870,6 +1879,7 @@ export class DeviceCard {
   readonly feedKind = computed(() => feedKindOf(exposedProps(this.device().exposes as never)));
   private readonly cctvCameras = inject(CctvCameras);
   private readonly confirmDialog = inject(ConfirmDialog);
+  private readonly calibrator = inject(SnapshotCalibrator);
   /** Kamery CCTV do przypisania czujnikowi ruchu (lista pobierana raz dla wszystkich kafelków). */
   readonly cameras = this.cctvCameras.cameras;
   readonly device = input.required<Device>();
@@ -2000,7 +2010,9 @@ export class DeviceCard {
   readonly aimHint = computed(() => {
     const d = this.device();
     const when = d.motion_camera_aim === 'armed' ? 'Tylko przy uzbrojonym domu' : d.motion_camera_aim === 'hours' ? `Tylko ${d.motion_camera_from ?? '21:00'}–${d.motion_camera_to ?? '06:00'}` : 'Zawsze';
-    const what = d.motion_camera_preset && this.assignedPtz() ? 'kamera obraca się na pozycję i po dojechaniu robi zdjęcie' : 'otwiera się okienko z podglądem na Pulpicie i robi zdjęcie';
+    const at = d.motion_camera_offset_ms;
+    const photo = typeof at === 'number' ? `robi zdjęcie ${offsetLabel(at)}` : null;
+    const what = d.motion_camera_preset && this.assignedPtz() ? `kamera obraca się na pozycję i ${photo ?? 'po dojechaniu robi zdjęcie'}` : `otwiera się okienko z podglądem na Pulpicie i ${photo ?? 'robi zdjęcie'}`;
     const extra = d.motion_camera_preset && this.assignedPtz() ? ' Powrót liczy się od ostatniego wyzwolenia; przez minutę po ręcznym sterowaniu czujnik nie obraca kamery.' : '';
     return `${when}: ${what} (CCTV → Zdjęcia).${extra} Zdjęcia alarmowe przy uzbrojonym domu są robione niezależnie od tego.`;
   });
@@ -2012,6 +2024,30 @@ export class DeviceCard {
 
   setAim(patch: Record<string, unknown>): void {
     this.commandRequested.emit({ device: this.device(), command: patch });
+  }
+
+  readonly photoMoment = computed(() => {
+    const ms = this.device().motion_camera_offset_ms;
+    return typeof ms === 'number' ? offsetLabel(ms) : 'Kalibruj';
+  });
+
+  /** Klatki sprzed i po wyzwoleniu tego czujnika — wybrana wyznacza moment zdjęcia. */
+  async calibratePhoto(): Promise<void> {
+    const d = this.device();
+    if (!d.motion_camera_id) return;
+    const current = d.motion_camera_offset_ms ?? null;
+    const ms = await this.calibrator.open({
+      cameraName: this.cameras().find((c) => c.id === d.motion_camera_id)?.name ?? 'kamera',
+      triggerName: d.friendly_name,
+      current,
+      request: {
+        cameraId: d.motion_camera_id,
+        watch: { kind: 'sensors', deviceIds: [d.ieee_address] },
+        preset: this.assignedPtz() ? (d.motion_camera_preset ?? null) : null,
+        returnHome: (d.motion_camera_return_sec ?? 0) > 0,
+      },
+    });
+    if (ms !== undefined && ms !== current) this.setAim({ motion_camera_offset_ms: ms });
   }
 
   setMotionCamera(cameraId: string): void {

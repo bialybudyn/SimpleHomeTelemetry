@@ -51,6 +51,7 @@ import { AutomationsView } from './components/automations-view/automations-view'
 import { UptimeView } from './components/uptime-view/uptime-view';
 import { MotionCameraPopups } from './components/motion-camera-popups/motion-camera-popups';
 import { ConfirmDialogHost } from './components/confirm-dialog/confirm-dialog';
+import { SnapshotCalibratorHost } from './components/snapshot-calibrator/snapshot-calibrator';
 import { TvSection } from './components/tv-section/tv-section';
 import { TvCard, type TvCommandEvent } from './components/tv-section/tv-card';
 import { AlarmBanner } from './components/alarm-banner/alarm-banner';
@@ -113,6 +114,7 @@ interface DashGroup {
     UptimeView,
     MotionCameraPopups,
     ConfirmDialogHost,
+    SnapshotCalibratorHost,
     TvSection,
     TvCard,
     AlarmBanner,

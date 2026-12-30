@@ -11,7 +11,10 @@ const MIN_INTERVAL_MS = 5000;
 
 type Snapshot = MotionSnapshotInfo & { jpeg: Buffer };
 
+type Shot = { frame: Buffer; source: MotionSnapshotInfo['source']; at?: number } | { error: string };
 type Capture = (cameraId: string) => ReturnType<CctvService['snapshot']>;
+/** Klatka z wybranej chwili (ms epoki; także sprzed teraz albo przyszłej). */
+export type CaptureAt = (cameraId: string, at: number) => Promise<Shot>;
 
 /**
  * Klatka z kamery w chwili, gdy przypisany do niej czujnik wykrył ruch (pole motion_camera_id).
@@ -28,6 +31,9 @@ export class MotionSnapshots {
   isArmed: () => boolean = () => false;
   /** Każde udane zdjęcie (z chwili wykrycia albo po obrocie kamery) — np. wysyłka na Telegram. */
   onShot: ((s: { cameraId: string; sensorIeee: string; label: string; kind: 'motion' | 'automation'; jpeg: Buffer; at: number }) => void) | null = null;
+
+  /** Zdjęcie w wybranym momencie (czujnik po kalibracji); ustawia kontekst. */
+  captureAt: CaptureAt | null = null;
 
   constructor(
     private readonly events: EventBus,
@@ -83,7 +89,15 @@ export class MotionSnapshots {
     const started = this.now();
     if (this.pending.has(cameraId)) return;
     if (started - (this.lastStart.get(cameraId) ?? 0) < MIN_INTERVAL_MS) return;
-    await this.shoot(cameraId, d.ieee_address, d.friendly_name, started, isOpenSensor(d) ? `${d.friendly_name}: otwarcie` : `${d.friendly_name}: ruch`);
+    const label = isOpenSensor(d) ? `${d.friendly_name}: otwarcie` : `${d.friendly_name}: ruch`;
+    if (typeof d.motion_camera_offset_ms === 'number' && this.captureAt) {
+      // Moment z kalibracji: jedno zdjęcie z tej chwili (czekanie nie blokuje innych zdjęć z kamery)
+      this.lastStart.set(cameraId, started);
+      const res = await this.captureAt(cameraId, started + d.motion_camera_offset_ms).catch((e: unknown): Shot => ({ error: e instanceof Error ? e.message : String(e) }));
+      await this.shoot(cameraId, d.ieee_address, d.friendly_name, started, label, 'motion', async () => res);
+      return;
+    }
+    await this.shoot(cameraId, d.ieee_address, d.friendly_name, started, label);
   }
 
   /**
@@ -91,22 +105,26 @@ export class MotionSnapshots {
    * zastępuje klatkę z chwili wykrycia, bo pokazuje to, co kamera widzi już po obrocie.
    * Zwraca opis wyniku do „ostatniego wyniku” automatyzacji.
    */
-  async takeNow(cameraId: string, label: string, detectedAt: number): Promise<string> {
+  async takeNow(cameraId: string, label: string, detectedAt: number, offsetMs?: number): Promise<string> {
+    if (offsetMs !== undefined && this.captureAt) {
+      const res = await this.captureAt(cameraId, detectedAt + offsetMs);
+      return this.shoot(cameraId, '', label, detectedAt, label, 'automation', async () => res);
+    }
     // trwa zrzut z chwili wykrycia — czekamy na niego, żeby nie nadpisał późniejszej klatki
     for (let i = 0; i < 40 && this.pending.has(cameraId); i++) await new Promise((r) => setTimeout(r, 250));
     return this.shoot(cameraId, '', label, detectedAt, label, 'automation');
   }
 
-  private async shoot(cameraId: string, ieee: string, name: string, started: number, logLabel = name, kind: 'motion' | 'automation' = 'motion'): Promise<string> {
+  private async shoot(cameraId: string, ieee: string, name: string, started: number, logLabel = name, kind: 'motion' | 'automation' = 'motion', capture: (id: string) => Promise<Shot> = this.capture): Promise<string> {
     this.pending.add(cameraId);
     this.lastStart.set(cameraId, this.now());
     try {
-      const res = await this.capture(cameraId);
+      const res = await capture(cameraId);
       if ('error' in res) {
         console.warn(`[CCTV] Zrzut (${name}) nieudany: ${res.error}`);
         return `zdjęcie nieudane: ${res.error}`;
       }
-      const captured = this.now();
+      const captured = res.at ?? this.now();
       const shot: Snapshot = {
         camera_id: cameraId,
         sensor_ieee: ieee,

@@ -298,6 +298,8 @@ export interface Device {
   motion_camera_to?: string | null;
   /** Powrót do pozycji domowej po tylu s od ostatniego wyzwolenia (0/brak = zostaje). */
   motion_camera_return_sec?: number | null;
+  /** Moment zdjęcia względem wyzwolenia czujnika (ms, ujemny = przed); brak = klatka pobrana zaraz po wykryciu. */
+  motion_camera_offset_ms?: number | null;
 }
 
 /** Czujnik przypisany do kamery „działa”: wykrył ruch albo drzwi/okno są otwarte. */
@@ -344,8 +346,8 @@ export interface MotionSnapshotInfo {
   captured_at: string;
   /** Opóźnienie klatki względem wykrycia ruchu (ms). */
   delay_ms: number;
-  /** live = klatka z oglądanego właśnie podglądu, grab = osobne połączenie z kamerą. */
-  source: 'live' | 'grab';
+  /** live = klatka z oglądanego właśnie podglądu, grab = osobne połączenie z kamerą, buffer = wybrany moment z bufora. */
+  source: 'live' | 'grab' | 'buffer';
   /** Rośnie z każdym zrzutem — do odświeżania obrazka w przeglądarce. */
   seq: number;
 }

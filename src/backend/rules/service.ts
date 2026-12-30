@@ -17,6 +17,7 @@ import { activeWindowAllows, compareOp, evalConditionGroup, scheduleMatches, typ
 import { sunTimes } from './sun';
 import type { WeatherAlert } from '../../app/models/weather-alerts.models';
 import { cameraSensorActive, isOpenSensor, type Device } from '../../app/models/telemetry.models';
+import { offsetLabel } from '../../app/models/snapshot-calibration.models';
 import type { PresencePosition, PresenceTransition } from '../presence/service';
 import { advanceZone, type ZoneState } from '../presence/zones';
 
@@ -60,9 +61,9 @@ export class RulesService {
   /** Akcja alarmu dźwiękowego kamery. */
   cctvAlarm: ((act: Extract<AutomationAction, { kind: 'cctv_alarm' }>) => Promise<string>) | null = null;
   /** Zdjęcie z kamery po dojechaniu na pozycję (akcja cctv_ptz ze snapshot); ustawia kontekst. */
-  ptzSnapshot: ((cameraId: string, label: string) => Promise<string>) | null = null;
+  ptzSnapshot: ((cameraId: string, label: string, offsetMs?: number) => Promise<string>) | null = null;
   /** Zdjęcia z kamer na Telegram (akcja telegram_photo). */
-  telegramPhoto: ((cameraIds: string[], caption: string) => Promise<string>) | null = null;
+  telegramPhoto: ((cameraIds: string[], caption: string, moment?: { at: number; offsets: Record<string, number> }) => Promise<string>) | null = null;
   /** Czy dana osoba (id konta jako tekst) albo „anyone” jest w domu — do warunku „obecność”. */
   presenceHome: ((who: string) => boolean) | null = null;
   private ptzReturn = new Map<string, { timer: ReturnType<typeof setTimeout>; act: Extract<AutomationAction, { kind: 'cctv_ptz' }> }>(); // powrót kamery do pozycji domowej
@@ -440,6 +441,7 @@ export class RulesService {
     const parts: string[] = [];
     // kolejne odpalenie zastępuje to, co jeszcze czekało
     this.cancelDelayed(a.id);
+    const firedAt = Date.now();
     for (const act of a.actions) {
       const delay = Math.min(Number(act.delaySec ?? 0), MAX_ACTION_DELAY_SEC);
       if (delay > 0) {
@@ -448,7 +450,7 @@ export class RulesService {
         continue;
       }
       try {
-        parts.push(await this.runAction(act, vars, a.id));
+        parts.push(await this.runAction(act, vars, a.id, firedAt));
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         failed.push(msg);
@@ -518,7 +520,7 @@ export class RulesService {
     return this.delayed.get(automationId)?.length ?? 0;
   }
 
-  private async runAction(act: AutomationAction, vars: Record<string, string> = {}, automationId = ''): Promise<string> {
+  private async runAction(act: AutomationAction, vars: Record<string, string> = {}, automationId = '', at = Date.now()): Promise<string> {
     if (act.kind === 'notification') {
       const subject = this.expand(act.subject, vars);
       this.notifier.system('automation', act.level, subject, this.expand(act.message, vars));
@@ -532,8 +534,8 @@ export class RulesService {
       if (act.op === 'preset' && act.snapshot && this.ptzSnapshot) {
         // zdjęcie dopiero po dojechaniu — nie wstrzymuje kolejnych akcji
         const name = this.get(automationId)?.name ?? 'Automatyzacja';
-        void this.ptzSnapshot(act.cameraId, `${name} (po obrocie)`).catch((e: unknown) => console.warn(`[AUTOMATYZACJE] Zdjęcie po obrocie nieudane: ${e instanceof Error ? e.message : String(e)}`));
-        out += ', zdjęcie po dojechaniu';
+        void this.ptzSnapshot(act.cameraId, act.snapshotOffsetMs === undefined ? `${name} (po obrocie)` : name, act.snapshotOffsetMs).catch((e: unknown) => console.warn(`[AUTOMATYZACJE] Zdjęcie po obrocie nieudane: ${e instanceof Error ? e.message : String(e)}`));
+        out += act.snapshotOffsetMs === undefined ? ', zdjęcie po dojechaniu' : `, zdjęcie ${offsetLabel(act.snapshotOffsetMs)}`;
       }
       return out;
     }
@@ -548,7 +550,15 @@ export class RulesService {
     }
     if (act.kind === 'telegram_photo') {
       if (!this.telegramPhoto) return 'Telegram niedostępny';
-      return this.telegramPhoto(act.cameraIds, this.expand(act.caption ?? '', vars));
+      const caption = this.expand(act.caption ?? '', vars);
+      const offsets = act.offsets;
+      if (!offsets) return this.telegramPhoto(act.cameraIds, caption);
+      const sent = this.telegramPhoto(act.cameraIds, caption, { at, offsets });
+      const last = Math.max(...Object.values(offsets));
+      if (last <= 1000) return sent;
+      // zdjęcie dopiero za chwilę — kolejne akcje nie czekają
+      void sent.catch((e: unknown) => console.warn(`[AUTOMATYZACJE] Zdjęcie na Telegram nieudane: ${e instanceof Error ? e.message : String(e)}`));
+      return `zdjęcie na Telegram ${offsetLabel(last)}`;
     }
     if (act.kind === 'cctv_alarm') {
       if (!this.cctvAlarm) return 'alarm kamer niedostępny';

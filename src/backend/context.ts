@@ -19,11 +19,14 @@ import { MediaServer } from './announce/media-server';
 import { Tts } from './announce/tts';
 import { DETECT_LABELS, PersonAlarms } from './cctv/person-alarm';
 import { DEFAULT_TOUR_RESUME_SEC, MotionTracker } from './cctv/motion-tracker';
-import { MotionSnapshots } from './cctv/motion-snapshots';
+import { MotionSnapshots, type CaptureAt } from './cctv/motion-snapshots';
+import { bufferedCameras } from './cctv/buffered-cameras';
 import { AlarmPhotos } from './alarm-photos';
 import { cameraAlarmKind } from '../app/models/cctv-vendor.models';
 import { SensorAim } from './cctv/sensor-aim';
 import { Recorder } from './cctv/recorder';
+import { FrameBuffers } from './cctv/frame-buffer';
+import { SnapshotCalibration } from './cctv/snapshot-calibration';
 import { RulesService } from './rules/service';
 import { PresenceService } from './presence/service';
 import { ChatService } from './chat';
@@ -74,6 +77,8 @@ export interface Backend {
   inverter: InverterService;
   cctv: CctvService;
   motionSnapshots: MotionSnapshots;
+  frameBuffers: FrameBuffers;
+  calibration: SnapshotCalibration;
   snapshotStore: SnapshotStore;
   arm: ArmService;
   alarm: AlarmSystem;
@@ -167,6 +172,21 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   }, 5000).unref();
   const snapshotStore = new SnapshotStore(db, opts.snapshotsDir ?? (dbPath === ':memory:' ? join(tmpdir(), `simplehome-snaps-${process.pid}`) : join(config.dataDir, 'snapshots')));
   const motionSnapshots = new MotionSnapshots(events, registry, (id) => cctv.snapshot(id), Date.now, snapshotStore);
+  // Zdjęcia w wybranym momencie (kalibracja): ostatnie sekundy obrazu w pamięci, bez dekodowania
+  const frameBuffers = new FrameBuffers({
+    ffmpegPath: config.ffmpegPath,
+    url: (id) => (cctv.offReason(id) ? null : (cctv.configsWithSecrets().find((c) => c.id === id)?.url ?? null)),
+    wanted: () => bufferedCameras(registry.all(), rules.list(), arm.armed(), new Date()),
+  });
+  const captureAt: CaptureAt = async (id, at) => {
+    const off = cctv.offReason(id);
+    if (off) return { error: off };
+    const hit = await frameBuffers.frameAt(id, at);
+    if (hit) return { ...hit, source: 'buffer' };
+    console.warn('[CCTV] Brak wybranej chwili w buforze — zdjęcie robione teraz.');
+    return cctv.snapshot(id);
+  };
+  motionSnapshots.captureAt = captureAt;
   const recorder = new Recorder(db, cctv, events, registry, {
     dir: opts.recordingsDir ?? join(config.dataDir, 'recordings'),
     ffmpegPath: config.ffmpegPath,
@@ -282,8 +302,9 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     alarmCameras: () => cctv.cameras().filter((c) => c.enabled && cameraAlarmKind(c)).map((c) => c.id),
   });
   // Zdjęcie po obrocie: czekamy na szacowany dojazd kamery (+ zapas na opóźnienie obrazu)
-  rules.ptzSnapshot = async (cameraId, label) => {
+  rules.ptzSnapshot = async (cameraId, label, offsetMs) => {
     const detected = Date.now();
+    if (offsetMs !== undefined) return motionSnapshots.takeNow(cameraId, label, detected, offsetMs);
     await new Promise((r) => setTimeout(r, cctv.ptz.arrivalIn(cameraId) + 800));
     return motionSnapshots.takeNow(cameraId, label, detected);
   };
@@ -435,7 +456,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     if (!cfg.telegram_sensor_photos || (!cfg.telegram_enabled && !cfg.ntfy_enabled)) return;
     const dev = shot.sensorIeee ? registry.get(shot.sensorIeee) : undefined;
     const cam = cctv.cameras().find((c) => c.id === shot.cameraId);
-    if (shot.kind === 'motion' && dev?.motion_camera_preset && cam?.ptz) return;
+    if (shot.kind === 'motion' && dev?.motion_camera_preset && cam?.ptz && typeof dev.motion_camera_offset_ms !== 'number') return;
     if (arm.armed() && dev && alarm.activeSensors().some((a) => a.id === dev.ieee_address)) return;
     const label = shot.label.replace(/ \(po obrocie\)$/, '');
     const key = shot.sensorIeee || label;
@@ -588,7 +609,19 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     inverterText,
     heatingText,
   });
-  rules.telegramPhoto = (ids, caption) => telegramBot.sendCameras(ids, caption);
+  rules.telegramPhoto = (ids, caption, moment) =>
+    telegramBot.sendCameras(ids, caption, undefined, async (id) => {
+      const ms = moment?.offsets[id];
+      const r = moment && ms !== undefined ? await captureAt(id, moment.at + ms) : await cctv.snapshot(id);
+      return 'frame' in r ? r.frame : { error: r.error };
+    });
+  const calibration = new SnapshotCalibration(events, {
+    buffers: frameBuffers,
+    device: (id) => registry.get(id),
+    offReason: (id) => cctv.offReason(id),
+    goto: (id, preset) => cctv.ptz.runAction(id, 'preset', preset),
+    home: (id) => cctv.ptz.runAction(id, 'home'),
+  });
 
   const ONESHOT_KEY = 'telegram_oneshot';
   oneShot = new OneShotScheduler({
@@ -653,6 +686,8 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     inverter,
     cctv,
     motionSnapshots,
+    frameBuffers,
+    calibration,
     snapshotStore,
     arm,
     alarm,
@@ -697,6 +732,8 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       switchLinks.start();
       sensorFeeds.start();
       motionSnapshots.start();
+      frameBuffers.start();
+      calibration.start();
       sensorAim.start();
       snapshotStore.start();
       alarm.start();
@@ -741,6 +778,8 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
       switchLinks.stop();
       sensorFeeds.stop();
       motionSnapshots.stop();
+      calibration.stop();
+      frameBuffers.stop();
       sensorAim.stop();
       snapshotStore.stop();
       alarm.stop();

@@ -117,8 +117,9 @@ export type AutomationAction = (
    * Obrót kamery: pozycja, trasa (sekwencja pozycji), stop trasy, pozycja domowa.
    * returnAfterSec: po tylu sekundach od ostatniego odpalenia kamera wraca do pozycji domowej (0/brak = zostaje).
    * snapshot: po dojechaniu na pozycję zdjęcie z kamery (okienko na Pulpicie, jak przy czujniku z kamerą).
+   * snapshotOffsetMs: zdjęcie w wybranym momencie względem wykonania akcji (z kalibracji) zamiast po dojechaniu.
    */
-  | { kind: 'cctv_ptz'; cameraId: string; op: PtzActionOp; target?: string; returnAfterSec?: number; snapshot?: boolean }
+  | { kind: 'cctv_ptz'; cameraId: string; op: PtzActionOp; target?: string; returnAfterSec?: number; snapshot?: boolean; snapshotOffsetMs?: number }
   /** Komunikat głosowy na telewizorach (Chromecast); brak targets = telewizory z ustawień komunikatów. */
   | { kind: 'announce'; text: string; targets?: string[] }
   /** Uzbrój / rozbrój dom (np. przyciskiem przy drzwiach). */
@@ -130,8 +131,11 @@ export type AutomationAction = (
   | { kind: 'cctv_alarm'; cameraId: string; on: boolean }
   /** Całe piętro (Ustawienia → Pomieszczenia → Piętra): światła albo wszystkie urządzenia (bez pieca i styczników). */
   | { kind: 'floor_power'; floor: string; on: boolean; what: 'lights' | 'all' }
-  /** Zdjęcia z kamer na Telegram (czat z ustawień powiadomień); caption obsługuje wstawki jak powiadomienie. */
-  | { kind: 'telegram_photo'; cameraIds: string[]; caption: string }
+  /**
+   * Zdjęcia z kamer na Telegram (czat z ustawień powiadomień); caption obsługuje wstawki jak powiadomienie.
+   * offsets: moment zdjęcia danej kamery względem wykonania akcji (ms, ujemny = wcześniej; z kalibracji).
+   */
+  | { kind: 'telegram_photo'; cameraIds: string[]; caption: string; offsets?: Record<string, number> }
 ) & { delaySec?: number };
 
 /** Najdłuższe opóźnienie akcji (s) — doba. */

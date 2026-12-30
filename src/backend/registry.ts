@@ -45,6 +45,8 @@ export const PANEL_SETTING_KEYS = [
   'motion_camera_id',
   // Pozycja kamery obrotowej, na którą czujnik ją obraca (zawsze / przy uzbrojonym domu) i powrót
   'motion_camera_preset', 'motion_camera_aim', 'motion_camera_return_sec', 'motion_camera_from', 'motion_camera_to',
+  // Moment zdjęcia względem wyzwolenia (z kalibracji)
+  'motion_camera_offset_ms',
   // Pomieszczenie (sterowanie głosem: „włącz światło w salonie”, grupowanie)
   'room',
   // Światło czy nie (sterowanie głosem: „zgaś światło w salonie”); null = automatycznie

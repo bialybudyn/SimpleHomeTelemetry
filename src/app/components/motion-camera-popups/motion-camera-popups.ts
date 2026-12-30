@@ -159,6 +159,8 @@ interface Popup {
               Klatka z chwili wykrycia ruchu: <span class="text-amber-300">{{ snapDateTime(snap) }}</span> · {{ snap.sensor_name }}
               @if (snap.delay_ms >= 500) {
                 <span class="text-slate-500">· klatka {{ (snap.delay_ms / 1000).toFixed(1) }} s po wykryciu</span>
+              } @else if (snap.delay_ms <= -100) {
+                <span class="text-slate-500">· klatka {{ (-snap.delay_ms / 1000).toFixed(1) }} s przed wykryciem</span>
               }
             </div>
             <button

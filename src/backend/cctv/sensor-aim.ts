@@ -77,6 +77,8 @@ export class SensorAim {
       .goto(cam, preset)
       .then((res) => {
         console.log(`[CCTV] ${d.friendly_name} → ${res}`);
+        // moment wybrany w kalibracji: jedyne zdjęcie robi MotionSnapshots, liczone od wyzwolenia
+        if (typeof d.motion_camera_offset_ms === 'number') return undefined;
         return this.deps.snapshot?.(cam, label);
       })
       .catch((err: unknown) => console.warn(`[CCTV] Obrót kamery po czujniku ${d.friendly_name} nieudany: ${err instanceof Error ? err.message : err}`));
