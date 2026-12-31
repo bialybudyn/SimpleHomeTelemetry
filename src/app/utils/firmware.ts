@@ -81,8 +81,22 @@ export function recentResult(d: Pick<Device, 'raw_state' | 'firmware_result'>, n
   return r && now - Date.parse(r.at) < RESULT_VISIBLE_MS ? r : null;
 }
 
-/** Czy kafelek ma co pokazać: nowsza wersja, aktualizacja w toku lub zaplanowana, świeży wynik. */
-export function firmwareVisible(d: Pick<Device, 'raw_state' | 'firmware_result'>): boolean {
+/** Modele, w których nowe oprogramowanie zmienia dostępne pola. */
+const FEATURES_BY_FIRMWARE = new Set(['SNZB-01P', 'SNZB-02DR2', 'ZBMINIR2', 'ZBMINIL2']);
+
+/**
+ * Oprogramowanie jest nowsze niż to, które zna Zigbee2MQTT: urządzenie nie potwierdziło końca aktualizacji,
+ * więc Zigbee2MQTT nie odczytał jego nowych funkcji. Trzeba je odczytać ręcznie.
+ */
+export function featuresOutdated(d: Pick<Device, 'raw_state' | 'vendor' | 'model' | 'software_build'>): boolean {
   const fw = readFirmware(d.raw_state);
-  return (!!fw && fw.state !== 'idle') || !!recentResult(d);
+  if (!fw || fw.state === 'updating' || fw.installed === null || !d.software_build || !FEATURES_BY_FIRMWARE.has(d.model ?? '')) return false;
+  const installed = firmwareVersion(fw.installed, d.vendor);
+  return installed.includes('.') && installed !== d.software_build;
+}
+
+/** Czy kafelek ma co pokazać: nowsza wersja, aktualizacja w toku lub zaplanowana, świeży wynik, nieodczytane funkcje. */
+export function firmwareVisible(d: Pick<Device, 'raw_state' | 'firmware_result' | 'vendor' | 'model' | 'software_build'>): boolean {
+  const fw = readFirmware(d.raw_state);
+  return (!!fw && fw.state !== 'idle') || !!recentResult(d) || featuresOutdated(d);
 }

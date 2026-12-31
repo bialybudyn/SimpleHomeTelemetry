@@ -487,7 +487,7 @@ export class Telemetry {
   }
 
   /** Aktualizacja oprogramowania urządzenia Zigbee: rozpoczęcie albo przerwanie. */
-  firmware(ieee: string, action: 'start' | 'cancel'): Promise<ApiResult> {
+  firmware(ieee: string, action: 'start' | 'cancel' | 'interview'): Promise<ApiResult> {
     return firstValueFrom(this.http.post<ApiResult>(`/api/devices/${encodeURIComponent(ieee)}/firmware`, { action })).catch((err) => ({
       success: false,
       message: err?.error?.message || 'Nie udało się wysłać polecenia.',

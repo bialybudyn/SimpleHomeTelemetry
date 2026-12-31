@@ -20,12 +20,12 @@ import { Hint } from '../../utils/hint';
     <div class="p-2.5 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5 text-xs">
       <div class="flex items-center gap-1.5 text-slate-300 font-semibold">
         <mat-icon class="!w-4 !h-4 text-base text-cyan-300">sensors</mat-icon>
-        {{ kind() === 'trv' ? 'Reguluj według czujnika w pokoju' : 'Na ekranie pokaż' }}
+        {{ kind() === 'trv' ? 'Reguluj według czujnika w pokoju' : slot() === 2 ? 'Drugi czujnik na ekranie' : 'Na ekranie pokaż' }}
       </div>
       <app-device-select
         class="block compact"
         [label]="kind() === 'trv' ? 'Czujnik dla głowicy' : 'Czujnik na ekranie'"
-        [emptyLabel]="kind() === 'trv' ? 'Własny czujnik głowicy (przy kaloryferze)' : 'Własny pomiar'"
+        [emptyLabel]="kind() === 'trv' ? 'Własny czujnik głowicy (przy kaloryferze)' : slot() === 2 ? 'Brak' : 'Własny pomiar'"
         [devices]="sources()"
         [detail]="tempDetail"
         [value]="feed()?.sourceId ?? ''"
@@ -44,6 +44,7 @@ import { Hint } from '../../utils/hint';
       @if (error()) {
         <div class="text-rose-300 text-[11px]">{{ error() }}</div>
       }
+      @if (slot() === 1) {
       <div appHint class="text-slate-500 text-[11px]">
         @if (kind() === 'trv') {
           Głowica mierzy temperaturę tuż przy gorącym kaloryferze i zamyka się za wcześnie. Panel przekazuje jej odczyt z czujnika w pokoju (od razu po zmianie i co 10 min). Gdy czujnik zamilknie na 1,5 h, głowica wraca do własnego pomiaru.
@@ -51,6 +52,7 @@ import { Hint } from '../../utils/hint';
           Panel przesyła na ekran odczyt innego czujnika (np. temperaturę na zewnątrz). Ekran odświeża się, gdy urządzenie się wybudzi.
         }
       </div>
+      }
     </div>
   `,
 })
@@ -59,10 +61,11 @@ export class SensorFeedPicker implements OnInit {
   private readonly telemetry = inject(Telemetry);
   readonly device = input.required<Device>();
   readonly kind = input.required<SensorFeedKind>();
+  readonly slot = input<1 | 2>(1);
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
 
-  readonly feed = computed(() => this.feeds.feeds().find((f) => f.targetId === this.device().ieee_address));
+  readonly feed = computed(() => this.feeds.feedFor(this.device().ieee_address, this.slot()));
 
   /** Czujniki z temperaturą (bez samego urządzenia i bez innych głowic). */
   readonly sources = computed(() =>
@@ -81,7 +84,7 @@ export class SensorFeedPicker implements OnInit {
   async choose(sourceId: string): Promise<void> {
     this.busy.set(true);
     this.error.set(null);
-    this.error.set(await this.feeds.set(this.device().ieee_address, sourceId || null));
+    this.error.set(await this.feeds.set(this.device().ieee_address, sourceId || null, this.slot()));
     this.busy.set(false);
   }
 

@@ -167,7 +167,7 @@ export function heatingRouter(b: Backend): Router {
     const raw = req.body?.sourceId;
     const sourceId = typeof raw === 'string' && raw ? raw : null;
     try {
-      const feed = await b.sensorFeeds.set(targetId, sourceId);
+      const feed = await b.sensorFeeds.set(targetId, sourceId, req.body?.slot === 2 ? 2 : 1);
       const target = b.registry.get(targetId);
       const source = sourceId ? b.registry.get(sourceId) : null;
       if (target)

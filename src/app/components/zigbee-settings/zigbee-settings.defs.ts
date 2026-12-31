@@ -94,6 +94,22 @@ export const DISPLAY_TH_SENSOR_SETTINGS: ZigbeeSettingDef[] = [
   { key: 'temperature_units', label: 'Jednostka na wyświetlaczu', kind: 'select', optionLabels: { celsius: '°C', fahrenheit: '°F' } },
   { key: 'temperature_calibration', label: 'Korekta temperatury', kind: 'number', unit: '°C', min: -50, max: 50, step: 0.1 },
   { key: 'humidity_calibration', label: 'Korekta wilgotności', kind: 'number', unit: '%', min: -50, max: 50, step: 0.1 },
+  { key: 'pressure_calibration', label: 'Korekta ciśnienia', kind: 'number', unit: 'hPa', min: -200, max: 200, step: 0.1 },
+];
+
+/** SONOFF SNZB-01P (od 2.2.2): co kliknięcie wysyła wprost do połączonej lampy. Pole dodaje ops/zigbee2mqtt. */
+export const BUTTON_SETTINGS: ZigbeeSettingDef[] = [
+  {
+    key: 'switch_actions',
+    label: 'Kliknięcie wprost do lampy',
+    kind: 'select',
+    optionLabels: { on_off: 'włącz / wyłącz', off_on: 'wyłącz / włącz', toggle: 'przełącz' },
+  },
+];
+
+/** SONOFF TRVZB (od 1.4.0, Zigbee2MQTT od 2.14.4); pozostałe ustawienia głowicy ma jej własny kafelek. */
+export const TRV_DISPLAY_SETTINGS: ZigbeeSettingDef[] = [
+  { key: 'screen_orientation', label: 'Ekran', kind: 'select', optionLabels: { standard: 'normalnie', flipped: 'do góry nogami' } },
 ];
 
 export type ComfortLevel = 'low' | 'ok' | 'high' | null;

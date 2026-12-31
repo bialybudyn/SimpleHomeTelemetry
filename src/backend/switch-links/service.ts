@@ -4,12 +4,12 @@
  * - włącznik z własnym stanem (przekaźnik, włącznik ścienny): zmiana `state` z `device_updated`,
  * - tryb „lustro”: zmiana dowolnego z urządzeń ustawia pozostałe.
  * Zmiany wywołane przez sam panel nie są rozsyłane dalej (ochrona przed pętlą).
- * Gdy połączenie zapisano w sieci Zigbee (bind), kliknięcia przycisku obsługuje już sama sieć.
+ * Gdy połączenie zapisano w sieci Zigbee (bind), kliknięcia obsługuje sama sieć (patrz `panelHandles`).
  */
 import type { Db } from '../db';
 import type { EventBus } from '../events';
 import type { DeviceRegistry } from '../registry';
-import type { SwitchLink, SwitchLinkMode } from '../../app/models/switch-link.models';
+import { panelHandles, type SwitchLink, type SwitchLinkMode } from '../../app/models/switch-link.models';
 
 /** Przez tyle ms zmiana stanu zgodna z poleceniem panelu jest uznawana za skutek tego polecenia. */
 const ECHO_MS = 6000;
@@ -104,7 +104,7 @@ export class SwitchLinkService {
       const action = ev['action'];
       if (typeof id !== 'string' || typeof action !== 'string') return;
       for (const l of this.links) {
-        if (!l.enabled || l.sourceId !== id || l.zigbeeBound) continue;
+        if (!l.enabled || l.sourceId !== id || !panelHandles(l, action, this.registry.get(id)?.exposes)) continue;
         for (const rule of l.rules) {
           if (rule.trigger.kind === 'action' && rule.trigger.action === action) await this.apply(l, rule.mode, l.targetIds, null, action);
         }

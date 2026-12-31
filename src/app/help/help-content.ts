@@ -177,6 +177,24 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
       'Taki komunikat można też dodać jako akcję w Automatyzacjach. Obsługiwane są LG webOS, Philips oraz Android TV / Google TV.',
     ],
   },
+  zigbeeBind: {
+    title: 'Przycisk połączony wprost z lampą',
+    icon: 'hub',
+    body: [
+      'Po połączeniu w sieci Zigbee przycisk steruje lampą sam, także wtedy, gdy serwer nie działa. Dotyczy to pojedynczego kliknięcia. Przycisk na baterii śpi, więc kliknij go tuż przed połączeniem albo zapisem.',
+      'W SONOFF SNZB-01P od wersji 2.2.2 podwójne kliknięcie i przytrzymanie nadal obsługuje panel. W starszej wersji po połączeniu panel nie reaguje na żadne kliknięcie, żeby nie przełączać dwa razy.',
+      '„Kliknięcie wprost do lampy" (na kafelku przycisku) mówi, co wysyła pojedyncze kliknięcie. „Przełącz" pasuje do jednej lampy: zawsze zmienia jej stan. „Włącz / wyłącz" pasuje do kilku lamp: wszystkie dostają to samo polecenie. Jeśli lampę w międzyczasie przełączył ktoś inny, jedno kliknięcie może nic nie zmienić.',
+      'Bez takiego połączenia to ustawienie nic nie zmienia, a automatyzacje przycisku działają jak dotąd.',
+    ],
+  },
+  firmwareFeatures: {
+    title: 'Nowe funkcje po aktualizacji',
+    icon: 'system_update',
+    body: [
+      'Urządzenie ma już nowe oprogramowanie, ale jego nowe funkcje nie zostały jeszcze odczytane, więc panel ich nie pokazuje.',
+      'Wybudź urządzenie (kliknij przycisk albo naciśnij przycisk z tyłu czujnika) i od razu wybierz „Odczytaj". Jeśli się nie uda, powtórz.',
+    ],
+  },
   presence: {
     title: 'Obecność (geofencing)',
     icon: 'home_pin',

@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, OnDestroy, computed, inject, input, signal } from '@angular/core';
 import { Icon } from '../../utils/icon';
+import { HelpIcon } from '../help-icon/help-icon';
 import type { Device, Z2mExpose } from '../../models/telemetry.models';
 import { Telemetry } from '../../services/telemetry';
 import { ConfirmDialog } from '../../services/confirm-dialog';
@@ -19,7 +20,7 @@ const ACCESS_GET = 0b100;
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-zigbee-settings',
-  imports: [Icon],
+  imports: [Icon, HelpIcon],
   template: `
     @if (fields().length > 0 || hasInching()) {
       <div class="mb-3 rounded-xl bg-slate-950/70 border border-slate-800/80" (click)="$event.stopPropagation()" (keydown)="$event.stopPropagation()">
@@ -40,10 +41,13 @@ const ACCESS_GET = 0b100;
 
         @if (open()) {
           <div class="px-3 pb-3 space-y-2 text-[11px]">
+            @if (helpTopic(); as t) {
+              <div class="flex justify-end"><app-help-icon [topic]="t" /></div>
+            }
             @if (sleepyHint()) {
               <div class="p-2 rounded-lg bg-sky-950/40 border border-sky-900 text-sky-300 flex gap-1.5 leading-snug">
                 <mat-icon class="text-sm !w-4 !h-4 shrink-0">touch_app</mat-icon>
-                <span>Czujnik na baterii śpi. Przed zapisem krótko naciśnij przycisk z tyłu, żeby go wybudzić; inaczej zmiana trafi do niego przy następnym zgłoszeniu.</span>
+                <span>{{ isButton() ? 'Kliknij przycisk tuż przed zapisem.' : 'Czujnik na baterii śpi. Przed zapisem krótko naciśnij przycisk z tyłu, żeby go wybudzić; inaczej zmiana trafi do niego przy następnym zgłoszeniu.' }}</span>
               </div>
             }
 
@@ -177,6 +181,9 @@ export class ZigbeeSettings implements OnDestroy {
   readonly defs = input.required<ZigbeeSettingDef[]>();
   readonly title = input<string>('Ustawienia urządzenia');
 
+  readonly helpTopic = input<string | null>(null);
+
+  readonly isButton = computed(() => this.device().category === 'button');
   readonly inchingKey = INCHING_KEY;
   readonly open = signal(false);
   readonly busy = signal(false);
@@ -355,7 +362,9 @@ export class ZigbeeSettings implements OnDestroy {
     this.draft.set({});
     this.flash(
       this.sleepyHint()
-        ? 'Wysłano. Czujnik przyjmie zmiany po wybudzeniu (przycisk z tyłu).'
+        ? this.isButton()
+          ? 'Wysłano. Kliknij przycisk, żeby odebrał zmianę.'
+          : 'Wysłano. Czujnik przyjmie zmiany po wybudzeniu (przycisk z tyłu).'
         : 'Wysłano. Wartości odświeżą się, gdy urządzenie potwierdzi zmianę.',
       true,
     );

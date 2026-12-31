@@ -10,7 +10,7 @@ import {
   untracked,
 } from '@angular/core';
 import { SensorFeedPicker } from './sensor-feed-picker';
-import { exposedProps, feedKindOf } from '../../models/sensor-feed.models';
+import { exposedProps, feedKindOf, hasTwoSources } from '../../models/sensor-feed.models';
 import { Icon } from '../../utils/icon';
 import { Device, DeviceCategory } from '../../models/telemetry.models';
 import { VACUUM_ACTIVITY_LABELS, VACUUM_MODE_LABELS, VACUUM_SUCTION_LABELS, vacuumActivity, vacuumFaultText } from '../../models/vacuum.models';
@@ -30,8 +30,10 @@ import { ScheduleEditor } from '../cctv-view/schedule-editor';
 import type { CameraSchedule } from '../../models/cctv-schedule.models';
 import {
   ComfortLevel,
+  BUTTON_SETTINGS,
   DISPLAY_TH_SENSOR_SETTINGS,
   DRY_CONTACT_RELAY_SETTINGS,
+  TRV_DISPLAY_SETTINGS,
   ZigbeeSettingDef,
   comfortLevel,
   impulseSeconds,
@@ -1586,6 +1588,13 @@ import {
         </div>
       }
 
+      @if (category() === 'sensor' && (dewPoint() || vpd())) {
+        <div class="-mt-2 mb-4 flex gap-4 text-[11px] text-slate-400">
+          @if (dewPoint(); as v) { <span>Punkt rosy <b class="font-mono text-slate-200">{{ v }} °C</b></span> }
+          @if (vpd(); as v) { <span>Niedosyt pary <b class="font-mono text-slate-200">{{ v }} kPa</b></span> }
+        </div>
+      }
+
       <!-- Strefa komfortu jak ikony na wyświetlaczu (SONOFF SNZB-02DR2 AirGuard TH) -->
       @if (category() === 'sensor' && (tempComfort() || humComfort())) {
         <div class="-mt-2 mb-4 grid grid-cols-2 gap-3 text-[10px] font-mono">
@@ -1610,6 +1619,11 @@ import {
         <div class="mt-3">
           <app-sensor-feed-picker [device]="device()" kind="display" />
         </div>
+        @if (twoFeeds()) {
+          <div class="mt-2">
+            <app-sensor-feed-picker [device]="device()" kind="display" [slot]="2" />
+          </div>
+        }
       }
 
       <!-- Konto ograniczone do pomieszczeń tylko steruje — ustawień urządzenia nie widzi -->
@@ -1620,7 +1634,7 @@ import {
       <!-- Ustawienia zapisywane w urządzeniu przez Zigbee2MQTT (MINI-ZBD/ZBMINIR2, SNZB-02DR2) -->
       @if (zigbeeSettingDefs().length > 0) {
         @defer (on idle) {
-          <app-zigbee-settings [device]="device()" [defs]="zigbeeSettingDefs()" [title]="category() === 'switch' ? 'Ustawienia przekaźnika' : 'Ustawienia czujnika'" />
+          <app-zigbee-settings [device]="device()" [defs]="zigbeeSettingDefs()" [title]="zigbeeSettingsTitle()" [helpTopic]="category() === 'button' ? 'zigbeeBind' : null" />
         }
       }
 
@@ -1878,6 +1892,7 @@ export class DeviceCard {
 
   /** Czy urządzenie przyjmuje odczyt innego czujnika (głowica TRVZB, ekran SNZB-02DR2). */
   readonly feedKind = computed(() => feedKindOf(exposedProps(this.device().exposes as never)));
+  readonly twoFeeds = computed(() => hasTwoSources(exposedProps(this.device().exposes as never)));
   private readonly cctvCameras = inject(CctvCameras);
   private readonly confirmDialog = inject(ConfirmDialog);
   private readonly calibrator = inject(SnapshotCalibrator);
@@ -2195,8 +2210,28 @@ export class DeviceCard {
     if (d.driver !== 'zigbee2mqtt' || !d.exposes?.length) return [];
     if (this.category() === 'switch' && !this.isBasicZb1gsp()) return DRY_CONTACT_RELAY_SETTINGS;
     if (this.category() === 'sensor') return DISPLAY_TH_SENSOR_SETTINGS;
+    if (this.category() === 'button') return BUTTON_SETTINGS;
+    if (this.category() === 'climate') return TRV_DISPLAY_SETTINGS;
     return [];
   });
+
+  readonly zigbeeSettingsTitle = computed(() => {
+    switch (this.category()) {
+      case 'switch': return 'Ustawienia przekaźnika';
+      case 'button': return 'Ustawienia przycisku';
+      case 'climate': return 'Ustawienia ekranu';
+      default: return 'Ustawienia czujnika';
+    }
+  });
+
+  /** Punkt rosy i niedosyt pary (SNZB-02M) — wylicza je Zigbee2MQTT. */
+  readonly dewPoint = computed(() => this.rawNumber('dew_point'));
+  readonly vpd = computed(() => this.rawNumber('vpd'));
+
+  private rawNumber(key: string): string | null {
+    const v = this.device().raw_state?.[key];
+    return typeof v === 'number' && Number.isFinite(v) ? v.toFixed(1).replace('.', ',') : null;
+  }
 
   readonly tempComfort = computed<ComfortLevel>(() => {
     const r = this.device().raw_state ?? {};

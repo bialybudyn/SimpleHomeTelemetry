@@ -4,7 +4,8 @@
  *
  * - Głowica TRVZB: `external_temperature_input` + `temperature_sensor_select: remote_temperature`.
  *   Reguluje wtedy według temperatury w pokoju, a nie przy gorącym kaloryferze.
- * - SNZB-02DR2: `external_temperature` / `external_humidity` + `temperature_sensor_select: external`.
+ * - SNZB-02DR2: `external_temperature` / `external_humidity` + `temperature_sensor_select: external`,
+ *   a od wersji 1.0.5 `source_1_*` / `source_2_*` (dwa czujniki) + `remote_source_status`.
  *
  * Nowy odczyt idzie od razu (gdy zmienił się o ≥ 0,1), a co REFRESH_MS — nawet bez zmiany, żeby głowica
  * nie uznała źródła za martwe. Gdy czujnik zamilknie na STALE_MS, urządzenie wraca do własnego pomiaru.
@@ -13,7 +14,7 @@ import type { Db } from '../db';
 import type { EventBus } from '../events';
 import type { DeviceRegistry } from '../registry';
 import type { Device } from '../../app/models/telemetry.models';
-import { exposedProps, feedKindOf, type SensorFeed, type SensorFeedKind } from '../../app/models/sensor-feed.models';
+import { exposedProps, feedKindOf, hasTwoSources, slotOf, type SensorFeed, type SensorFeedKind } from '../../app/models/sensor-feed.models';
 
 export const REFRESH_MS = 10 * 60_000;
 export const STALE_MS = 90 * 60_000;
@@ -50,27 +51,42 @@ export class SensorFeedService {
     return dev ? feedKindOf(exposedProps(dev.exposes as never)) : null;
   }
 
+  private twoSources(dev: Device): boolean {
+    return hasTwoSources(exposedProps(dev.exposes as never));
+  }
+
+  /** Polecenie, które przywraca własny pomiar urządzenia (albo zwalnia jedno z dwóch miejsc na ekranie). */
+  private localPayload(target: Device, kind: SensorFeedKind, slot: 1 | 2): Record<string, unknown> {
+    if (!this.twoSources(target)) return { temperature_sensor_select: LOCAL[kind] };
+    const other = this.feeds.some((f) => f.targetId === target.ieee_address && slotOf(f) !== slot && !f.fallback);
+    return other
+      ? { [`source_${slot}_temperature_state`]: 'unbound', [`source_${slot}_humidity_state`]: 'unbound' }
+      : { remote_source_status: 'unbound' };
+  }
+
   /** Ustawia albo usuwa (sourceId = null) źródło odczytu dla urządzenia. */
-  async set(targetId: string, sourceId: string | null): Promise<SensorFeed | null> {
+  async set(targetId: string, sourceId: string | null, slot: 1 | 2 = 1): Promise<SensorFeed | null> {
     const target = this.registry.get(targetId);
     const kind = this.kindOf(target);
     if (!target || !kind) throw new SensorFeedError('To urządzenie nie przyjmuje odczytu z innego czujnika.');
-    const prev = this.feeds.find((f) => f.targetId === targetId);
+    if (slot === 2 && !this.twoSources(target)) throw new SensorFeedError('To urządzenie pokazuje tylko jeden czujnik.');
+    const same = (f: SensorFeed) => f.targetId === targetId && slotOf(f) === slot;
+    const prev = this.feeds.find(same);
     if (!sourceId) {
       if (!prev) return null;
-      this.feeds = this.feeds.filter((f) => f.targetId !== targetId);
+      this.feeds = this.feeds.filter((f) => !same(f));
       this.persist();
-      await this.send(target, { temperature_sensor_select: LOCAL[kind] }).catch(() => undefined);
+      await this.send(target, this.localPayload(target, kind, slot)).catch(() => undefined);
       return null;
     }
     const source = this.registry.get(sourceId);
     if (!source || sourceId === targetId || typeof source.last_temperature !== 'number')
       throw new SensorFeedError('Wybierz czujnik, który mierzy temperaturę.');
-    const feed: SensorFeed = { targetId, sourceId, kind };
-    this.feeds = [...this.feeds.filter((f) => f.targetId !== targetId), feed];
+    const feed: SensorFeed = { targetId, sourceId, kind, ...(slot === 2 ? { slot } : {}) };
+    this.feeds = [...this.feeds.filter((f) => !same(f)), feed];
     this.persist();
     await this.push(feed, true);
-    return this.feeds.find((f) => f.targetId === targetId) ?? feed;
+    return this.feeds.find(same) ?? feed;
   }
 
   start(): void {
@@ -107,11 +123,14 @@ export class SensorFeedService {
   }
 
   private async push(f: SensorFeed, force: boolean): Promise<void> {
-    if (this.sending.has(f.targetId)) return;
+    const slot = slotOf(f);
+    const lock = `${f.targetId}#${slot}`;
+    if (this.sending.has(lock)) return;
     const target = this.registry.get(f.targetId);
     const source = this.registry.get(f.sourceId);
-    if (!target) return;
-    this.sending.add(f.targetId);
+    // Drugie miejsce istnieje tylko, gdy urządzenie je zgłasza
+    if (!target || (slot === 2 && !this.twoSources(target))) return;
+    this.sending.add(lock);
     try {
       const raw = (target.raw_state ?? {}) as Record<string, unknown>;
       if (!this.fresh(source)) {
@@ -119,7 +138,7 @@ export class SensorFeedService {
         if (!f.fallback) {
           f.fallback = true;
           f.lastError = `${source?.friendly_name ?? 'Czujnik'} nie odpowiada — urządzenie używa własnego pomiaru.`;
-          await this.send(target, { temperature_sensor_select: LOCAL[f.kind] }).catch(() => undefined);
+          await this.send(target, this.localPayload(target, f.kind, slot)).catch(() => undefined);
           this.persist();
         }
         return;
@@ -128,18 +147,24 @@ export class SensorFeedService {
       const hum = typeof source!.last_humidity === 'number' ? Math.round(source!.last_humidity) : null;
       const sentAt = f.lastSentAt ? Date.parse(f.lastSentAt) : 0;
       const changed = f.lastTemperature !== temp || (f.kind === 'display' && hum !== null && f.lastHumidity !== hum);
-      const selectOk = raw['temperature_sensor_select'] === REMOTE[f.kind];
+      const two = this.twoSources(target);
+      const selectOk = two ? raw['remote_source_status'] !== 'unbound' && raw['remote_source_status'] !== 'offline' : raw['temperature_sensor_select'] === REMOTE[f.kind];
       if (!force && !f.fallback && selectOk && !changed && this.now() - sentAt < REFRESH_MS) return;
 
       const payload: Record<string, unknown> = {};
       if (f.kind === 'trv') {
         if (temp < 0 || temp > 99.9) return; // poza zakresem głowicy
         payload['external_temperature_input'] = temp;
+      } else if (two) {
+        // Wysłanie wartości samo przełącza ekran na zewnętrzne czujniki
+        payload[`source_${slot}_temperature`] = Math.max(-20, Math.min(60, temp));
+        if (hum !== null) payload[`source_${slot}_humidity`] = Math.max(0, Math.min(99.9, hum));
+        else if (force) payload[`source_${slot}_humidity_state`] = 'unbound';
       } else {
         payload['external_temperature'] = Math.max(-50, Math.min(125, temp));
         if (hum !== null) payload['external_humidity'] = Math.max(0, Math.min(100, hum));
       }
-      if (!selectOk || f.fallback || force) payload['temperature_sensor_select'] = REMOTE[f.kind];
+      if (!two && (!selectOk || f.fallback || force)) payload['temperature_sensor_select'] = REMOTE[f.kind];
       await this.send(target, payload);
       f.lastSentAt = new Date(this.now()).toISOString();
       f.lastTemperature = temp;
@@ -151,7 +176,7 @@ export class SensorFeedService {
       f.lastError = err instanceof Error ? err.message : String(err);
       this.persist();
     } finally {
-      this.sending.delete(f.targetId);
+      this.sending.delete(lock);
     }
   }
 

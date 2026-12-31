@@ -16,6 +16,7 @@ interface Z2mBridgeDevice {
   model_id?: string;
   manufacturer?: string;
   power_source?: string;
+  software_build_id?: string;
   definition?: { model?: string; vendor?: string; description?: string; exposes?: Z2mExpose[] } | null;
 }
 
@@ -282,6 +283,7 @@ export class Zigbee2MqttDriver implements Driver {
           description: item.definition?.description ?? null,
           // "Battery" / "Mains (single phase)" / ... — decyduje o tym, jak długą ciszę uznajemy za normalną
           power_source: item.power_source ?? existing?.power_source ?? null,
+          software_build: item.software_build_id ?? existing?.software_build ?? null,
           exposes,
           category: categoryFromExposes(exposes),
           last_error: item.interview_completed === false ? 'Parowanie (interview) nie zostało ukończone.' : existing?.last_error ?? null,
@@ -386,6 +388,12 @@ export class Zigbee2MqttDriver implements Driver {
       return res;
     }
     return { success: false, message: 'Nie ma czego przerwać — aktualizacja nie trwa.' };
+  }
+
+  /** Ponowny odczyt funkcji urządzenia (interview) — potrzebny, gdy po aktualizacji Zigbee2MQTT nie zrobił tego sam. */
+  async readFeatures(dev: Device): Promise<CommandResult> {
+    const res = await this.bridgeRequest('device/interview', { id: dev.ieee_address }, 90_000);
+    return res.success ? { success: true, message: 'Odczytano funkcje urządzenia.' } : { success: false, message: 'Urządzenie śpi. Wybudź je i spróbuj od razu ponownie.' };
   }
 
   private trackFirmware(id: string, before: ReturnType<typeof readFirmware>): void {

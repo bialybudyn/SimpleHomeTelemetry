@@ -79,6 +79,8 @@ export const BUTTON_ACTION_LABELS: Record<string, string> = {
   toggle: 'naciśnięcie włącznika',
   double_click: 'podwójne kliknięcie',
   long_press: 'długie przytrzymanie',
+  switch_on: 'włącznik włączony',
+  switch_off: 'włącznik wyłączony',
 };
 
 /** Warunek-strażnik sprawdzany przed wykonaniem akcji. */

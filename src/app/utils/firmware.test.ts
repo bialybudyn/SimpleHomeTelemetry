@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { firmwareFinishing, firmwareResult, firmwareVersion, firmwareVisible, readFirmware } from './firmware';
+import { featuresOutdated, firmwareFinishing, firmwareResult, firmwareVersion, firmwareVisible, readFirmware } from './firmware';
 
 const fw = (state: string, installed: number, extra = {}) => readFirmware({ update: { state, installed_version: installed, latest_version: 4353, ...extra } });
 
@@ -40,5 +40,14 @@ describe('aktualizacja oprogramowania Zigbee', () => {
     const raw = (state: string, installed: number) => ({ update: { state, installed_version: installed, latest_version: 5129 } });
     expect(firmwareVisible({ raw_state: raw('idle', 5129), firmware_result })).toBe(false);
     expect(firmwareVisible({ raw_state: raw('idle', 5124), firmware_result })).toBe(true);
+  });
+
+  it('nowe funkcje do odczytania: wersja w urządzeniu nowsza niż znana Zigbee2MQTT', () => {
+    const d = (state: string, build: string | null, model = 'SNZB-01P') => ({ vendor: 'SONOFF', model, software_build: build, raw_state: { update: { state, installed_version: 8706, latest_version: 8706 } } });
+    expect(featuresOutdated(d('idle', '2.2.0'))).toBe(true);
+    expect(featuresOutdated(d('idle', '2.2.2'))).toBe(false);
+    expect(featuresOutdated(d('updating', '2.2.0'))).toBe(false);
+    expect(featuresOutdated(d('idle', null))).toBe(false);
+    expect(featuresOutdated(d('idle', '2.2.0', 'TRVZB'))).toBe(false); // głowicom nic to nie zmienia
   });
 });

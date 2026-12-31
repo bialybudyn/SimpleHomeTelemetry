@@ -1,15 +1,16 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { Icon } from '../../utils/icon';
+import { HelpIcon } from '../help-icon/help-icon';
 import type { Device } from '../../models/telemetry.models';
 import { Telemetry } from '../../services/telemetry';
 import { ConfirmDialog } from '../../services/confirm-dialog';
-import { firmwareFinishing, firmwareVersion, needsScheduledUpdate, readFirmware, recentResult } from '../../utils/firmware';
+import { featuresOutdated, firmwareFinishing, firmwareVersion, needsScheduledUpdate, readFirmware, recentResult } from '../../utils/firmware';
 
 /** Aktualizacja oprogramowania urządzenia Zigbee: dostępna wersja, start po potwierdzeniu, postęp i wynik. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-firmware-update',
-  imports: [Icon],
+  imports: [Icon, HelpIcon],
   template: `
     <div class="mb-3 px-3 py-2 rounded-xl bg-slate-950/70 border border-slate-800/80 text-[11px] space-y-1.5" (click)="$event.stopPropagation()" (keydown)="$event.stopPropagation()">
       @if (fw(); as f) {
@@ -42,6 +43,14 @@ import { firmwareFinishing, firmwareVersion, needsScheduledUpdate, readFirmware,
           }
         }
       }
+      @if (outdated()) {
+        <div class="flex items-center justify-between gap-2 text-slate-300">
+          <span class="flex items-center gap-1">Nieodczytane nowe funkcje <app-help-icon topic="firmwareFeatures" /></span>
+          <button (click)="send('interview')" [disabled]="busy()" class="px-2.5 py-1 rounded-lg font-bold bg-cyan-700 hover:bg-cyan-600 text-white cursor-pointer disabled:opacity-40 shrink-0">
+            {{ busy() ? 'Odczytuję…' : 'Odczytaj' }}
+          </button>
+        </div>
+      }
       @if (error(); as e) {
         <div class="text-rose-300">{{ e }}</div>
       } @else if (result(); as r) {
@@ -59,6 +68,7 @@ export class FirmwareUpdate {
   readonly error = signal<string | null>(null);
 
   readonly fw = computed(() => readFirmware(this.device().raw_state));
+  readonly outdated = computed(() => featuresOutdated(this.device()));
   readonly result = computed(() => recentResult(this.device()));
   readonly finishing = computed(() => firmwareFinishing(this.fw()));
   readonly percent = computed(() => Math.max(0, Math.min(100, Math.round(this.fw()?.progress ?? 0))));
@@ -108,7 +118,7 @@ export class FirmwareUpdate {
     await this.send('cancel');
   }
 
-  private async send(action: 'start' | 'cancel'): Promise<void> {
+  async send(action: 'start' | 'cancel' | 'interview'): Promise<void> {
     this.busy.set(true);
     this.error.set(null);
     const res = await this.telemetry.firmware(this.device().ieee_address, action);

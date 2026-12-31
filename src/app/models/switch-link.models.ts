@@ -30,6 +30,15 @@ export interface SwitchLink {
   lastResult?: string | null;
 }
 
+/**
+ * Czy kliknięcie obsługuje panel. Po połączeniu w sieci Zigbee robi to sama sieć: w starszych przyciskach
+ * dotyczy to wszystkich kliknięć, a w SNZB-01P od 2.2.2 (pole `switch_actions`) tylko pojedynczego.
+ */
+export function panelHandles(l: Pick<SwitchLink, 'zigbeeBound'>, action: string, exposes: { property?: string }[] | undefined): boolean {
+  if (!l.zigbeeBound) return true;
+  return action !== 'single' && (exposes ?? []).some((e) => e.property === 'switch_actions');
+}
+
 export const ACTION_LABELS: Record<string, string> = {
   single: 'pojedyncze kliknięcie',
   double: 'podwójne kliknięcie',

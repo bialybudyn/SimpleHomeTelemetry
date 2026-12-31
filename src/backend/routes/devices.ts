@@ -356,9 +356,9 @@ export function devicesRouter(b: Backend): Router {
     if (!dev || dev.is_deleted) return void res.status(404).json({ success: false, message: 'Nie znaleziono urządzenia.' });
     if (dev.driver !== 'zigbee2mqtt') return void res.status(400).json({ success: false, message: 'Aktualizacja z panelu działa tylko dla urządzeń Zigbee.' });
     const action = req.body?.action;
-    if (action !== 'start' && action !== 'cancel') return void res.status(400).json({ success: false, message: 'Nieznane polecenie.' });
-    const result = action === 'start' ? await b.z2m.startFirmware(dev) : await b.z2m.cancelFirmware(dev);
-    b.registry.audit(result.success ? 'control' : 'warning', dev, `Oprogramowanie (${action === 'start' ? 'aktualizacja' : 'przerwanie'}): ${result.message}`);
+    if (action !== 'start' && action !== 'cancel' && action !== 'interview') return void res.status(400).json({ success: false, message: 'Nieznane polecenie.' });
+    const result = action === 'start' ? await b.z2m.startFirmware(dev) : action === 'cancel' ? await b.z2m.cancelFirmware(dev) : await b.z2m.readFeatures(dev);
+    b.registry.audit(result.success ? 'control' : 'warning', dev, `Oprogramowanie (${{ start: 'aktualizacja', cancel: 'przerwanie', interview: 'odczyt funkcji' }[action as 'start' | 'cancel' | 'interview']}): ${result.message}`);
     res.json({ ...result, device: pub(b.registry.get(dev.ieee_address) ?? dev) });
   });
 

@@ -2,7 +2,7 @@ import { Injectable, PLATFORM_ID, inject, signal } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { isPlatformBrowser } from '@angular/common';
 import { firstValueFrom } from 'rxjs';
-import type { SensorFeed } from '../models/sensor-feed.models';
+import { slotOf, type SensorFeed } from '../models/sensor-feed.models';
 
 /** Przekazywanie odczytów czujników do głowic i wyświetlaczy (wspólne dla kart urządzeń). */
 @Injectable({ providedIn: 'root' })
@@ -27,14 +27,14 @@ export class SensorFeeds {
     return this.loading;
   }
 
-  feedFor(targetId: string): SensorFeed | undefined {
-    return this.feeds().find((f) => f.targetId === targetId);
+  feedFor(targetId: string, slot: 1 | 2 = 1): SensorFeed | undefined {
+    return this.feeds().find((f) => f.targetId === targetId && slotOf(f) === slot);
   }
 
   /** Ustawia źródło (null = własny pomiar). Zwraca komunikat błędu albo null. */
-  async set(targetId: string, sourceId: string | null): Promise<string | null> {
+  async set(targetId: string, sourceId: string | null, slot: 1 | 2 = 1): Promise<string | null> {
     try {
-      const r = await firstValueFrom(this.http.put<{ feeds: SensorFeed[] }>(`/api/sensor-feeds/${encodeURIComponent(targetId)}`, { sourceId }));
+      const r = await firstValueFrom(this.http.put<{ feeds: SensorFeed[] }>(`/api/sensor-feeds/${encodeURIComponent(targetId)}`, { sourceId, slot }));
       this.feeds.set(r.feeds ?? []);
       this.loadedAt = Date.now();
       return null;

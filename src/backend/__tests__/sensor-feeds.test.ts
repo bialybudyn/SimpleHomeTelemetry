@@ -102,6 +102,34 @@ describe('odczyt czujnika → głowica / ekran', () => {
     expect(feeds.list()).toHaveLength(0);
   });
 
+  it('ekran po aktualizacji do 1.0.5: nowe pola, dwa czujniki, zwalnianie miejsc', async () => {
+    const { msg, sent, feeds, advance } = setup();
+    msg('Zewnątrz', { temperature: -3.27 });
+    msg('Salon', { temperature: 21, humidity: 45 });
+    await feeds.set('0xlcd', '0xout');
+    await expect(feeds.set('0xlcd', '0xs', 2)).rejects.toThrow('tylko jeden');
+
+    // Aktualizacja podmienia listę pól; zapamiętane przypisanie działa dalej
+    const props = ['source_1_temperature', 'source_1_humidity', 'source_2_temperature', 'source_2_humidity', 'remote_source_status'];
+    const updated = { ...display, definition: { ...display.definition, exposes: [{ type: 'numeric', property: 'temperature', access: 5 }, ...props.map((property) => ({ type: 'numeric', property, access: 7 }))] } };
+    msg('bridge/devices', [sensor('0xs', 'Salon'), sensor('0xout', 'Zewnątrz'), trv, updated]);
+    advance(REFRESH_MS + 1000);
+    await feeds.tick();
+    expect(sent.at(-1)?.cmd).toEqual({ source_1_temperature: -3.3 });
+
+    await feeds.set('0xlcd', '0xs', 2);
+    expect(sent.at(-1)?.cmd).toEqual({ source_2_temperature: 21, source_2_humidity: 45 });
+    expect(feeds.list()).toHaveLength(2);
+    const n = sent.length;
+    await feeds.tick();
+    expect(sent).toHaveLength(n); // bez zmian nie budzimy ekranu
+
+    await feeds.set('0xlcd', null, 2);
+    expect(sent.at(-1)?.cmd).toEqual({ source_2_temperature_state: 'unbound', source_2_humidity_state: 'unbound' });
+    await feeds.set('0xlcd', null);
+    expect(sent.at(-1)?.cmd).toEqual({ remote_source_status: 'unbound' });
+  });
+
   it('odrzuca urządzenia, które nie przyjmują odczytu, i źródła bez temperatury', async () => {
     const { msg, feeds } = setup();
     msg('Salon', { temperature: 20 });

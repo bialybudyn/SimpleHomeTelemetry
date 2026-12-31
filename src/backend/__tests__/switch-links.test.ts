@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createBackend, type Backend } from '../context';
 import { desiredState } from '../switch-links/service';
+import { panelHandles } from '../../app/models/switch-link.models';
 
 const button = {
   ieee_address: '0xbtn', type: 'EndDevice', friendly_name: 'Przycisk',
@@ -24,6 +25,14 @@ describe('włącznik → sterownik dopuszkowy', () => {
     expect(desiredState('follow', 'ON', 'OFF')).toBe('OFF');
     expect(desiredState('follow', 'OFF', null, 'on')).toBe('ON');
     expect(desiredState('off', 'ON', null)).toBe('OFF');
+  });
+
+  it('po połączeniu w sieci Zigbee: nowy przycisk oddaje sieci tylko pojedyncze kliknięcie', () => {
+    const bound = { zigbeeBound: true };
+    expect(panelHandles({}, 'single', undefined)).toBe(true);
+    expect(panelHandles(bound, 'long', [{ property: 'action' }])).toBe(false);
+    expect(panelHandles(bound, 'long', [{ property: 'switch_actions' }])).toBe(true);
+    expect(panelHandles(bound, 'single', [{ property: 'switch_actions' }])).toBe(false);
   });
 
   const setup = () => {

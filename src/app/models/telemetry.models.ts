@@ -75,6 +75,8 @@ export interface Device {
   power_source?: string | null;
   /** Wysłano już powiadomienie, że urządzenie przestało odpowiadać (kasowane po powrocie). */
   offline_alerted?: boolean;
+  /** Wersja oprogramowania, którą Zigbee2MQTT odczytał z urządzenia (np. „2.2.2”); od niej zależy lista funkcji. */
+  software_build?: string | null;
   description?: string | null;
   /** Pomieszczenie nadane w panelu (np. „Salon”) — polecenia głosowe i szukajka. */
   room?: string | null;

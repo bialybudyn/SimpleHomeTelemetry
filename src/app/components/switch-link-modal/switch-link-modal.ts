@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Icon } from '../../utils/icon';
+import { HelpIcon } from '../help-icon/help-icon';
 import { DeviceSelect } from '../device-select/device-select';
 import { firstValueFrom } from 'rxjs';
 import { Telemetry } from '../../services/telemetry';
@@ -35,7 +36,7 @@ export function defaultRules(dev: Device | undefined): SwitchLinkRule[] {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-switch-link-modal',
-  imports: [DeviceSelect, Icon],
+  imports: [DeviceSelect, HelpIcon, Icon],
   template: `
     <div class="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/85 backdrop-blur-md" (click)="closed.emit()">
       <div class="w-full max-w-xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl flex flex-col max-h-[96vh]" (click)="$event.stopPropagation()">
@@ -103,11 +104,7 @@ export function defaultRules(dev: Device | undefined): SwitchLinkRule[] {
                 <mat-icon class="text-sm !w-4 !h-4">hub</mat-icon>
                 {{ draft().zigbeeBound ? 'Połączone bezpośrednio w sieci Zigbee' : 'Połączenie bezpośrednie w sieci Zigbee (bind)' }}
               </div>
-              <div class="hint !mt-0">
-                Włącznik steruje wtedy sterownikiem sam, bez serwera panelu (działa też przy awarii serwera).
-                Obsługiwane jest tylko przełączanie (pojedyncze kliknięcie); pozostałe akcje panel przestaje obsługiwać, żeby nie przełączać dwa razy.
-                Przycisk na baterii trzeba wybudzić (kliknąć) tuż przed połączeniem.
-              </div>
+              <div class="hint !mt-0 flex items-center gap-1">Kliknij włącznik tuż przed połączeniem. <app-help-icon topic="zigbeeBind" /></div>
               <button (click)="bind(!draft().zigbeeBound)" [disabled]="busy()" class="btn-secondary w-full disabled:opacity-50">
                 {{ busy() ? 'Czekam na Zigbee2MQTT…' : draft().zigbeeBound ? 'Rozłącz w sieci Zigbee' : 'Połącz bezpośrednio' }}
               </button>
