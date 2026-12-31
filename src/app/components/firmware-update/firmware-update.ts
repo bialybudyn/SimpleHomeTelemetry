@@ -3,7 +3,7 @@ import { Icon } from '../../utils/icon';
 import type { Device } from '../../models/telemetry.models';
 import { Telemetry } from '../../services/telemetry';
 import { ConfirmDialog } from '../../services/confirm-dialog';
-import { firmwareVersion, needsScheduledUpdate, readFirmware, recentResult } from '../../utils/firmware';
+import { firmwareFinishing, firmwareVersion, needsScheduledUpdate, readFirmware, recentResult } from '../../utils/firmware';
 
 /** Aktualizacja oprogramowania urządzenia Zigbee: dostępna wersja, start po potwierdzeniu, postęp i wynik. */
 @Component({
@@ -21,7 +21,7 @@ import { firmwareVersion, needsScheduledUpdate, readFirmware, recentResult } fro
                 @switch (f.state) {
                   @case ('available') { Nowe oprogramowanie {{ version(f.latest) }} <span class="text-slate-500">(jest {{ version(f.installed) }})</span> }
                   @case ('scheduled') { Aktualizacja zaplanowana <span class="block text-[10px] text-slate-500 leading-tight">Ruszy, gdy urządzenie samo zgłosi się po aktualizację.</span> }
-                  @case ('updating') { Aktualizuję… {{ percent() }}% @if (timeLeft(); as t) { <span class="text-slate-500">· zostało {{ t }}</span> } }
+                  @case ('updating') { @if (finishing()) { Wgrane, czekam na potwierdzenie <span class="block text-[10px] text-slate-500 leading-tight">Może potrwać ponad godzinę.</span> } @else { Aktualizuję… {{ percent() }}% @if (timeLeft(); as t) { <span class="text-slate-500">· zostało {{ t }}</span> } } }
                 }
               </span>
             </span>
@@ -60,6 +60,7 @@ export class FirmwareUpdate {
 
   readonly fw = computed(() => readFirmware(this.device().raw_state));
   readonly result = computed(() => recentResult(this.device()));
+  readonly finishing = computed(() => firmwareFinishing(this.fw()));
   readonly percent = computed(() => Math.max(0, Math.min(100, Math.round(this.fw()?.progress ?? 0))));
   readonly timeLeft = computed(() => {
     const s = this.fw()?.remaining;

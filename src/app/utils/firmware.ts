@@ -42,15 +42,28 @@ export function needsScheduledUpdate(d: Pick<Device, 'power_source'>): boolean {
   return d.power_source === 'Battery';
 }
 
+/** Zigbee2MQTT podaje postęp co ok. 30 s, więc przy tylu sekundach do końca całość jest już praktycznie wgrana. */
+const FINISHING_S = 35;
+
+/**
+ * Oprogramowanie wgrane, urządzenie jeszcze nie potwierdziło. Głowice SONOFF potwierdzenia nie wysyłają:
+ * Zigbee2MQTT czeka godzinę, wraca do „scheduled”, a nową wersję poznaje przy następnym zgłoszeniu głowicy.
+ */
+export function firmwareFinishing(fw: FirmwareState | null): boolean {
+  return fw?.state === 'updating' && fw.remaining !== null && fw.remaining <= FINISHING_S;
+}
+
 /**
  * Wynik zakończonej aktualizacji na podstawie zmiany stanu; null, gdy nic się nie zakończyło.
  * Udana = zmienił się numer wersji (po restarcie Zigbee2MQTT w trakcie stan też wraca do „idle”, ale ze starą wersją).
  */
 export function firmwareResult(prev: FirmwareState | null, next: FirmwareState | null, vendor?: string | null): Omit<FirmwareResult, 'at'> | null {
-  if (prev?.state !== 'updating' || !next || next.state === 'updating') return null;
+  if (!prev || !next || next.state === 'updating' || (prev.state !== 'updating' && prev.state !== 'scheduled')) return null;
   if (next.state === 'idle' && next.installed !== null && next.installed !== prev.installed) {
     return { ok: true, text: `Zaktualizowano do wersji ${firmwareVersion(next.installed, vendor)}.` };
   }
+  // Odwołany plan albo wgrane i czekające na potwierdzenie — to nie jest nieudana aktualizacja
+  if (prev.state === 'scheduled' || (next.state === 'scheduled' && firmwareFinishing(prev))) return null;
   return {
     ok: false,
     text: next.state === 'scheduled' ? 'Aktualizacja przerwana — urządzenie spróbuje ponownie przy następnym zgłoszeniu.' : 'Aktualizacja nie została dokończona.',
@@ -60,8 +73,11 @@ export function firmwareResult(prev: FirmwareState | null, next: FirmwareState |
 /** Wynik aktualizacji pokazujemy na kafelku przez dobę. */
 const RESULT_VISIBLE_MS = 24 * 3_600_000;
 
-export function recentResult(d: Pick<Device, 'firmware_result'>, now = Date.now()): FirmwareResult | null {
+export function recentResult(d: Pick<Device, 'raw_state' | 'firmware_result'>, now = Date.now()): FirmwareResult | null {
   const r = d.firmware_result;
+  const fw = readFirmware(d.raw_state);
+  // Urządzenie ma już najnowszą wersję, więc wcześniejsze niepowodzenie jest nieaktualne
+  if (r && !r.ok && fw?.state === 'idle' && fw.installed !== null && fw.installed === fw.latest) return null;
   return r && now - Date.parse(r.at) < RESULT_VISIBLE_MS ? r : null;
 }
 

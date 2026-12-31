@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { firmwareResult, firmwareVersion, readFirmware } from './firmware';
+import { firmwareFinishing, firmwareResult, firmwareVersion, firmwareVisible, readFirmware } from './firmware';
 
 const fw = (state: string, installed: number, extra = {}) => readFirmware({ update: { state, installed_version: installed, latest_version: 4353, ...extra } });
 
@@ -23,5 +23,22 @@ describe('aktualizacja oprogramowania Zigbee', () => {
     expect(firmwareResult(fw('updating', 4100), fw('available', 4100))?.ok).toBe(false);
     expect(firmwareResult(fw('updating', 4100), fw('updating', 4100))).toBeNull();
     expect(firmwareResult(fw('available', 4100), fw('idle', 4353))).toBeNull();
+  });
+
+  it('głowica bez potwierdzenia: wgrane to nie „przerwana”, a sukces wychodzi przy następnym zgłoszeniu', () => {
+    const last = fw('updating', 5124, { progress: 98.96, remaining: 21 });
+    expect(firmwareFinishing(last)).toBe(true);
+    expect(firmwareFinishing(fw('updating', 5124, { progress: 50, remaining: 800 }))).toBe(false);
+    expect(firmwareResult(last, fw('scheduled', 5124))).toBeNull();
+    expect(firmwareResult(fw('updating', 5124, { progress: 50, remaining: 800 }), fw('scheduled', 5124))?.ok).toBe(false);
+    expect(firmwareResult(fw('scheduled', 5124), fw('idle', 5129), 'SONOFF')).toEqual({ ok: true, text: 'Zaktualizowano do wersji 1.4.9.' });
+    expect(firmwareResult(fw('scheduled', 5124), fw('available', 5124))).toBeNull();
+  });
+
+  it('stare niepowodzenie znika, gdy urządzenie ma najnowszą wersję', () => {
+    const firmware_result = { ok: false, text: 'Aktualizacja przerwana', at: new Date().toISOString() };
+    const raw = (state: string, installed: number) => ({ update: { state, installed_version: installed, latest_version: 5129 } });
+    expect(firmwareVisible({ raw_state: raw('idle', 5129), firmware_result })).toBe(false);
+    expect(firmwareVisible({ raw_state: raw('idle', 5124), firmware_result })).toBe(true);
   });
 });
