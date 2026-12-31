@@ -109,6 +109,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     body: [
       'Pełny rejestr urządzeń domu w trzech grupach: Aktywne (na pulpicie), Niepołączone (zgłoszone jako niedostępne lub dawno bez danych) oraz Usunięte z pulpitu (ukryte, ale z zachowaną historią pomiarów).',
       'Kliknięcie kafelka otwiera ustawienia urządzenia: pomieszczenie, nazwę, harmonogramy i opcje zapisywane wprost w urządzeniu. Wszystkie zmiany są zapisywane na serwerze ze znacznikiem czasu.',
+      'Co pokazuje i co ma do ustawienia każde urządzenie, znajdziesz na górze tej instrukcji, w części „Twoje urządzenia". Ikona „i" przy modelu na kafelku otwiera od razu właściwy opis.',
     ],
   },
   rooms: {

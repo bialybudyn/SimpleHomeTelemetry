@@ -23,6 +23,7 @@ import { SnapshotCalibrator } from '../../services/snapshot-calibrator';
 import { offsetLabel } from '../../models/snapshot-calibration.models';
 import { flattenExposes } from '../../../backend/state-mapper';
 import { HelpIcon } from '../help-icon/help-icon';
+import { guideKey } from '../../help/device-guide';
 import { FirmwareUpdate } from '../firmware-update/firmware-update';
 import { firmwareVisible } from '../../utils/firmware';
 import { ZigbeeSettings } from '../zigbee-settings/zigbee-settings';
@@ -193,6 +194,7 @@ import {
           </div>
           <div class="flex items-center gap-2 text-[11px] font-mono text-slate-500 truncate mt-0.5">
             <span class="truncate">{{ device().model }}</span>
+            <app-help-icon [topic]="guideTopic()" />
             @if (deviceIpAddress()) {
               <span class="text-indigo-400 font-semibold shrink-0">IP: {{ deviceIpAddress() }}</span>
             }
@@ -1906,6 +1908,9 @@ export class DeviceCard {
   readonly commandRequested = output<{ device: Device; command: Record<string, unknown> }>();
   readonly tuyaQrRequested = output<Device>();
   readonly configRequested = output<{ device: Device; brand: 'sonoff' | 'tuya' }>();
+
+  /** Opis tego modelu w instrukcji obsługi. */
+  readonly guideTopic = computed(() => guideKey(this.device()));
 
   readonly showAdvanced = signal<boolean>(false);
   readonly showRaw = signal<boolean>(false);
