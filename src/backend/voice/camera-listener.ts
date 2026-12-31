@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { createInterface } from 'node:readline';
+import { createInterface, type Interface } from 'node:readline';
 import type { CameraConfig } from '../cctv/service';
 import { maskUrl } from '../cctv/service';
 import type { VoiceReply } from './service';
@@ -210,12 +210,18 @@ def recognize(audio, g):
 def emit(o):
     print(json.dumps(o, ensure_ascii=False), flush=True)
 ${VERB_FIX_PY}
-def finish(audio):
+def finish(audio, must=False, pause=0):
+    # zwraca 0 = polecenie wysłane, inaczej: po jakiej ciszy (bajty) sprawdzić ponownie
     text = recognize(audio, grammar) if grammar else ""
+    if must and grammar and not any(len(w) >= 3 for w in text.split()):
+        return NEVER # stuk albo sygnał telefonu, nie słowa — czekamy na zmianę tekstu
+    if pause < PAUSE_LONG and text and UNFINISHED.match(text.split()[-1]):
+        return PAUSE_LONG # słownik słyszy dokładniej: zdanie jednak urwane
     if text:
         text = verb_fix(audio, text, recognize)
     free = recognize(audio, None) if (not text or "przypomn" in text or text.strip() in ("hej dom", "hej", "dom")) else ""
     emit({"command": text, "free": free})
+    return 0
 def woke(res):
     words = res.get("result") or []
     for i in range(len(words) - 1):
@@ -240,12 +246,24 @@ utt_start = 0
 mode = "wake"
 cmd = None
 cbuf = bytearray()
-# po końcu fragmentu mowy czekamy jeszcze tyle ciszy (bajty), zanim uznamy polecenie za skończone:
-# „włącz… światło w salonie” z pauzą w środku to wciąż jedno polecenie
-PAUSE_OK = int(RATE * 2 * 0.8)
+# Koniec polecenia = rozpoznawany tekst przestał się zmieniać. Sama głośność nie wystarczy: jeden stuk
+# po zdaniu wyglądał jak dalsza mowa i polecenie czekało do limitu 12 s. Progi w bajtach:
+SEC = RATE * 2
+PAUSE_WAKE = int(SEC * 1.2)
+PAUSE_DIRECT = int(SEC * 0.7)
+# zdanie wyraźnie urwane („włącz…”, „zapal światło…”, „…w”) albo przypomnienie — ktoś jeszcze mówi
+PAUSE_LONG = int(SEC * 1.6)
+NEVER = 1 << 40
+UNFINISHED = _re.compile(r"^(włącz|wyłącz|zapal|zgaś|ustaw|obróć|światł.|oświetlenie|lamp.|w|we|na|i|oraz|u|do|o|od|za|po|z|ze)$")
+# głośno, choć bez nowych słów (przeciągnięta sylaba albo hałas) — czekamy najwyżej tyle dłużej
+VOICE_EXTRA = int(SEC * 0.8)
 FRAME = RATE * 2 // 50
-heard = False
-quiet = None
+direct = False
+done_text = ""
+last_text = ""
+since_text = 0
+since_voice = 0
+next_check = 0
 levels = []
 loud = 0
 def voiced(data):
@@ -263,26 +281,46 @@ def voiced(data):
         out = out or loud >= 3
     return out
 def cmd_feed(data):
-    global cbuf, heard, quiet
+    global cbuf, done_text, last_text, since_text, since_voice, next_check
     cbuf += data
-    speech = voiced(data)
-    if cmd.AcceptWaveform(data) and json.loads(cmd.Result()).get("text", "").strip():
-        heard = True
-        quiet = 0
-    elif speech:
-        quiet = None
-    elif quiet is not None:
-        quiet += len(data)
+    since_voice = 0 if voiced(data) else since_voice + len(data)
+    since_text += len(data)
+    if cmd.AcceptWaveform(data):
+        done_text = (done_text + " " + json.loads(cmd.Result()).get("text", "")).strip()
+        last_text = done_text
+        return
+    part = json.loads(cmd.PartialResult()).get("partial", "")
+    text = (done_text + " " + part).strip()
+    if part and text != last_text:
+        last_text = text
+        since_text = 0
+        next_check = 0
+def cmd_done():
+    if not last_text:
+        return False
+    if len(cbuf) >= SEC * 12:
+        return True
+    if UNFINISHED.match(last_text.split()[-1]) or "przypom" in last_text:
+        need = PAUSE_LONG
+    else:
+        need = PAUSE_DIRECT if direct else PAUSE_WAKE
+    if since_text < max(need, next_check):
+        return False
+    return since_voice >= SEC * 3 // 10 or since_text >= need + VOICE_EXTRA
 pre = b""
-def start_cmd(seed, prefix):
-    global mode, cmd, cbuf, heard, quiet, loud, pre
+def start_cmd(seed, prefix, now=False):
+    global mode, cmd, cbuf, loud, pre, direct, done_text, last_text, since_text, since_voice, next_check
     mode = "cmd"
     pre = prefix
+    direct = now
     loud = 0
     cmd = KaldiRecognizer(model, RATE)
     cbuf = bytearray()
-    heard = False
-    quiet = None
+    done_text = ""
+    last_text = ""
+    since_text = 0
+    since_voice = 0
+    next_check = 0
     for i in range(0, len(seed), 8000):
         cmd_feed(seed[i:i + 8000])
 emit({"ready": True, "filter": FILTER})
@@ -304,7 +342,7 @@ while True:
         continue
     if t == b"C":
         # „naciśnij i mów": wejście od razu w tryb polecenia (bez „hej dom"); kolejne ramki A to polecenie
-        start_cmd(b"", b"")
+        start_cmd(b"", b"", True)
         continue
     payload = clean(payload)
     if mode == "wake":
@@ -331,10 +369,17 @@ while True:
             utt_start = fed
     else:
         cmd_feed(payload)
-        dur = len(cbuf) / (RATE * 2)
-        if (heard and quiet is not None and quiet >= PAUSE_OK) or (heard and dur >= 12) or (not heard and dur >= 8):
-            if heard:
-                finish(pre + bytes(cbuf))
+        end = False
+        if cmd_done():
+            full = len(cbuf) >= SEC * 12
+            next_check = finish(pre + bytes(cbuf), direct and not full, PAUSE_LONG if full else since_text)
+            end = next_check == 0
+        if not end and len(cbuf) >= SEC * 8 and (next_check == NEVER or not last_text):
+            # nic zrozumiałego przez 8 s; przy „naciśnij i mów” mówimy o tym od razu
+            if direct:
+                emit({"command": "", "free": ""})
+            end = True
+        if end:
             mode = "wake"
             rec = wake_rec()
             utt = bytearray()
@@ -357,11 +402,21 @@ export interface CameraListenerDeps {
   libDir: string;
   modelDir: string;
   ffmpegPath?: string;
+  /** Trzymaj jeden proces z załadowanym modelem (~240 MB) — „naciśnij i mów” słucha wtedy od razu. */
+  keepWarm?: boolean;
   spawn?: (cmd: string, args: string[]) => ChildProcess;
   now?: () => number;
 }
 
 const HISTORY = 15;
+
+/** Proces rozpoznawania dla telefonu/przeglądarki; `ready` = model już w pamięci. */
+interface VoiceWorker {
+  proc: ChildProcess;
+  lines: Interface;
+  ready: boolean;
+  stderr: string;
+}
 /** Polecenie dłuższe niż tyle słów (bez przypomnień) to szum rozmowy, nie polecenie. */
 export const MAX_COMMAND_WORDS = 10;
 const STALL_MS = 30_000;
@@ -682,6 +737,8 @@ export class CameraListener {
   private recent: { at: number; camera: string; heard: string }[] = [];
   private tick: ReturnType<typeof setInterval> | null = null;
   private busy: Promise<unknown> = Promise.resolve();
+  /** Załadowany zapas dla „naciśnij i mów” (patrz keepWarm). */
+  private spare: VoiceWorker | null = null;
   /** Otwarte nasłuchy z przeglądarek. */
   private readonly browsers = new Set<string>();
   private browserSeq = 0;
@@ -740,10 +797,35 @@ export class CameraListener {
     if (this.tick) clearInterval(this.tick);
     this.tick = null;
     for (const ch of this.channels.values()) ch.stop();
+    this.spare?.proc.kill();
+    this.spare = null;
+  }
+
+  private spawnVoice(): VoiceWorker {
+    const { deps } = this.host;
+    // przeglądarka sama wycisza szum i wyrównuje głośność (getUserMedia) — drugi filtr niepotrzebny
+    const proc = this.host.spawnFn(deps.python, ['-I', '-c', WORKER, deps.modelDir, deps.libDir, String(WAKE_CONF[this.settings().sensitivity]), '0']);
+    const w: VoiceWorker = { proc, lines: createInterface({ input: proc.stdout! }), ready: false, stderr: '' };
+    w.lines.once('line', () => (w.ready = true)); // pierwsza linia to zawsze {"ready"}
+    proc.stderr?.on('data', (d: Buffer) => (w.stderr = (w.stderr + d.toString()).slice(-500)));
+    proc.stdin?.on('error', () => undefined);
+    const gone = () => {
+      if (this.spare === w) this.spare = null;
+    };
+    proc.on('error', gone);
+    proc.on('close', gone);
+    return w;
+  }
+
+  /** Uzupełnia zapas; nieudany start ponowi się przy następnym sprawdzeniu (co 15 s). */
+  private keepSpare(): void {
+    if (!this.deps.keepWarm || !this.tick || this.spare || !this.deps.sttAvailable() || !existsSync(this.deps.modelDir)) return;
+    this.spare = this.spawnVoice();
   }
 
   /** Co 15 s: które kamery mają słuchać (włączone i w harmonogramie), zawieszenia, słownik. */
   check(): void {
+    this.keepSpare();
     const s = this.settings();
     const ids = s.enabled ? s.camera_ids : [];
     for (const [id, ch] of this.channels) {
@@ -786,7 +868,7 @@ export class CameraListener {
   private queue(source: string, name: string, text: string, free: string, tv: boolean, done?: (r: BrowserResult) => void, access: AccountAccess | null = null): void {
     const reminder = /przypomn/.test(free);
     const heard = stripWake((reminder ? free : '') || text || free);
-    if (!heard) return done?.({ heard: '', reply: 'Nie dosłyszałem polecenia po „hej dom”.', ok: false });
+    if (!heard) return done?.({ heard: '', reply: 'Nie dosłyszałem polecenia.', ok: false });
     const now = this.now();
     this.recent = this.recent.filter((r) => now - r.at < DUPLICATE_MS);
     if (this.recent.some((r) => r.camera !== source && samePhrase(r.heard, heard))) {
@@ -808,8 +890,11 @@ export class CameraListener {
     if (!deps.sttAvailable() || !existsSync(deps.modelDir)) throw new Error('Brak rozpoznawania mowy na serwerze (Vosk).');
     if (this.browsers.size >= MAX_BROWSER_LISTENERS) throw new Error(`Naraz może słuchać najwyżej ${MAX_BROWSER_LISTENERS} przeglądarek lub telefonów.`);
     const id = `browser:${++this.browserSeq}`;
-    // przeglądarka sama wycisza szum i wyrównuje głośność (getUserMedia) — drugi filtr niepotrzebny
-    const worker = this.host.spawnFn(deps.python, ['-I', '-c', WORKER, deps.modelDir, deps.libDir, String(WAKE_CONF[this.settings().sensitivity]), '0']);
+    // zapas tylko dla „naciśnij i mów”: tam liczy się każda chwila, a czułość „hej dom” nie ma znaczenia
+    const warm = opts?.command ? this.spare : null;
+    if (warm) this.spare = null;
+    const vw = warm ?? this.spawnVoice();
+    const worker = vw.proc;
     let open = true;
     let ready = false;
     let lastGrammar = '';
@@ -819,6 +904,7 @@ export class CameraListener {
       open = false;
       this.browsers.delete(id);
       worker.kill();
+      if (opts?.command) this.keepSpare();
     };
     const pushGrammar = async () => {
       grammarAt = this.now();
@@ -828,18 +914,22 @@ export class CameraListener {
       worker.stdin.write(g.frame);
     };
     this.browsers.add(id);
-    let werr = '';
-    worker.stderr?.on('data', (d: Buffer) => (werr = (werr + d.toString()).slice(-500)));
-    worker.stdin?.on('error', () => undefined);
     worker.on('error', (e) => {
       if (open) on.error(`Nie mogę uruchomić rozpoznawania mowy: ${e.message}`);
       close();
     });
     worker.on('close', (code) => {
-      if (open) on.error(`Rozpoznawanie mowy zakończyło się (kod ${code}). ${werr.trim().split('\n').pop() ?? ''}`.trim());
+      if (open) on.error(`Rozpoznawanie mowy zakończyło się (kod ${code}). ${vw.stderr.trim().split('\n').pop() ?? ''}`.trim());
       close();
     });
-    createInterface({ input: worker.stdout! }).on('line', (line) => {
+    const onReady = () =>
+      void pushGrammar().then(() => {
+        // „naciśnij i mów": po załadowaniu słownika wchodzimy od razu w polecenie, bez „hej dom"
+        if (open && opts?.command && worker.stdin?.writable) worker.stdin.write(frame('C', Buffer.alloc(0)));
+        ready = true;
+        if (open) on.ready();
+      });
+    vw.lines.on('line', (line) => {
       let msg: { ready?: boolean; wake?: boolean; command?: string; free?: string };
       try {
         msg = JSON.parse(line);
@@ -847,20 +937,15 @@ export class CameraListener {
         return;
       }
       if (!open) return;
-      if (msg.ready) {
-        void pushGrammar().then(() => {
-          // „naciśnij i mów": po załadowaniu słownika wchodzimy od razu w polecenie, bez „hej dom"
-          if (open && opts?.command && worker.stdin?.writable) worker.stdin.write(frame('C', Buffer.alloc(0)));
-          ready = true;
-          if (open) on.ready();
-        });
-      } else if (msg.wake) {
+      if (msg.ready) onReady();
+      else if (msg.wake) {
         this.lastWake = this.now();
         on.wake();
       } else if (typeof msg.command === 'string') {
         this.queue(id, name, msg.command, msg.free ?? '', false, (r) => open && on.result(r), access);
       }
     });
+    if (vw.ready) onReady();
     return {
       push: (pcm) => {
         if (!open || !ready || !worker.stdin?.writable || !pcm.length) return;

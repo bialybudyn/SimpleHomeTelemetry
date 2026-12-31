@@ -32,7 +32,7 @@ class FakeProc extends EventEmitter {
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-function setup(over: Partial<CameraListenSettings> = {}, active = true) {
+function setup(over: Partial<CameraListenSettings> = {}, active = true, extra: { keepWarm?: boolean } = {}) {
   let settings: CameraListenSettings = { ...DEFAULT_CAMERA_LISTEN, enabled: true, camera_ids: ['c1'], reply_tv: true, ...over };
   const procs: { cmd: string; args: string[]; p: FakeProc }[] = [];
   const clock = { t: 1_000_000 };
@@ -55,6 +55,7 @@ function setup(over: Partial<CameraListenSettings> = {}, active = true) {
     python: 'python3',
     libDir: '/x',
     modelDir: '/',
+    ...extra,
     spawn: (cmd, args) => {
       const p = new FakeProc();
       procs.push({ cmd, args, p });
@@ -368,7 +369,7 @@ describe('nasłuch „hej dom” w kamerze', () => {
     expect(script).not.toMatch(/"(tej|jej)"/);
     expect(script).toContain('def verb_fix');
     // po wybudzeniu polecenie zawsze dokańcza rozpoznawanie ogólne z tolerancją pauzy
-    expect(script).toContain('PAUSE_OK');
+    expect(script).toContain('PAUSE_LONG');
     expect(script).not.toContain('finish(utt)');
     procs[0].p.stdout.write('{"ready": true}\n');
     procs[1].p.stdout.write('{"ready": true}\n');
@@ -433,6 +434,31 @@ describe('„hej dom” z mikrofonu przeglądarki', () => {
     expect(say).not.toHaveBeenCalled();
     s.close();
     expect(w.killed).toBe(true);
+  });
+
+  it('„naciśnij i mów” bierze załadowany zapas i słucha od razu; „hej dom” go nie rusza', async () => {
+    const { l, procs } = setup({ enabled: false }, true, { keepWarm: true });
+    l.start();
+    expect(procs).toHaveLength(1);
+    procs[0].p.stdout.write('{"ready": true}\n');
+    await flush();
+    const wake = l.openBrowser('Komputer', null, events().on);
+    expect(procs).toHaveLength(2);
+    const ev = events();
+    const s = l.openBrowser('Telefon', null, ev.on, { command: true });
+    expect(procs).toHaveLength(2);
+    await flush();
+    await flush();
+    expect(ev.log).toEqual(['ready']);
+    const sent = Buffer.concat(procs[0].p.written);
+    expect(sent.subarray(0, 1).toString()).toBe('G');
+    expect(sent.subarray(5 + sent.readUInt32LE(1)).subarray(0, 1).toString()).toBe('C');
+    s.close();
+    expect(procs[0].p.killed).toBe(true);
+    expect(procs).toHaveLength(3); // nowy zapas na następne naciśnięcie
+    wake.close();
+    l.stop();
+    expect(procs[2].p.killed).toBe(true);
   });
 
   it('to samo zdanie z kamery i z przeglądarki wykonuje się raz; limit urządzeń', async () => {
