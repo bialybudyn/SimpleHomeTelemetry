@@ -42,6 +42,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { DashboardEditor, type LayoutList, type LayoutMove, type LayoutRow } from './components/dashboard-editor/dashboard-editor';
 import { DashboardLayout } from './services/dashboard-layout';
 import { DASHBOARD_SECTIONS, type DashboardSectionId } from './models/dashboard.models';
+import { batteryAdvice } from './utils/battery';
 import { applyOrder, moveWithin } from './utils/order';
 import { AlarmPhotos } from './components/arm-toggle/alarm-photos';
 import { AlarmOverlay } from './components/arm-toggle/alarm-overlay';
@@ -490,6 +491,8 @@ export class App {
     if (ieee === this.minTempSensorIeee()) return 'min';
     return null;
   }
+
+  readonly batteryAdvice = batteryAdvice;
 
   // Sprawdzanie czy urządzenie jest urządzeniem Wi-Fi (nie Zigbee)
   isWifiDevice(d: Device): boolean {

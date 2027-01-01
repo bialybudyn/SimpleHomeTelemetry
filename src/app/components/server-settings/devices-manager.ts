@@ -457,6 +457,8 @@ type SortDirection = 'asc' | 'desc';
                           <span class="text-[10px] block" [class.text-cyan-400]="dev.has_sonoff_key" [class.text-amber-500]="!dev.has_sonoff_key">
                             Sonoff: {{ dev.sonoff_device_id }} · {{ dev.has_sonoff_key ? 'klucz zapisany' : 'brak devicekey' }}
                           </span>
+                        } @else if (dev.driver === 'tv') {
+                          <span class="text-[10px] text-slate-500 block">Telewizor</span>
                         } @else if (dev.has_local_key) {
                           <span class="text-[10px] text-emerald-400 block">Local Key zapisany</span>
                         } @else {

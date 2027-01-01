@@ -139,7 +139,7 @@ const SELECTION_KEY = 'analytics.selectedSensors';
 
         <!-- Lista chipów / kafelków czujników do zaznaczania -->
         <div class="flex flex-wrap gap-2 pt-2 border-t border-slate-800/80">
-          @for (dev of telemetry.devices(); track dev.ieee_address) {
+          @for (dev of sensors(); track dev.ieee_address) {
             @let isSelected = selectedIeees().includes(dev.ieee_address);
             @let devCat = getDeviceCategory(dev);
             @let isBin = isBinaryCategory(devCat);
@@ -461,7 +461,7 @@ export class AnalyticsView {
       try {
         const saved = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? '[]') as unknown;
         if (Array.isArray(saved)) {
-          const known = new Set(devs.map((d) => d.ieee_address));
+          const known = new Set(this.sensors().map((d) => d.ieee_address));
           untracked(() => this.selectedIeees.set(saved.filter((x): x is string => typeof x === 'string' && known.has(x))));
         }
       } catch { /* pusty wybór */ }
@@ -503,6 +503,14 @@ export class AnalyticsView {
     if (cat === 'climate') return 'thermostat_auto';
     return 'thermostat';
   }
+
+  /** Czujniki do wyboru: zdarzenia albo temperatura/wilgotność. Światła, gniazdka, telewizory i odkurzacz nie mają tu czego pokazać. */
+  readonly sensors = computed<Device[]>(() =>
+    this.telemetry.devices().filter((d) => {
+      const cat = this.getDeviceCategory(d);
+      return this.isBinaryCategory(cat) || cat === 'climate' || d.last_temperature != null || d.last_humidity != null;
+    }),
+  );
 
   readonly selectedDevices = computed<Device[]>(() => {
     const all = this.telemetry.devices();
@@ -662,7 +670,7 @@ export class AnalyticsView {
   }
 
   selectAllSensors(): void {
-    this.selectedIeees.set(this.telemetry.devices().map((d) => d.ieee_address));
+    this.selectedIeees.set(this.sensors().map((d) => d.ieee_address));
   }
 
   selectOnlyBinarySensors(): void {
@@ -673,7 +681,7 @@ export class AnalyticsView {
   }
 
   selectOnlyEnvSensors(): void {
-    const envs = this.telemetry.devices()
+    const envs = this.sensors()
       .filter((d) => !this.isBinaryCategory(this.getDeviceCategory(d)))
       .map((d) => d.ieee_address);
     this.selectedIeees.set(envs);

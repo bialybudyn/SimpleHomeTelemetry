@@ -341,7 +341,7 @@ import { VACUUM_ACTIVITY_LABELS, vacuumActivity } from '../../models/vacuum.mode
 
                 <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800/80">
                   <div class="text-slate-400 mb-1 flex items-center justify-between">
-                    <span>Bateria czujnika</span>
+                    <span>Bateria</span>
                     <mat-icon class="text-emerald-400 !w-3.5 !h-3.5 text-xs">battery_charging_full</mat-icon>
                   </div>
                   <div class="text-xl font-bold font-mono text-emerald-400 tabular-nums">
@@ -511,6 +511,13 @@ import { VACUUM_ACTIVITY_LABELS, vacuumActivity } from '../../models/vacuum.mode
                     </div>
                     <div class="text-xl font-bold font-mono text-slate-200 tabular-nums">{{ device()?.battery ?? '—' }}%</div>
                     <div class="text-[11px] text-slate-500 mt-1">Ostatni odczyt</div>
+                  } @else if (device()?.protocol === 'wifi') {
+                    <div class="text-slate-400 mb-1 flex items-center justify-between">
+                      <span>Połączenie</span>
+                      <mat-icon class="text-slate-400 !w-3.5 !h-3.5 text-xs">wifi</mat-icon>
+                    </div>
+                    <div class="text-xl font-bold font-mono text-slate-200">Wi-Fi</div>
+                    <div class="text-[11px] text-slate-500 font-mono mt-1">{{ device()?.ip_address || 'brak adresu IP' }}</div>
                   } @else {
                     <div class="text-slate-400 mb-1 flex items-center justify-between">
                       <span>Sygnał (LQI)</span>
@@ -593,7 +600,7 @@ import { VACUUM_ACTIVITY_LABELS, vacuumActivity } from '../../models/vacuum.mode
 
                 <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800/80">
                   <div class="text-slate-400 mb-1 flex items-center justify-between">
-                    <span>Bateria czujnika</span>
+                    <span>Bateria</span>
                     <mat-icon class="text-emerald-400 !w-3.5 !h-3.5 text-xs">battery_charging_full</mat-icon>
                   </div>
                   <div class="text-xl font-bold font-mono text-emerald-400 tabular-nums">

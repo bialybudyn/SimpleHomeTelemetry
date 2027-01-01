@@ -63,12 +63,12 @@ import { HelpIcon } from '../help-icon/help-icon';
           </div>
 
           <div class="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800/80">
-            <span class="text-slate-500 text-[10px] block">Sensory Zigbee 3.0</span>
+            <span class="text-slate-500 text-[10px] block">Urządzenia Zigbee</span>
             <span class="text-cyan-400 font-bold text-sm">{{ zigbeeDevicesCount() }}</span>
           </div>
 
           <div class="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800/80">
-            <span class="text-slate-500 text-[10px] block">Gniazdka & Wi-Fi</span>
+            <span class="text-slate-500 text-[10px] block">Urządzenia Wi-Fi</span>
             <span class="text-indigo-400 font-bold text-sm">{{ wifiDevicesCount() }}</span>
           </div>
 
@@ -362,11 +362,11 @@ import { HelpIcon } from '../help-icon/help-icon';
                 <span class="text-white font-bold">{{ report.restored_counts.devices }}</span>
               </div>
               <div class="p-2 rounded-lg bg-slate-950/60">
-                <span class="text-slate-400 text-[10px] block">Sensory Zigbee:</span>
+                <span class="text-slate-400 text-[10px] block">Urządzenia Zigbee:</span>
                 <span class="text-cyan-300 font-bold">{{ report.restored_counts.zigbee }}</span>
               </div>
               <div class="p-2 rounded-lg bg-slate-950/60">
-                <span class="text-slate-400 text-[10px] block">Gniazdka Wi-Fi:</span>
+                <span class="text-slate-400 text-[10px] block">Urządzenia Wi-Fi:</span>
                 <span class="text-indigo-300 font-bold">{{ report.restored_counts.wifi }}</span>
               </div>
               <div class="p-2 rounded-lg bg-slate-950/60">

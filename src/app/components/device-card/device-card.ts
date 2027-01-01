@@ -143,7 +143,7 @@ import {
                   <span>Sonoff: Brak IP (Konfiguruj)</span>
                 </button>
               }
-            } @else if (isTuyaDevice() || category() === 'fan' || category() === 'smoke') {
+            } @else if (isTuyaDevice()) {
               @if (device().has_local_key) {
                 <button
                   (click)="openDeviceConfig($event, 'tuya')"
@@ -1869,7 +1869,7 @@ import {
 
         <div
           class="flex items-center gap-1"
-          [title]="device().linkquality !== undefined && device().linkquality !== null ? 'Jakość połączenia radiowego Zigbee: ' + device().linkquality + ' LQI' : 'Brak danych LQI'"
+          [title]="device().linkquality !== undefined && device().linkquality !== null ? 'Jakość połączenia radiowego Zigbee: ' + device().linkquality + ' LQI' : isWifiDevice() ? '' : 'Brak danych LQI'"
         >
           @if (device().linkquality !== undefined && device().linkquality !== null) {
             <mat-icon class="text-xs !w-3.5 !h-3.5" [class]="lqiColorClass()">
@@ -1878,7 +1878,7 @@ import {
             <span class="font-mono text-[10px] text-slate-400">
               {{ device().linkquality }} LQI
             </span>
-          } @else {
+          } @else if (!isWifiDevice()) {
             <span class="font-mono text-[10px] text-slate-500 italic">brak danych</span>
           }
         </div>

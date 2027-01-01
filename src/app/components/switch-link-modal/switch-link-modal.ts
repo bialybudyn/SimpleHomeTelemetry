@@ -98,7 +98,7 @@ export function defaultRules(dev: Device | undefined): SwitchLinkRule[] {
             </div>
           }
 
-          @if (draft().id) {
+          @if (draft().id && (canBind() || draft().zigbeeBound)) {
             <div class="p-3 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
               <div class="flex items-center gap-2 text-xs font-bold" [class]="draft().zigbeeBound ? 'text-emerald-300' : 'text-slate-300'">
                 <mat-icon class="text-sm !w-4 !h-4">hub</mat-icon>
@@ -158,6 +158,12 @@ export class SwitchLinkModal {
   readonly sources = computed(() => this.devices().filter((d) => this.isButton(d) || d.category === 'switch' || d.category === 'plug'));
   readonly targets = computed(() => this.devices().filter((d) => (d.category === 'switch' || d.category === 'plug') && d.ieee_address !== this.draft().sourceId));
   readonly source = computed(() => this.devices().find((d) => d.ieee_address === this.draft().sourceId));
+  /** Połączenie bezpośrednie działa tylko między urządzeniami Zigbee (z Wi-Fi się nie da). */
+  readonly canBind = computed(() => {
+    const zigbee = (id: string) => this.devices().find((d) => d.ieee_address === id)?.driver === 'zigbee2mqtt';
+    const { sourceId, targetIds } = this.draft();
+    return zigbee(sourceId) && targetIds.length > 0 && targetIds.every(zigbee);
+  });
   readonly buttonActions = computed(() => actionValues(this.source()));
   readonly stateMode = computed(() => this.draft().rules.find((r) => r.trigger.kind === 'state')?.mode ?? 'mirror');
 

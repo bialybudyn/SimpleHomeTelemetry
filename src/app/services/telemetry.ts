@@ -22,6 +22,7 @@ import {
   MotionSnapshotInfo,
 } from '../models/telemetry.models';
 import { format24hTime } from '../utils/date-format';
+import { batteryNeedsAttention } from '../utils/battery';
 
 export interface EwelinkSettings {
   app_id?: string;
@@ -268,7 +269,7 @@ export class Telemetry {
   readonly lastImportResult = signal<BackupImportResponse | null>(null);
 
   readonly lowBatteryDevices = computed(() =>
-    this.devices().filter((d) => d.battery !== undefined && d.battery !== null && d.battery <= this.batteryMinLimit()),
+    this.devices().filter((d) => batteryNeedsAttention(d, this.batteryMinLimit())),
   );
 
   /**
@@ -278,7 +279,7 @@ export class Telemetry {
   readonly alertCount = computed(() => {
     const minB = this.batteryMinLimit();
     return this.devices().filter((d) => {
-      const lowBattery = d.battery !== undefined && d.battery !== null && d.battery <= minB;
+      const lowBattery = batteryNeedsAttention(d, minB);
       const t = d.last_temperature;
       const tempAlarm =
         Boolean(d.temp_alarm_enabled) &&

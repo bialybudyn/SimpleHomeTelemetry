@@ -151,7 +151,7 @@
       <mat-icon class="text-rose-400 text-xl animate-pulse">battery_alert</mat-icon>
       <div>
         <div class="text-xs font-bold text-white flex items-center gap-2">
-          <span>Ostrzeżenie: Niski poziom baterii (&lt; 15%)</span>
+          <span>Słaba bateria</span>
           <span class="px-2 py-0.5 rounded-md bg-rose-900 border border-rose-700 text-rose-200 text-[10px] font-mono font-bold">
             {{ toast.battery }}%
           </span>
@@ -361,7 +361,7 @@
       }
     }
 
-    <!-- Ostrzeżenie o baterii < 15% w głównym pulpicie -->
+    <!-- Słabe baterie (próg 15%): każde urządzenie z podpowiedzią, co zrobić -->
     @if (telemetry.lowBatteryDevices().length > 0) {
       <div class="mb-6 p-4 rounded-2xl bg-rose-950/70 border border-rose-800 text-rose-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg shadow-rose-950/30">
         <div class="flex items-center gap-3">
@@ -370,21 +370,18 @@
           </div>
           <div>
             <h4 class="text-sm font-bold text-white">
-              Wykryto niski stan baterii (&lt; 15%) w czujnikach Zigbee
+              Słaba bateria
             </h4>
             <div class="flex flex-wrap gap-2 mt-1.5">
               @for (dev of telemetry.lowBatteryDevices(); track dev.ieee_address) {
                 <span class="text-xs px-2.5 py-1 rounded-lg bg-rose-900/90 border border-rose-700 font-mono text-rose-200 flex items-center gap-1.5">
                   <mat-icon class="text-xs !w-3.5 !h-3.5 text-rose-400">battery_alert</mat-icon>
-                  <strong>{{ dev.friendly_name || dev.ieee_address }}</strong>: {{ dev.battery }}%
+                  <strong>{{ dev.friendly_name || dev.ieee_address }}</strong>: {{ dev.battery }}% · {{ batteryAdvice(dev) }}
                 </span>
               }
             </div>
           </div>
         </div>
-        <span class="text-xs font-mono text-rose-300 shrink-0 self-end sm:self-center">
-          Wymagana wymiana baterii
-        </span>
       </div>
     }
 
