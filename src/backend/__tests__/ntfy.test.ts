@@ -53,6 +53,7 @@ describe('kategorie powiadomień (główne wyłączniki)', () => {
     expect(categoryOf('storm')).toBe('weather');
     expect(categoryOf('voice_reminder')).toBe('voice');
     expect(categoryOf('heating')).toBe('heating');
+    expect(categoryOf('vacuum_stranded')).toBe('vacuum');
     expect(categoryOf('cokolwiek')).toBe('system');
   });
 

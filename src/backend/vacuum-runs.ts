@@ -1,10 +1,16 @@
 import type { Db } from './db';
 import { DEFAULT_VACUUM_DP_MAP } from './drivers/tuya-vacuum';
 import type { Device } from '../app/models/telemetry.models';
-import { vacuumActivity, type VacuumRun } from '../app/models/vacuum.models';
+import { vacuumActivity, vacuumFaultText, type VacuumRun } from '../app/models/vacuum.models';
 
-/** Robot stoi bez powrotu do bazy dłużej niż tyle — uznajemy sprzątanie za przerwane. */
+/** Robot stoi poza bazą dłużej niż tyle — uznajemy sprzątanie za przerwane. */
 const STOPPED_MS = 30 * 60_000;
+/** Tyle najdłużej może wracać do bazy (E30 szuka jej 30 min i dopiero wtedy staje). */
+const RETURN_MS = 45 * 60_000;
+/** Po tylu minutach stania poza bazą idzie powiadomienie (krótka pauza go nie wywołuje). */
+const STRANDED_MS = 5 * 60_000;
+/** W trakcie sprzątania robot odzywa się co kilkanaście sekund; taka cisza znaczy, że padł. */
+const SILENT_MS = 20 * 60_000;
 const TICK_MS = 60_000;
 /** Limit nagrania surowych danych jednego sprzątania. */
 const MAX_RAW = 20_000;
@@ -21,6 +27,11 @@ interface Active {
   started: number;
   /** Kiedy skończył sprzątać (ruszył do bazy albo stanął); null = wciąż sprząta. */
   cleaningEnd: number | null;
+  /** Od kiedy stoi poza bazą; null = sprząta albo wraca. */
+  standingSince: number | null;
+  lastMessage: number;
+  /** Powiadomienie o tym postoju już poszło. */
+  notified: boolean;
   minutes: number | null;
   area: number | null;
   battery: number | null;
@@ -37,6 +48,8 @@ interface Active {
 export class VacuumRuns {
   private readonly active = new Map<string, Active>();
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** Robot stanął poza bazą (raz na postój). */
+  onStranded?: (device: string, message: string) => void;
 
   constructor(
     private readonly db: Db,
@@ -52,7 +65,7 @@ export class VacuumRuns {
       } catch {
         // uszkodzone nagranie nie blokuje historii
       }
-      this.active.set(r.device, { id: r.id, started: r.started, cleaningEnd: null, minutes: r.minutes, area: r.area, battery: r.battery_end, fault: r.fault, raw, rawDirty: false });
+      this.active.set(r.device, { id: r.id, started: r.started, cleaningEnd: null, standingSince: null, lastMessage: this.now(), notified: false, minutes: r.minutes, area: r.area, battery: r.battery_end, fault: r.fault, raw, rawDirty: false });
     }
   }
 
@@ -80,9 +93,10 @@ export class VacuumRuns {
       const res = this.db.sql
         .prepare('INSERT INTO vacuum_runs (device, started, battery_start, fault) VALUES (?, ?, ?, 0)')
         .run(id, t, dev.battery ?? null);
-      run = { id: Number(res.lastInsertRowid), started: t, cleaningEnd: null, minutes: null, area: null, battery: dev.battery ?? null, fault: 0, raw: [], rawDirty: false };
+      run = { id: Number(res.lastInsertRowid), started: t, cleaningEnd: null, standingSince: null, lastMessage: t, notified: false, minutes: null, area: null, battery: dev.battery ?? null, fault: 0, raw: [], rawDirty: false };
       this.active.set(id, run);
     }
+    run.lastMessage = t;
     if (run.raw.length < MAX_RAW) {
       run.raw.push([Math.round((t - run.started) / 100) / 10, payload]);
       run.rawDirty = true;
@@ -94,6 +108,8 @@ export class VacuumRuns {
 
     if (activity === 'cleaning') {
       run.cleaningEnd = null;
+      run.standingSince = null;
+      run.notified = false;
       // Licznik minut robota; na początku bywa w nim jeszcze czas z poprzedniego razu
       if (dev.vacuum_time && dev.vacuum_time <= (t - run.started) / 60_000 + 2) run.minutes = dev.vacuum_time;
       if (freshArea) run.area = freshArea;
@@ -101,14 +117,29 @@ export class VacuumRuns {
     }
     run.cleaningEnd ??= t;
     if (activity === 'charging' || activity === 'charged') this.close(id, run, 'done');
+    else if (activity === 'returning') run.standingSince = null;
+    else run.standingSince ??= t;
   }
 
   private tick(): void {
     const t = this.now();
     for (const [device, run] of this.active) {
-      if (run.cleaningEnd !== null && t - run.cleaningEnd > STOPPED_MS) this.close(device, run, run.fault ? 'fault' : 'stopped');
+      const standing = run.standingSince !== null ? t - run.standingSince : 0;
+      const lost = run.cleaningEnd !== null && run.standingSince === null && t - run.cleaningEnd > RETURN_MS;
+      if (standing >= STRANDED_MS || lost) this.notifyStranded(device, run, 'Odstaw go do bazy.');
+      else if (run.cleaningEnd === null && t - run.lastMessage >= SILENT_MS) this.notifyStranded(device, run, 'Zamilkł w trakcie sprzątania.');
+      if (standing > STOPPED_MS || lost) this.close(device, run, run.fault ? 'fault' : 'stopped');
       else this.flush(run);
     }
+  }
+
+  private notifyStranded(device: string, run: Active, text: string): void {
+    if (run.notified) return;
+    run.notified = true;
+    const parts = [text];
+    if (run.battery != null) parts.push(`Bateria: ${run.battery}%.`);
+    if (run.fault) parts.push(`Sprawdź: ${vacuumFaultText(run.fault)}.`);
+    this.onStranded?.(device, parts.join(' '));
   }
 
   private flush(run: Active): void {

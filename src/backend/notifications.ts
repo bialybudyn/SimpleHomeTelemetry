@@ -63,8 +63,8 @@ const DEFAULT_CONFIG: NotificationConfig = {
 };
 
 /** Kategorie powiadomień dla głównych wyłączników (ekran „Które powiadomienia wysyłać"). */
-export type NotifyCategory = 'alarm' | 'camera' | 'battery' | 'uptime' | 'system' | 'inverter' | 'heating' | 'weather' | 'arm' | 'automation' | 'voice' | 'calendar';
-export const NOTIFY_CATEGORIES: NotifyCategory[] = ['alarm', 'camera', 'battery', 'uptime', 'system', 'inverter', 'heating', 'weather', 'arm', 'automation', 'voice', 'calendar'];
+export type NotifyCategory = 'alarm' | 'camera' | 'battery' | 'uptime' | 'system' | 'inverter' | 'heating' | 'weather' | 'arm' | 'automation' | 'voice' | 'calendar' | 'vacuum';
+export const NOTIFY_CATEGORIES: NotifyCategory[] = ['alarm', 'camera', 'battery', 'uptime', 'system', 'inverter', 'heating', 'weather', 'arm', 'automation', 'voice', 'calendar', 'vacuum'];
 
 /** Typ powiadomienia (np. z notifier.system) → kategoria wyłącznika. */
 export function categoryOf(type: string): NotifyCategory {
@@ -75,6 +75,7 @@ export function categoryOf(type: string): NotifyCategory {
   if (type === 'uptime') return 'uptime';
   if (type === 'voice_reminder') return 'voice';
   if (type === 'calendar') return 'calendar';
+  if (type.startsWith('vacuum')) return 'vacuum';
   if (type === 'storm' || type === 'weather_warning') return 'weather';
   if (type.startsWith('inverter')) return 'inverter';
   if (type.startsWith('bridge') || type.startsWith('devices')) return 'system';

@@ -156,6 +156,10 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   tuya.onConnectTrouble = () => tuyaCloud.onDeviceTrouble();
   const vacuumRuns = new VacuumRuns(db);
   tuya.onMessage = (dev, payload) => vacuumRuns.onMessage(dev, payload);
+  vacuumRuns.onStranded = (id, message) => {
+    const dev = registry.get(id);
+    if (dev && !dev.is_deleted) notifier.system('vacuum_stranded', 'warning', `${dev.friendly_name} stoi poza bazą`, message);
+  };
   const tv = new TvDriver(registry);
   registry.registerDriver(z2m);
   registry.registerDriver(sonoff);

@@ -440,6 +440,7 @@ export class NotificationsConfig implements OnInit {
     { key: 'alarm', label: 'Alarmy (włamanie, czujniki ruchu/otwarcia, dym, woda)' },
     { key: 'camera', label: 'Kamery — zdjęcia z ruchu/otwarcia' },
     { key: 'battery', label: 'Niski poziom baterii' },
+    { key: 'vacuum', label: 'Odkurzacz poza bazą' },
     { key: 'uptime', label: 'Dostępność usług (monitory)' },
     { key: 'system', label: 'Urządzenia / Zigbee offline' },
     { key: 'inverter', label: 'Falownik' },

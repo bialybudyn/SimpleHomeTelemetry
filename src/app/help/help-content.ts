@@ -62,7 +62,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     title: 'Powiadomienia',
     icon: 'notifications',
     body: [
-      'W Ustawieniach → Powiadomienia włączasz lub wyłączasz każdy rodzaj osobno (alarm, kamery, bateria, dostępność, falownik, piec, pogoda). Główny wyłącznik rodzaju działa na kanały zewnętrzne; zdarzenie i tak trafia na listę powiadomień w panelu.',
+      'W Ustawieniach → Powiadomienia włączasz lub wyłączasz każdy rodzaj osobno (alarm, kamery, bateria, odkurzacz, dostępność, falownik, piec, pogoda). Główny wyłącznik rodzaju działa na kanały zewnętrzne; zdarzenie i tak trafia na listę powiadomień w panelu.',
       'Kanały: powiadomienia push w aplikacji przez ntfy (działają też przy zamkniętej apce), a także e-mail (SMTP) i Telegram, jeśli je skonfigurujesz. Alarmy pokazują się głośno i na pełnym ekranie; na telefonie wymagają zainstalowania panelu jako aplikacji i zgody na powiadomienia.',
       'Po podaniu adresu panelu powiadomienie dostaje przycisk „Otwórz panel" (przy alarmie od razu na kamery). Token akcji z „Konta → Tokeny API" dokłada przycisk „Wycisz alarm"; PIN-u nigdy nie wysyłamy w powiadomieniu.',
       'Zdjęcia ze zdarzenia czujnika z przypisaną kamerą mogą iść od razu jako push (z miniaturą) i na Telegram. Przy uzbrojonym domu przychodzą jako zdjęcia alarmowe, więc się nie dublują.',
