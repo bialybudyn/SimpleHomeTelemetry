@@ -9,6 +9,7 @@ import type {
   InverterLive,
   InverterSettings,
   InverterStatus,
+  TouSlot,
 } from '../../app/models/inverter.models';
 import {
   INFO_BLOCK,
@@ -22,6 +23,7 @@ import {
   toRegisters,
   type Registers,
 } from './deye';
+import { clockOffsetMin, isHalfApplied, season, seasonalTou } from './season';
 import { withSolarman, type SolarmanConnection, type SolarmanTarget } from './solarman';
 import { InverterStore } from './store';
 
@@ -33,6 +35,7 @@ const DEFAULT_CONFIG: InverterConfig = {
   slave: 1,
   poll_seconds: 30,
   control_enabled: false,
+  season_tou: false,
 };
 
 /** Po tylu nieudanych odczytach z rzędu szukamy loggera w sieci (DHCP mógł dać mu nowy adres). */
@@ -41,6 +44,10 @@ const FAILS_BEFORE_DISCOVERY = 2;
 const DISCOVERY_INTERVAL_MS = 5 * 60_000;
 /** Powiadomienie, gdy falownik nie odpowiada dłużej niż tyle. */
 const OFFLINE_ALERT_MS = 15 * 60_000;
+/** Nieudaną zmianę godzin na letnie/zimowe ponawiamy co tyle. */
+const SEASON_RETRY_MS = 3600_000;
+/** Powyżej tylu minut różnicy zegara harmonogram mija się ze strefami taryfy (np. po zmianie czasu). */
+const CLOCK_ALERT_MIN = 15;
 const AUDIT_DEVICE = { ieee_address: 'inverter', friendly_name: 'Falownik' };
 
 export interface InverterServiceOptions {
@@ -64,6 +71,11 @@ export class InverterService {
   private offlineSince: number | null = null;
   private offlineAlerted = false;
   private faultAlerted = false;
+  private seasonRetryAt = 0;
+  private seasonAlerted = false;
+  /** Zmiana godzin, która się nie powiodła — do dokończenia, jeśli falownik przyjął tylko część. */
+  private seasonPending: { from: TouSlot[]; to: TouSlot[] } | null = null;
+  private clockAlerted = false;
 
   live: InverterLive | null = null;
   settings: InverterSettings | null = null;
@@ -115,6 +127,13 @@ export class InverterService {
     if (typeof patch.control_enabled === 'boolean' && patch.control_enabled !== cur.control_enabled) {
       next.control_enabled = patch.control_enabled;
       this.registry.audit('control', AUDIT_DEVICE, patch.control_enabled ? 'Włączono sterowanie falownikiem z panelu.' : 'Wyłączono sterowanie falownikiem z panelu.');
+    }
+    if (typeof patch.season_tou === 'boolean' && patch.season_tou !== cur.season_tou) {
+      next.season_tou = patch.season_tou;
+      this.seasonPending = null;
+      this.seasonRetryAt = 0;
+      this.seasonAlerted = false;
+      this.registry.audit('control', AUDIT_DEVICE, `${patch.season_tou ? 'Włączono' : 'Wyłączono'} automatyczną zmianę godzin ładowania na letnie i zimowe.`);
     }
     this.db.setSetting('inverter', next);
     if (next.host !== cur.host || next.logger_serial !== cur.logger_serial) {
@@ -180,6 +199,7 @@ export class InverterService {
       this.status.last_error = null;
       this.onRecovered();
       if (this.live) this.checkFault(this.live);
+      await this.checkSeason(now);
     } catch (err) {
       this.fails++;
       this.status.connected = false;
@@ -315,6 +335,45 @@ export class InverterService {
     } else if (!fault && this.faultAlerted) {
       this.faultAlerted = false;
       this.notifier.system('inverter_recovered', 'info', 'Falownik: praca wróciła do normy', `Falownik znów pracuje normalnie (${live.status_label}).`);
+    }
+  }
+
+  /** Godziny popołudniowego ładowania wg pory roku. Błąd zapisu nie jest awarią odczytu: powiadamiamy raz i ponawiamy. */
+  private async checkSeason(now: number): Promise<void> {
+    const cfg = this.getConfig();
+    if (!cfg.season_tou || !cfg.control_enabled || !this.settings?.tou_enabled) return;
+    this.checkClock(now);
+    const from = this.settings.tou;
+    const p = this.seasonPending;
+    const tou = seasonalTou(from, new Date(now)) ?? (p && isHalfApplied(from, p.from, p.to) ? p.to : null);
+    if (!tou || now < this.seasonRetryAt) return;
+    const name = season(new Date(now)) === 'summer' ? 'letnie' : 'zimowe';
+    try {
+      await this.applySettings({ tou });
+      this.seasonPending = null;
+      this.seasonAlerted = false;
+      this.notifier.system('inverter_season', 'info', `Falownik: godziny ${name}`, `Popołudniowe ładowanie baterii przestawione na godziny ${name} taryfy G12.`);
+    } catch (err) {
+      this.seasonPending ??= { from, to: tou };
+      this.seasonRetryAt = now + SEASON_RETRY_MS;
+      if (this.seasonAlerted) return;
+      this.seasonAlerted = true;
+      this.notifier.system('inverter_season', 'warning', 'Falownik: nie zmieniono godzin',
+        `Nie udało się ustawić godzin ${name} ładowania baterii: ${err instanceof Error ? err.message : String(err)} Panel spróbuje ponownie za godzinę.`);
+    }
+  }
+
+  /** Harmonogram działa wg zegara falownika — jedno ostrzeżenie, gdy rozjedzie się z czasem w Polsce. */
+  private checkClock(now: number): void {
+    const time = this.live?.inverter_time;
+    if (!time) return;
+    const off = clockOffsetMin(time, new Date(now));
+    if (Math.abs(off) <= CLOCK_ALERT_MIN) {
+      this.clockAlerted = false;
+    } else if (!this.clockAlerted) {
+      this.clockAlerted = true;
+      this.notifier.system('inverter_clock', 'warning', 'Falownik: zły zegar',
+        `Zegar falownika ${off > 0 ? 'spieszy się' : 'spóźnia się'} o ${Math.abs(off)} min, więc bateria ładuje się poza tanią strefą. Ustaw godzinę w falowniku.`);
     }
   }
 

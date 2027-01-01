@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createBackend, type Backend } from '../context';
 import { decodeLive, decodeSettings, encodeSettings, InverterValidationError, type Registers } from '../inverter/deye';
+import { clockOffsetMin, seasonalTou } from '../inverter/season';
 import { buildV5Request, crc16Modbus, modbusFromV5, readHoldingRtu, takeV5Frame } from '../inverter/solarman';
 
 const LOGGER_SN = 1234567890;
@@ -192,6 +193,40 @@ describe('falownik: rejestry Deye', () => {
   });
 });
 
+/** Harmonogram G12 użytkownika (zima): ładowanie w nocy i 13:00–14:50. */
+function winterRegisters(): Registers {
+  const r = sampleRegisters();
+  [0, 550, 1300, 1450, 1800, 2200].forEach((v, i) => r.set(148 + i, v));
+  [3, 2, 3, 2, 2, 3].forEach((v, i) => r.set(172 + i, v));
+  return r;
+}
+
+describe('falownik: godziny letnie i zimowe', () => {
+  const winter = decodeSettings(winterRegisters()).tou;
+  const starts = (t: { start: string }[] | null) => t?.map((s) => s.start);
+
+  it('przesuwa popołudniowe ładowanie dokładnie na granicy miesięcy (czas polski)', () => {
+    expect(seasonalTou(winter, new Date('2027-03-31T21:59:00Z'))).toBeNull(); // 23:59
+    const summer = seasonalTou(winter, new Date('2027-03-31T22:00:00Z')); // 1.04, 00:00
+    expect(starts(summer)).toEqual(['00:00', '05:50', '15:00', '16:50', '18:00', '22:00']);
+    expect(summer!.map((s) => s.grid_charge)).toEqual(winter.map((s) => s.grid_charge));
+    expect(seasonalTou(summer!, new Date('2027-09-30T21:59:00Z'))).toBeNull();
+    expect(seasonalTou(summer!, new Date('2027-09-30T22:00:00Z'))).toEqual(winter);
+  });
+
+  it('nie rusza innych układów', () => {
+    const july = new Date('2027-07-01T12:00:00Z');
+    expect(seasonalTou(decodeSettings(sampleRegisters()).tou, july)).toBeNull();
+    expect(seasonalTou(winter.map((s, i) => (i === 3 ? { ...s, start: '15:30' } : s)), july)).toBeNull(); // dłużej niż strefa
+    expect(seasonalTou(winter.map((s, i) => (i === 2 ? { ...s, grid_charge: false } : s)), july)).toBeNull();
+  });
+
+  it('liczy różnicę zegara także po zmianie czasu', () => {
+    expect(clockOffsetMin('2027-01-02 00:01:55', new Date('2027-01-01T23:06:55Z'))).toBe(-5);
+    expect(clockOffsetMin('2027-04-01 12:00:00', new Date('2027-04-01T11:00:00Z'))).toBe(-60);
+  });
+});
+
 describe('falownik: usługa (odczyt, wyszukiwanie, sterowanie, historia)', () => {
   let b: Backend;
   let server: Server | null = null;
@@ -271,6 +306,74 @@ describe('falownik: usługa (odczyt, wyszukiwanie, sterowanie, historia)', () =>
     expect(logger.writes).toEqual([143]); // tryb pracy bez zmian — nie zapisujemy
     expect(res.settings.max_sell_power).toBe(3000);
     expect(b.registry.auditLog()[0].message).toContain('6000 → 3000');
+  });
+
+  async function seasonBackend(regs: Registers, opts = {}) {
+    const logger = await fakeLogger(regs, opts);
+    server = logger.server;
+    b = createBackend(':memory:');
+    b.inverter.updateConfig({ host: '127.0.0.1', port: logger.port, logger_serial: String(LOGGER_SN), control_enabled: true });
+    return logger;
+  }
+  const notes = (type: string) => b.notifier.list().filter((n) => n.type === type);
+
+  it('zmienia godziny na letnie tylko po włączeniu opcji i tylko raz', async () => {
+    const regs = winterRegisters();
+    const logger = await seasonBackend(regs);
+    const april = Date.parse('2027-04-01T00:10:00Z');
+    await b.inverter.poll(april);
+    expect(logger.writes).toEqual([]);
+
+    b.inverter.updateConfig({ season_tou: true });
+    regs.set(146, 254); // harmonogram wyłączony
+    await b.inverter.poll(april);
+    expect(logger.writes).toEqual([]);
+
+    regs.set(146, 255);
+    await b.inverter.poll(april);
+    await b.inverter.poll(april + 30_000);
+    expect(logger.writes).toEqual([150, 151]);
+    expect([regs.get(150), regs.get(151)]).toEqual([1500, 1650]);
+    expect(notes('inverter_season').map((n) => n.level)).toEqual(['info']);
+    // zegar z rejestrów testowych (2026-11-25) jest daleko od kwietnia — jedno ostrzeżenie
+    expect(notes('inverter_clock')).toHaveLength(1);
+  });
+
+  it('nieudana zmiana godzin: jedno powiadomienie, ponowienie po godzinie, odczyt nadal sprawny', async () => {
+    const regs = winterRegisters();
+    const opts = { rejectWrites: [150] };
+    const logger = await seasonBackend(regs, opts);
+    b.inverter.updateConfig({ season_tou: true });
+    const april = Date.parse('2027-04-01T00:10:00Z');
+    await b.inverter.poll(april);
+    const first = logger.writes.length;
+    await b.inverter.poll(april + 60_000);
+    expect(logger.writes).toHaveLength(first);
+    await b.inverter.poll(april + 3600_000);
+    expect(logger.writes.length).toBeGreaterThan(first);
+    expect(b.inverter.status.connected).toBe(true);
+    expect(notes('inverter_season').map((n) => n.level)).toEqual(['warning']);
+
+    // falownik przyjął tylko koniec przedziału — gdy znów działa, panel dokańcza zmianę
+    expect([regs.get(150), regs.get(151)]).toEqual([1300, 1650]);
+    opts.rejectWrites = [];
+    await b.inverter.poll(april + 2 * 3600_000);
+    expect([regs.get(150), regs.get(151)]).toEqual([1500, 1650]);
+    expect(notes('inverter_season')).toHaveLength(2);
+  });
+
+  it('nie dokańcza zmiany, gdy użytkownik sam zmienił harmonogram', async () => {
+    const regs = winterRegisters();
+    const opts = { rejectWrites: [150] };
+    const logger = await seasonBackend(regs, opts);
+    b.inverter.updateConfig({ season_tou: true });
+    const april = Date.parse('2027-04-01T00:10:00Z');
+    await b.inverter.poll(april);
+    opts.rejectWrites = [];
+    regs.set(151, 1730);
+    const before = logger.writes.length;
+    await b.inverter.poll(april + 3600_000);
+    expect(logger.writes).toHaveLength(before);
   });
 
   it('zgłasza zmianę, której falownik nie przyjął', async () => {

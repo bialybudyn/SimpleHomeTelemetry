@@ -92,6 +92,8 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
       'Panel pokazuje na żywo produkcję z paneli, stan baterii oraz pobór i oddawanie do sieci.',
       'Dostaniesz powiadomienie, gdy falownik przestanie odpowiadać, a także gdy zgłosi nieprawidłową pracę (stan Alarm lub Błąd) mimo łączności.',
       'Sterowanie falownikiem zapisuje zmienione pola wprost do rejestrów (Modbus, bez hasła) i odczytuje je z powrotem do dziennika. Ustawienia baterii są tylko do odczytu.',
+      '„Automatyczne godziny letnie i zimowe” przesuwa popołudniowe ładowanie baterii zgodnie z taryfą G12 w PGE: od kwietnia na 15–17, od października na 13–15. Działa, gdy harmonogram jest włączony, a ładowanie z sieci zaczyna się dokładnie o 13:00 albo 15:00. Po zmianie dostaniesz powiadomienie.',
+      'Harmonogram działa według zegara falownika. Przy włączonej opcji panel ostrzeże, gdy zegar różni się o ponad 15 minut, np. po zmianie czasu.',
       'Logger ma adres z DHCP; gdy przestanie odpowiadać, panel sam odnajduje go w sieci po numerze seryjnym. Wygodna jest rezerwacja adresu na routerze.',
     ],
   },

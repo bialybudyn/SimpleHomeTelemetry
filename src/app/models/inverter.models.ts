@@ -102,6 +102,8 @@ export interface InverterConfig {
   poll_seconds: number;
   /** Sterowanie (zapis ustawień) jest domyślnie wyłączone. */
   control_enabled: boolean;
+  /** Przesuwaj popołudniowe ładowanie z sieci na godziny letnie/zimowe taryfy G12. */
+  season_tou: boolean;
 }
 
 export interface InverterStatus {

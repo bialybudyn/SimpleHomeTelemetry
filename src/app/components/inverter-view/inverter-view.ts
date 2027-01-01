@@ -315,6 +315,13 @@ const COLORS = {
                   <span class="text-slate-300 font-semibold">Harmonogram (time of use)</span>
                   <span class="text-slate-500">— w każdym przedziale bateria nie schodzi poniżej SOC, a z zaznaczonym ładowaniem z sieci jest do niego doładowywana</span>
                 </label>
+                <div class="flex items-center gap-2 text-xs">
+                  <label class="flex items-center gap-2">
+                    <input type="checkbox" [checked]="s.config.season_tou" (change)="setSeasonTou($any($event.target).checked)" />
+                    <span class="text-slate-300">Automatyczne godziny letnie i zimowe</span>
+                  </label>
+                  <app-help-icon topic="inverter" />
+                </div>
                 <div class="overflow-x-auto">
                   <table class="w-full text-xs font-mono">
                     <thead class="text-slate-500 text-left">
@@ -595,6 +602,14 @@ export class InverterView implements OnDestroy {
       await firstValueFrom(this.http.post('/api/inverter/config', { control_enabled: on }));
       await this.reloadState();
       return { ok: true, text: on ? 'Sterowanie włączone.' : 'Sterowanie wyłączone.' };
+    });
+  }
+
+  async setSeasonTou(on: boolean): Promise<void> {
+    await this.run(async () => {
+      await firstValueFrom(this.http.post('/api/inverter/config', { season_tou: on }));
+      await this.reloadState();
+      return { ok: true, text: on ? 'Godziny letnie i zimowe: włączone.' : 'Godziny letnie i zimowe: wyłączone.' };
     });
   }
 
