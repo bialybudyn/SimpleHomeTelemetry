@@ -202,6 +202,8 @@ describe('Tuya DP', () => {
       '3': 'heavy',
       '102': true,
     });
+    // Automatyzacje zapisywały temperaturę wentylatora jak nastawę głowicy
+    expect(commandToDps({ current_heating_setpoint: 21 }, map)).toEqual({ '9': 21 });
     const caps = fanCapabilities(map);
     expect(caps?.speed_max).toBe(9);
     expect(caps?.modes).toEqual(['close', 'fresh', 'sleep', 'heavy']);

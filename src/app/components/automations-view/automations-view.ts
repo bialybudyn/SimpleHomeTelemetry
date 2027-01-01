@@ -28,6 +28,7 @@ import { offsetLabel, type CalibrationWatch } from '../../models/snapshot-calibr
 import { PTZ_OP_LABELS, type PtzActionOp, type PtzState } from '../../models/cctv-ptz.models';
 import { SwitchLinkModal } from '../switch-link-modal/switch-link-modal';
 import { Hint } from '../../utils/hint';
+import { fanFields, fanFieldValue, withFanField, withoutFanFields, type FanField } from '../../utils/fan';
 
 const OPS: { v: AutomationOp; label: string }[] = [
   { v: '<', label: '<' },
@@ -632,8 +633,22 @@ function newDraft(): Automation {
                       }
                     }
                   } @else if (act.kind === 'device_command') {
-                    <app-device-select label="Urządzenie" [devices]="telemetry.devices()" [value]="anyA(act).deviceId ?? ''" (valueChange)="patchAct($index, { deviceId: $event })" />
-                    @if (isValve(anyA(act).deviceId)) {
+                    <app-device-select label="Urządzenie" [devices]="telemetry.devices()" [value]="anyA(act).deviceId ?? ''" (valueChange)="setActDevice($index, $event)" />
+                    @if (fanFieldsOf(anyA(act).deviceId); as fields) {
+                      <select class="field !w-auto" [value]="fanCmdMode(act)" (change)="setFanCmd($index, val($event))" aria-label="Co zrobić">
+                        <option value="on">Włącz</option>
+                        <option value="off">Wyłącz</option>
+                        <option value="set">Tylko ustaw</option>
+                      </select>
+                      @if (fanCmdMode(act) !== 'off') {
+                        @for (f of fields; track f.attr) {
+                          <select class="field !w-auto" (change)="setFanField($index, f, val($event))" [attr.aria-label]="f.label">
+                            <option value="" [selected]="fanVal(act, f.attr) === ''">{{ f.label }}: bez zmian</option>
+                            @for (o of f.options; track o.value) { <option [value]="'' + o.value" [selected]="fanVal(act, f.attr) === '' + o.value">{{ f.label }}: {{ o.label }}</option> }
+                          </select>
+                        }
+                      }
+                    } @else if (isValve(anyA(act).deviceId)) {
                       <select class="field !w-auto" [value]="cmdMode(act)" (change)="setCmd($index, val($event))">
                         <option value="on">Otwórz</option>
                         <option value="off">Zamknij</option>
@@ -1272,6 +1287,41 @@ export class AutomationsView {
       act.command = mode === 'off' ? { state: 'OFF' } : mode === 'setpoint' ? { current_heating_setpoint: 21 } : mode === 'timed' ? { state: 'ON', on_time: 600 } : { state: 'ON' };
     });
   }
+  /** Zmiana urządzenia w akcji: ustawienia wentylatora pasują tylko do niego. */
+  setActDevice(i: number, deviceId: string): void {
+    this.set((d) => {
+      const a = d.actions[i];
+      if (a.kind !== 'device_command' || a.deviceId === deviceId) return;
+      a.deviceId = deviceId;
+      a.command = withoutFanFields(a.command);
+    });
+  }
+  /** Ustawienia wentylatora do wyboru; null = inne urządzenie. */
+  fanFieldsOf(id: string): FanField[] | null {
+    const fields = fanFields(this.telemetry.devices().find((d) => d.ieee_address === id));
+    return fields.length ? fields : null;
+  }
+  fanCmdMode(a: AutomationAction): string {
+    if (a.kind !== 'device_command') return 'on';
+    return a.command['state'] === 'OFF' ? 'off' : a.command['state'] === 'ON' ? 'on' : 'set';
+  }
+  setFanCmd(i: number, mode: string): void {
+    this.set((d) => {
+      const a = d.actions[i];
+      if (a.kind !== 'device_command') return;
+      const { state: _state, ...rest } = a.command;
+      a.command = mode === 'off' ? { state: 'OFF' } : mode === 'on' ? { state: 'ON', ...rest } : rest;
+    });
+  }
+  fanVal(a: AutomationAction, attr: string): string {
+    return a.kind === 'device_command' ? String(fanFieldValue(a.command, attr) ?? '') : '';
+  }
+  setFanField(i: number, f: FanField, v: string): void {
+    this.set((d) => {
+      const a = d.actions[i];
+      if (a.kind === 'device_command') a.command = withFanField(a.command, f.attr, f.options.find((o) => String(o.value) === v)?.value);
+    });
+  }
   /** Elektrozawór wody: akcje „otwórz / zamknij / otwórz na czas” zamiast „włącz / wyłącz”. */
   isValve(id: string): boolean {
     return this.telemetry.devices().find((d) => d.ieee_address === id)?.category === 'valve';
@@ -1341,6 +1391,7 @@ export class AutomationsView {
     const d = this.draft();
     if (!d) return;
     if (!d.name.trim()) { this.error.set('Podaj nazwę.'); return; }
+    if (d.actions.some((a) => a.kind === 'device_command' && Object.keys(a.command).length === 0)) { this.error.set('Wybierz ustawienie wentylatora.'); return; }
     // koercja wartości tekstowych na liczby tam, gdzie to liczba
     const body = this.coerce(d);
     this.saving.set(true);

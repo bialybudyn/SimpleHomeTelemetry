@@ -26,6 +26,7 @@ import { HelpIcon } from '../help-icon/help-icon';
 import { guideKey } from '../../help/device-guide';
 import { FirmwareUpdate } from '../firmware-update/firmware-update';
 import { firmwareVisible } from '../../utils/firmware';
+import { FAN_TEMP_MAX, FAN_TEMP_MIN, fanModeIcon, fanModeLabel } from '../../utils/fan';
 import { ZigbeeSettings } from '../zigbee-settings/zigbee-settings';
 import { ScheduleEditor } from '../cctv-view/schedule-editor';
 import type { CameraSchedule } from '../../models/cctv-schedule.models';
@@ -2660,25 +2661,8 @@ export class DeviceCard {
     return this.device().fan_caps?.modes ?? [];
   }
 
-  private static readonly FAN_MODE_LABELS: Record<string, [string, string]> = {
-    close: ['Normalny', 'toys'],
-    normal: ['Normalny', 'toys'],
-    fresh: ['Naturalny', 'eco'],
-    nature: ['Naturalny', 'eco'],
-    natural: ['Naturalny', 'eco'],
-    sleep: ['Sen', 'bedtime'],
-    heavy: ['Mocny', 'air'],
-    strong: ['Mocny', 'air'],
-    auto: ['Auto', 'hdr_auto'],
-  };
-
-  fanModeLabel(mode: string): string {
-    return DeviceCard.FAN_MODE_LABELS[mode]?.[0] ?? mode;
-  }
-
-  fanModeIcon(mode: string): string {
-    return DeviceCard.FAN_MODE_LABELS[mode]?.[1] ?? 'tune';
-  }
+  readonly fanModeLabel = fanModeLabel;
+  readonly fanModeIcon = fanModeIcon;
 
   setFanMode(mode: string, event: MouseEvent): void {
     event.stopPropagation();
@@ -2688,7 +2672,7 @@ export class DeviceCard {
   adjustFanTargetTemp(delta: number, event: MouseEvent): void {
     event.stopPropagation();
     const current = Number(this.device().fan_target_temp ?? 22);
-    const next = Math.min(35, Math.max(5, current + delta));
+    const next = Math.min(FAN_TEMP_MAX, Math.max(FAN_TEMP_MIN, current + delta));
     this.commandRequested.emit({ device: this.device(), command: { fan_target_temp: next } });
   }
 

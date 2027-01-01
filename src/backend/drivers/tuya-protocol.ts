@@ -184,6 +184,10 @@ export function commandToDps(command: Record<string, unknown>, dpMap: Record<str
     if (attr === 'state_l1' && !byAttr.has('state')) byAttr.set('state', [dpId, spec]);
   }
 
+  // Temperatura wentylatora z grzaniem zapisana w automatyzacji jak nastawa głowicy
+  const temp = byAttr.get('fan_target_temp');
+  if (temp && command['fan_target_temp'] === undefined) byAttr.set('current_heating_setpoint', temp);
+
   if (!hasDpMap(dpMap)) byAttr.set('state', [FALLBACK_SWITCH_DP, { code: 'switch', type: 'Boolean' }]);
 
   for (const [key, value] of Object.entries(command)) {
