@@ -216,7 +216,7 @@ describe('falownik: usługa (odczyt, wyszukiwanie, sterowanie, historia)', () =>
     const h = b.inverter.store.history('24h');
     expect(h.points).toHaveLength(1);
     expect(h.points[0].pv_power).toBe(95);
-    expect(b.inverter.store.daily(30)).toEqual([
+    expect(b.inverter.store.daily(30, new Date('2026-11-26T12:00:00Z'))).toEqual([
       { day: '2026-11-25', pv: 6.1, load: 10.9, grid_import: 6.4, grid_export: 0, battery_charge: 1.8, battery_discharge: 1.7 },
     ]);
   });

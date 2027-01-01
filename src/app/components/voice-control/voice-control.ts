@@ -30,7 +30,7 @@ interface CameraListenSettings {
   enabled: boolean;
   camera_ids: string[];
   reply_tv: boolean;
-  gain_db: Record<string, number>;
+  gain_db: Record<string, number | undefined>;
   sensitivity: 'low' | 'normal' | 'high';
   noise_filter: boolean;
 }
