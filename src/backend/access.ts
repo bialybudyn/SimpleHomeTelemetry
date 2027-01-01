@@ -42,6 +42,10 @@ const RULES: Rule[] = [
   { method: 'GET', path: re('/api/chat/usage') },
   { method: 'POST', path: re('/api/chat/upload') },
   { method: 'GET', path: re(`/api/chat/media/${ID}`) },
+  // Asystent AI: własna rozmowa; dane filtruje HouseTools według pomieszczeń i działów konta
+  { method: 'GET', path: re('/api/assistant') },
+  { method: 'POST', path: re('/api/assistant/ask') },
+  { method: 'DELETE', path: re('/api/assistant') },
   // Własny układ Pulpitu
   { method: 'GET', path: re('/api/dashboard/layout') },
   { method: 'PUT', path: re('/api/dashboard/layout') },

@@ -25,7 +25,7 @@ function validateEnd(raw: unknown): { value: SceneEnd } | { error: string } {
 }
 
 /** Walidacja kształtu automatyzacji z żądania (dane z UI/zewnątrz — nie ufamy im). */
-function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | { ok: false; error: string } {
+export function validateAutomation(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | { ok: false; error: string } {
   const b = (body ?? {}) as Record<string, unknown>;
   const name = typeof b['name'] === 'string' ? b['name'].trim() : '';
   if (!name) return { ok: false, error: 'Nazwa jest wymagana.' };
@@ -179,7 +179,7 @@ export function rulesRouter(b: Backend): Router {
   });
 
   r.post('/api/automations', (req, res) => {
-    const v = validate(req.body);
+    const v = validateAutomation(req.body);
     if (!v.ok) return void res.status(400).json({ success: false, message: v.error });
     const automation = rules.create({ id: randomUUID(), ...v.value, room: b.rooms.ensure(v.value.room ?? null) });
     res.json({ success: true, automation });
@@ -188,7 +188,7 @@ export function rulesRouter(b: Backend): Router {
   r.put('/api/automations/:id', (req, res) => {
     const id = String(req.params['id'] ?? '');
     if (!rules.get(id)) return void res.status(404).json({ success: false, message: 'Nie znaleziono automatyzacji.' });
-    const v = validate(req.body);
+    const v = validateAutomation(req.body);
     if (!v.ok) return void res.status(400).json({ success: false, message: v.error });
     const automation = rules.update(id, { ...v.value, room: b.rooms.ensure(v.value.room ?? null) });
     res.json({ success: true, automation });

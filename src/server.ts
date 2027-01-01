@@ -30,6 +30,7 @@ import { uptimeRouter } from './backend/routes/uptime';
 import { presenceRouter } from './backend/routes/presence';
 import { chatRouter } from './backend/routes/chat';
 import { calendarRouter } from './backend/routes/calendar';
+import { assistantPluginRouter, assistantRouter } from './backend/routes/assistant';
 import { dashboardRouter } from './backend/routes/dashboard';
 
 const browserDistFolder = join(import.meta.dirname, '../browser');
@@ -61,6 +62,7 @@ if (auth) {
     else if (!auth.enabled) console.warn('[AUTH] Brak kont — panel jest dostępny bez logowania. Utwórz konto w Ustawienia serwera → Konta.');
   }).catch((err) => console.error('[AUTH] Nie udało się utworzyć konta z PANEL_PASSWORD:', err));
   auth.device = (id) => backend!.registry.get(id);
+  app.use(assistantPluginRouter(backend!));
   app.use(loginRouter(auth));
   app.use(auth.middleware());
   // Obecność domowników: zapamiętaj, z jakiego adresu (dom / poza domem) konto rozmawia z panelem.
@@ -96,6 +98,7 @@ if (backend) {
   app.use(chatRouter(backend));
   app.use(calendarRouter(backend));
   app.use(dashboardRouter(backend));
+  app.use(assistantRouter(backend));
 }
 app.use('/api', (_req, res) => {
   res.status(404).json({ detail: 'Nieznany endpoint API.' });

@@ -1,11 +1,14 @@
 import { ConfirmDialog } from '../../services/confirm-dialog';
 import { cameraAlarmKind } from '../../models/cctv-vendor.models';
 import { Rooms } from '../../services/rooms';
-import { ChangeDetectionStrategy, Component, DestroyRef, PLATFORM_ID, computed, inject, signal } from '@angular/core';
+import { Assistant } from '../../services/assistant';
+import type { AutomationDraft } from '../../models/assistant.models';
+import { ChangeDetectionStrategy, Component, DestroyRef, PLATFORM_ID, computed, effect, inject, signal, untracked } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { AnnouncePanel } from '../tv-section/announce-panel';
 import { Icon } from '../../utils/icon';
+import { HelpIcon } from '../help-icon/help-icon';
 import { DeviceSelect } from '../device-select/device-select';
 import { firstValueFrom } from 'rxjs';
 import { Telemetry } from '../../services/telemetry';
@@ -92,7 +95,7 @@ function newDraft(): Automation {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-automations-view',
-  imports: [DeviceSelect, Hint, Icon, HeatingModal, SwitchLinkModal, AnnouncePanel],
+  imports: [DeviceSelect, HelpIcon, Hint, Icon, HeatingModal, SwitchLinkModal, AnnouncePanel],
   template: `
     <div class="max-w-5xl mx-auto space-y-4">
       <div class="flex items-center justify-between gap-3">
@@ -185,6 +188,26 @@ function newDraft(): Automation {
           <mat-icon class="text-sm !w-4 !h-4">play_circle</mat-icon>
           Ostatnio: <strong>{{ r.name }}</strong> — {{ r.result }} ({{ time(r.timestamp) }})
         </div>
+      }
+
+      <!-- Szkice od AI: nie działają, dopóki ktoś ich nie zapisze -->
+      @if (aiDrafts().length > 0) {
+        <section class="p-4 rounded-2xl bg-violet-950/30 border border-violet-800/60 space-y-2">
+          <div class="flex items-center gap-2 font-bold text-white">
+            <mat-icon class="text-violet-400">smart_toy</mat-icon>Szkice AI
+            <app-help-icon topic="assistant" />
+          </div>
+          @for (x of aiDrafts(); track x.id) {
+            <div class="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-slate-900 border border-slate-800">
+              <div class="min-w-0 flex-1 basis-48">
+                <div class="font-semibold text-slate-100 break-words">{{ x.automation.name }}</div>
+                <div class="text-[11px] text-slate-400 break-words">{{ x.note || triggerSummary(x.automation) }}</div>
+              </div>
+              <button (click)="openDraft(x)" class="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold cursor-pointer">Sprawdź</button>
+              <button (click)="dropDraft(x.id)" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs cursor-pointer">Odrzuć</button>
+            </div>
+          }
+        </section>
       }
 
       @if (automations().length === 0 && heating().length === 0 && links().length === 0) {
@@ -953,6 +976,19 @@ export class AutomationsView {
     return current && !list.includes(current) ? [...list, current] : list;
   }
   readonly draft = signal<Automation | null>(null);
+  private readonly assistant = inject(Assistant);
+  readonly aiDrafts = signal<AutomationDraft[]>([]);
+  /** Szkic AI otwarty w edytorze — znika z listy dopiero po zapisaniu. */
+  private aiDraftId: string | null = null;
+  private readonly openRequested = effect(() => {
+    const id = this.assistant.draftToOpen();
+    if (!id) return;
+    untracked(() => void this.loadDrafts().then(() => {
+      this.assistant.draftToOpen.set(null);
+      const x = this.aiDrafts().find((d) => d.id === id);
+      if (x) this.openDraft(x);
+    }));
+  });
   readonly saving = signal(false);
   readonly error = signal<string | null>(null);
 
@@ -1032,6 +1068,7 @@ export class AutomationsView {
   }
 
   private async load(): Promise<void> {
+    void this.loadDrafts();
     try {
       const res = await firstValueFrom(this.http.get<{ automations: Automation[] }>('/api/automations'));
       this.automations.set(res.automations ?? []);
@@ -1400,13 +1437,15 @@ export class AutomationsView {
   readonly defaultSceneIcon = DEFAULT_SCENE_ICON;
   /** Nowa scena: sam przycisk na Pulpicie i lista akcji. */
   startScene(): void {
+    this.aiDraftId = null;
     this.error.set(null);
     this.draft.set({ ...newDraft(), trigger: { kind: 'manual' }, scene: { icon: DEFAULT_SCENE_ICON } });
     void this.cctv.load();
   }
-  startNew(): void { this.error.set(null); this.draft.set(newDraft()); void this.cctv.load(); }
+  startNew(): void { this.aiDraftId = null; this.error.set(null); this.draft.set(newDraft()); void this.cctv.load(); }
   /** Szablon: czujnik ruchu → kamera w pozycję, po minucie bez ruchu powrót. */
   startMotionPtz(): void {
+    this.aiDraftId = null;
     this.error.set(null);
     const cam = this.ptzCameras()[0]?.id ?? '';
     this.draft.set({
@@ -1420,6 +1459,7 @@ export class AutomationsView {
     if (cam) void this.loadPtz(cam);
   }
   edit(a: Automation): void {
+    this.aiDraftId = null;
     this.error.set(null);
     this.draft.set(structuredClone(a));
     void this.cctv.load();
@@ -1447,6 +1487,19 @@ export class AutomationsView {
   }
   cancel(): void { this.draft.set(null); }
 
+  // --- szkice od AI ---
+  private async loadDrafts(): Promise<void> {
+    this.aiDrafts.set(await this.assistant.drafts());
+  }
+  openDraft(x: AutomationDraft): void {
+    this.edit({ ...x.automation, id: '' });
+    this.aiDraftId = x.id;
+  }
+  async dropDraft(id: string): Promise<void> {
+    await this.assistant.dropDraft(id);
+    await this.loadDrafts();
+  }
+
   async save(): Promise<void> {
     const d = this.draft();
     if (!d) return;
@@ -1461,6 +1514,8 @@ export class AutomationsView {
         ? await firstValueFrom(this.http.put<{ automation: Automation }>(`/api/automations/${d.id}`, body))
         : await firstValueFrom(this.http.post<{ automation: Automation }>('/api/automations', body));
       this.draft.set(null);
+      if (this.aiDraftId) await this.dropDraft(this.aiDraftId);
+      this.aiDraftId = null;
       await this.load();
       // Rozwiń sekcję pomieszczenia zapisanej reguły, żeby nowy kafelek był od razu widoczny.
       const room = res?.automation?.room ?? '';

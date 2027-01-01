@@ -207,6 +207,19 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
       'Wybudź urządzenie (kliknij przycisk albo naciśnij przycisk z tyłu czujnika) i od razu wybierz „Odczytaj". Jeśli się nie uda, powtórz.',
     ],
   },
+  assistant: {
+    title: 'Asystent AI',
+    icon: 'smart_toy',
+    body: [
+      'Pytasz zwykłym zdaniem, a asystent szuka odpowiedzi w danych domu, np. „czemu wczoraj poszło tyle prądu?" albo „co działo się na tarasie w nocy?". Potrafi też przygotować automatyzację lub scenę z opisu.',
+      'Niczego nie włącza i nie zmienia ustawień. Automatyzacja od AI to szkic: zobaczysz go w Automatyzacje → „Szkice AI". Naciśnij „Sprawdź", popraw, co trzeba, i zapisz. Dopiero wtedy działa. Pieca, głowic, przekaźników na szynie DIN i rozbrajania alarmu szkic nie może dotykać.',
+      'Czat w panelu: potrzebny jest klucz API z Claude Console (platform.claude.com) i środki na tamtym koncie. Administrator wkleja go w Ustawienia serwera → „Asystent AI". Potem w czacie pojawia się rozmowa „Asystent". Każde konto ma własną rozmowę i pyta tylko o pomieszczenia i działy, do których ma dostęp.',
+      'Koszt zależy od modelu i liczby pytań. Panel liczy wydatki według cennika z 10 grudnia 2026 i po przekroczeniu miesięcznego limitu przestaje pytać. Dokładne kwoty i drugi, niezależny limit znajdziesz w Claude Console.',
+      'Aplikacja Claude: wtyczka działa bez klucza, w ramach Twojego abonamentu. Otwórz nową sesję Claude Code w folderze panelu na tym serwerze, zgódź się na wtyczkę „simplehome" i pytaj o dom.',
+      'Do firmy Anthropic trafia pytanie oraz dane potrzebne do odpowiedzi: nazwy urządzeń i pomieszczeń, odczyty, wpisy dziennika, a przy automatyzacjach także nazwy kont. Nie trafiają zdjęcia z kamer, hasła, klucze, czat rodzinny, kalendarz ani położenie.',
+      'Rozmowa w panelu znika po „Nowa rozmowa", po 20 pytaniach i po ponownym uruchomieniu panelu. Asystent może się pomylić, więc ważne rzeczy sprawdź na wykresach.',
+    ],
+  },
   presence: {
     title: 'Obecność (geofencing)',
     icon: 'home_pin',

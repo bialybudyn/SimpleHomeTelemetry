@@ -4,6 +4,8 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { Icon } from '../../utils/icon';
 import { Chat } from '../../services/chat';
+import { Assistant } from '../../services/assistant';
+import { AssistantView } from './assistant-view';
 import { compressImage } from '../../utils/image-compress';
 import type { ChatMediaKind, ChatMessage, ChatThread } from '../../models/chat.models';
 
@@ -14,7 +16,7 @@ import type { ChatMediaKind, ChatMessage, ChatThread } from '../../models/chat.m
 @Component({
   selector: 'app-chat-view',
   standalone: true,
-  imports: [FormsModule, Icon],
+  imports: [FormsModule, Icon, AssistantView],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (threads().length === 0) {
@@ -63,8 +65,28 @@ import type { ChatMediaKind, ChatMessage, ChatThread } from '../../models/chat.m
               </span>
             </button>
           }
+          @if (assistant.ready()) {
+            <button
+              type="button"
+              (click)="selected.set(AI)"
+              class="shrink-0 @2xl:w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-left transition-colors cursor-pointer"
+              [class.bg-slate-800]="selected() === AI"
+              [class.border-slate-600]="selected() === AI"
+              [class.border-transparent]="selected() !== AI"
+              [class.bg-slate-900]="selected() !== AI"
+              [class.hover:bg-slate-800]="selected() !== AI"
+            >
+              <span class="w-8 h-8 shrink-0 rounded-full flex items-center justify-center bg-violet-600">
+                <mat-icon class="text-base !w-[18px] !h-[18px] text-white">smart_toy</mat-icon>
+              </span>
+              <span class="font-semibold text-sm text-slate-100 whitespace-nowrap">Asystent</span>
+            </button>
+          }
         </div>
 
+        @if (selected() === AI) {
+          <app-assistant-view class="flex-1 min-w-0 min-h-0 flex flex-col" />
+        } @else {
         <!-- Rozmowa -->
         <div class="flex-1 min-w-0 flex flex-col rounded-2xl border border-slate-800 bg-slate-900/60 overflow-hidden">
           <div class="flex items-center gap-2 px-4 py-3 border-b border-slate-800">
@@ -158,6 +180,7 @@ import type { ChatMediaKind, ChatMessage, ChatThread } from '../../models/chat.m
             </button>
           </div>
         </div>
+        }
       </div>
       </div>
     }
@@ -165,6 +188,9 @@ import type { ChatMediaKind, ChatMessage, ChatThread } from '../../models/chat.m
 })
 export class ChatView {
   private readonly chat = inject(Chat);
+  readonly assistant = inject(Assistant);
+  /** Wybrana rozmowa z asystentem AI — nie jest wątkiem czatu rodzinnego. */
+  readonly AI = '__ai';
   private readonly platformId = inject(PLATFORM_ID);
   private readonly destroyRef = inject(DestroyRef);
 
@@ -201,6 +227,7 @@ export class ChatView {
     if (isPlatformBrowser(this.platformId)) {
       void this.chat.loadThreads();
       void this.chat.loadUsage();
+      void this.assistant.load();
       void this.open(this.selected());
       const listTimer = setInterval(() => void this.chat.loadThreads(), 10_000);
       const openTimer = setInterval(() => void this.refreshOpen(), 4_000);
@@ -225,6 +252,7 @@ export class ChatView {
   /** Cykliczne odświeżenie otwartego wątku (bez migotania — podmiana listy). */
   private async refreshOpen(): Promise<void> {
     const thread = this.selected();
+    if (thread === this.AI) return;
     const msgs = await this.chat.messages(thread);
     if (this.selected() !== thread) return;
     const prevLast = this.messages().at(-1)?.id ?? 0;

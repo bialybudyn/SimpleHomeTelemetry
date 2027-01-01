@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "simplehome": {
+      "command": "node",
+      "args": ["scripts/panel-mcp.mjs"]
+    }
+  }
+}

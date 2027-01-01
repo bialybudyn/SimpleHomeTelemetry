@@ -28,6 +28,10 @@ import { Recorder } from './cctv/recorder';
 import { FrameBuffers } from './cctv/frame-buffer';
 import { SnapshotCalibration } from './cctv/snapshot-calibration';
 import { RulesService } from './rules/service';
+import { Assistant } from './ai/assistant';
+import { DraftStore } from './ai/drafts';
+import { PluginToken } from './ai/plugin-token';
+import { HouseTools } from './ai/tools';
 import { PresenceService } from './presence/service';
 import { ChatService } from './chat';
 import { CalendarService } from './calendar/service';
@@ -106,6 +110,7 @@ export interface Backend {
   uptime: UptimeService;
   telegramBot: TelegramBot;
   cameraFinder: CameraFinder;
+  ai: { tools: HouseTools; drafts: DraftStore; assistant: Assistant; pluginToken: PluginToken };
   start(): void;
   stop(): void;
 }
@@ -116,7 +121,7 @@ export interface MqttSettings {
   topic?: string;
 }
 
-export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchOutdoor?: OutdoorFetcher; recordingsDir?: string; snapshotsDir?: string; chatMediaDir?: string } = {}): Backend {
+export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchOutdoor?: OutdoorFetcher; recordingsDir?: string; snapshotsDir?: string; chatMediaDir?: string; aiTokenFile?: string } = {}): Backend {
   const db = new Db(dbPath);
   const accounts = new AccountStore(db);
   const events = new EventBus();
@@ -674,7 +679,14 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
   });
   cctv.onPtzMotion((id, kind) => cameraListener.ptzMotion(id, kind));
 
+  // Asystent AI: te same funkcje domu dla czatu w panelu i wtyczki do aplikacji Claude
+  const drafts = new DraftStore(db);
+  const aiTools = new HouseTools({ db, registry, history, rooms, rules, heating, inverter, arm, alarm, weatherAlerts, cctv, vacuumRuns, accounts, presence }, drafts);
+  const pluginToken = new PluginToken(opts.aiTokenFile ?? (dbPath === ':memory:' ? join(tmpdir(), `simplehome-ai-${process.pid}.token`) : join(config.dataDir, 'ai-plugin.token')));
+  const ai = { tools: aiTools, drafts, assistant: new Assistant(db, aiTools, drafts), pluginToken };
+
   return {
+    ai,
     db,
     events,
     history,
@@ -721,6 +733,7 @@ export function createBackend(dbPath = dataPath('simplehome.db'), opts: { fetchO
     telegramBot,
     cameraFinder,
     start() {
+      pluginToken.load();
       voice.start();
       cameraListener.start();
       z2m.start();

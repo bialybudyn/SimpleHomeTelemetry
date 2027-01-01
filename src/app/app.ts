@@ -7,10 +7,12 @@ import {
   inject,
   PLATFORM_ID,
   signal,
+  untracked,
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { Icon } from './utils/icon';
 import { ChatView } from './components/chat-view/chat-view';
+import { Assistant } from './services/assistant';
 import { Chat } from './services/chat';
 import { CalendarWidget } from './components/calendar-widget/calendar-widget';
 import { Calendar } from './services/calendar';
@@ -214,6 +216,15 @@ export class App {
       this.settingsSubTab.set(undefined);
       this.setTab('settings');
       setTimeout(() => this.settingsSubTab.set('help'));
+    });
+    // „Sprawdź szkic” w rozmowie z asystentem → zakładka Automatyzacje (edytor otwiera się tam sam)
+    const assistant = inject(Assistant);
+    effect(() => {
+      if (!assistant.draftToOpen()) return;
+      untracked(() => {
+        this.chatOpen.set(false);
+        this.setTab('automations');
+      });
     });
     // Konto ograniczone nie zostaje na zakładce, do której nie ma dostępu (np. zapamiętanej z adresu)
     effect(() => {

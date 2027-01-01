@@ -19,6 +19,7 @@ import { AccountsManager } from './accounts-manager';
 import { HelpManual } from './help-manual';
 import { PresenceSettings } from './presence-settings';
 import { AlarmSettings } from '../arm-toggle/alarm-settings';
+import { AssistantSettings } from './assistant-settings';
 import { CalendarSettings } from './calendar-settings';
 import { Auth } from '../../services/auth';
 import { Telemetry } from '../../services/telemetry';
@@ -33,6 +34,7 @@ export type ServerSubTab =
   | 'update'
   | 'presence'
   | 'calendar'
+  | 'assistant'
   | 'help';
 
 interface SubTabItem {
@@ -59,6 +61,7 @@ interface SubTabItem {
     HelpManual,
     PresenceSettings,
     CalendarSettings,
+    AssistantSettings,
     AlarmSettings,
   ],
   template: `
@@ -200,6 +203,9 @@ interface SubTabItem {
             @case ('calendar') {
               <app-calendar-settings></app-calendar-settings>
             }
+            @case ('assistant') {
+              <app-assistant-settings></app-assistant-settings>
+            }
             @case ('help') {
               <app-help-manual></app-help-manual>
             }
@@ -296,6 +302,9 @@ export class ServerSettings {
         subtitle: 'Linki iCal (Google) i przypomnienia',
         icon: 'calendar_month',
       },
+      ...(this.auth.isAdmin()
+        ? [{ id: 'assistant' as const, title: 'Asystent AI', subtitle: 'Klucz, model i limit', icon: 'smart_toy' }]
+        : []),
       {
         id: 'help',
         title: 'Instrukcja obsługi',
