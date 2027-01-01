@@ -94,8 +94,9 @@ describe('uzbrojenie domu', () => {
   });
 });
 
-function voiceSetup(armed = { value: false }) {
+function voiceSetup(armed = { value: false }, extra: Device[] = [], automations: unknown[] = []) {
   const devices: Device[] = [
+    ...extra,
     dev('l1', 'Światło salon', 'switch', { state: 'ON', room: 'Salon' }),
     dev('l2', 'Lampa kuchnia', 'switch', { state: 'ON', room: 'Kuchnia' }),
     dev('l3', 'Światło sypialnia', 'switch', { state: 'ON', room: 'Sypialnia' }),
@@ -117,7 +118,7 @@ function voiceSetup(armed = { value: false }) {
     arm: { get: () => ({ armed: armed.value }), set },
     send,
     heating: { list: () => [], statuses: () => [], update: async () => undefined, startFireplace: async () => undefined, stopFireplace: async () => undefined, fireplaceActive: () => false },
-    automations: () => [],
+    automations: () => automations as never,
     runAutomation: async () => ({ success: true, result: 'ok' }),
     audit: () => undefined,
   };
@@ -163,6 +164,30 @@ describe('głos: alarm i piętra', () => {
     const r3 = await voice.handle('wyłącz wszystko na górze');
     expect(ids()).toEqual(['l3:OFF', 'l4:OFF', 'p2:OFF']);
     expect(r3.reply).toContain('Pomijam Stycznik');
+  });
+
+  it('samo piętro („włącz parter”) znaczy jego światła, bez gniazdek', async () => {
+    const { voice, send } = voiceSetup(undefined, [dev('l5', 'Lampa Góra', 'switch', { state: 'ON', room: 'Salon' })]);
+    const said = async (text: string) => {
+      send.mockClear();
+      await voice.handle(text, { spoken: true });
+      return send.mock.calls.map(([d, c]) => `${d.ieee_address}:${c['state']}`).sort();
+    };
+    expect(await said('włącz parter')).toEqual(['l1:ON', 'l2:ON', 'l5:ON']);
+    expect(await said('wyłącz na parterze')).toEqual(['l1:OFF', 'l2:OFF', 'l5:OFF']);
+    // nie urządzenie z „góra” w nazwie, tylko całe piętro
+    expect(await said('włącz górę')).toEqual(['l3:ON', 'l4:ON']);
+    // nazwa pomieszczenia i urządzenia dalej działa po staremu
+    expect(await said('włącz lodówka')).toEqual(['p1:ON']);
+  });
+
+  it('urządzenie albo automatyzacja o nazwie piętra wygrywa', async () => {
+    const own = voiceSetup(undefined, [dev('x', 'Parter', 'switch', { state: 'OFF', room: 'Salon' })]);
+    await own.voice.handle('włącz parter');
+    expect(own.send.mock.calls.map(([d]) => d.ieee_address)).toEqual(['x']);
+    const auto = voiceSetup(undefined, [], [{ id: 'a', name: 'Włącz światła Parter', enabled: true, trigger: { kind: 'manual' }, actions: [] }]);
+    expect((await auto.voice.handle('włącz parter')).reply).toContain('Uruchamiam');
+    expect(auto.send).not.toHaveBeenCalled();
   });
 
   it('piętra: aliasy i remis', () => {

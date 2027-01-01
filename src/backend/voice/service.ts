@@ -503,18 +503,18 @@ export class VoiceService {
         if (!intent.target.length && !intent.types.length) return notFound([]);
         // „wyłącz światło w salonie”, „zgaś w kuchni i w salonie”: wszystkie światła w tych pomieszczeniach
         // (tylko światła — nie każde gniazdko w pomieszczeniu)
-        if (((intent.types.length && intent.types.every((t) => t === 'light')) || (intent.lightVerb && !intent.types.length)) && intent.target.length) {
-          const r1 = this.roomsIn(intent.target);
-          // „wyłącz oświetlenie na górze”, „zgaś światło parter”: wszystkie pomieszczenia piętra
-          const fl = floorsIn(r1.rest, this.floors());
+        const r1 = this.roomsIn(intent.target);
+        // „wyłącz oświetlenie na górze”, „zgaś światło parter”: wszystkie pomieszczenia piętra
+        const fl = floorsIn(r1.rest, this.floors());
+        const switchLights = () => {
           const rooms = [...r1.rooms, ...fl.floors.flatMap((f) => f.rooms)];
-          if ((r1.rooms.length || fl.floors.length) && !fl.rest.length) {
-            const lights = this.lights().filter((d) => rooms.some((r) => this.inRoom(d, r)));
-            const where = [...r1.rooms, ...fl.floors.map((f) => `piętro ${f.name}`)];
-            if (!lights.length) return done(false, `${where.length > 1 ? `W ${list(where)}` : fl.floors.length && !r1.rooms.length ? `Na piętrze ${fl.floors[0].name}` : `W pomieszczeniu ${where[0]}`} nie ma przypisanych świateł. Przypisz pomieszczenia do pięter i światła do pomieszczeń w ustawieniach (Pomieszczenia).`);
-            return switchAll(lights);
-          }
-        }
+          const lights = this.lights().filter((d) => rooms.some((r) => this.inRoom(d, r)));
+          const where = [...r1.rooms, ...fl.floors.map((f) => `piętro ${f.name}`)];
+          if (!lights.length) return done(false, `${where.length > 1 ? `W ${list(where)}` : fl.floors.length && !r1.rooms.length ? `Na piętrze ${fl.floors[0].name}` : `W pomieszczeniu ${where[0]}`} nie ma przypisanych świateł. Przypisz pomieszczenia do pięter i światła do pomieszczeń w ustawieniach (Pomieszczenia).`);
+          return switchAll(lights);
+        };
+        const aboutLights = (intent.types.length && intent.types.every((t) => t === 'light')) || (intent.lightVerb && !intent.types.length);
+        if (aboutLights && intent.target.length && (r1.rooms.length || fl.floors.length) && !fl.rest.length) return switchLights();
         // „włącz kino w salonie”: słowa poza pomieszczeniem pasują do sceny, a do żadnego urządzenia
         if (intent.on === true && !intent.types.length) {
           const autos = this.deps.automations();
@@ -522,6 +522,11 @@ export class VoiceService {
           const words = room ? rest : intent.target;
           const pool2 = autos.filter((a) => !room || VoiceService.sameRoom(a.room, room));
           if (words.length && VoiceService.byName(pool2, words).length && this.resolve(pool, words, []).unmatched) return this.runScene(intent.target, done);
+        }
+        // „włącz parter”: samo piętro znaczy jego światła, tak jak „zgaś parter” — chyba że tak nazywa się urządzenie
+        if (!intent.types.length && fl.floors.length && !r1.rooms.length && !fl.rest.length) {
+          const said = norm(intent.target.join(' '));
+          if (![...pool, ...locked].some((d) => norm(d.friendly_name) === said)) return switchLights();
         }
         const { best: best0, unmatched } = this.resolve([...pool, ...locked], intent.target, intent.types, nums);
         if (unmatched || !best0.length) return notFound(intent.target);
