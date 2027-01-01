@@ -47,6 +47,8 @@ export const ACTION_LABELS: Record<string, string> = {
   release: 'puszczenie',
   double_click: 'podwójne kliknięcie',
   long_press: 'długie przytrzymanie',
+  switch_on: 'włącznik włączony',
+  switch_off: 'włącznik wyłączony',
   toggle: 'przełącz',
   on: 'włącz',
   off: 'wyłącz',

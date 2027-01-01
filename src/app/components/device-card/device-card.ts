@@ -2171,7 +2171,7 @@ export class DeviceCard {
 
   /** Nazwy kliknięć przycisku po polsku (wartości „action” z Zigbee2MQTT). */
   actionLabel(a: string): string {
-    const map: Record<string, string> = { single: 'pojedyncze', double: 'podwójne', triple: 'potrójne', long: 'długie', hold: 'przytrzymanie', release: 'puszczenie', toggle: 'naciśnięcie', double_click: 'podwójne', long_press: 'długie' };
+    const map: Record<string, string> = { single: 'pojedyncze', double: 'podwójne', triple: 'potrójne', long: 'długie', hold: 'przytrzymanie', release: 'puszczenie', toggle: 'naciśnięcie', double_click: 'podwójne', long_press: 'długie', switch_on: 'włączenie', switch_off: 'wyłączenie' };
     return map[a] ?? a;
   }
 
