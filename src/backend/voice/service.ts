@@ -30,7 +30,7 @@ export interface VoiceDeps {
     fireplaceActive: () => boolean;
   };
   automations: () => Automation[];
-  runAutomation: (id: string) => Promise<{ success: boolean; result: string }>;
+  runAutomation: (id: string) => Promise<{ success: boolean; result: string; skipped?: string }>;
   audit: (text: string) => void;
   /** Prognoza dla domu (bez niej pytania o pogodę dostają odpowiedź „niedostępna”). */
   forecast?: () => Promise<HomeForecast>;
@@ -1111,6 +1111,7 @@ export class VoiceService {
     const label = (a: Automation) => (a.room ? `${a.name} (${a.room})` : a.name);
     const run = async (a: Automation) => {
       const res = await this.deps.runAutomation(a.id);
+      if (res.skipped) return done(true, `${a.name}: ${res.skipped}.`);
       return done(res.success, res.success ? `Uruchamiam „${a.name}”${a.room ? ` w pomieszczeniu ${a.room}` : ''}.` : res.result);
     };
     const { room, rest } = this.splitRoom(words, autos.map((a) => a.room));

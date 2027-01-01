@@ -2,9 +2,27 @@ import { validOffset } from '../../app/models/snapshot-calibration.models';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import type { Backend } from '../context';
-import { APPROACH_RADIUS_M, MAX_ACTION_DELAY_SEC, MAX_MIN_AWAY_MIN, MAX_SUN_OFFSET_MIN, DEFAULT_SCENE_ICON, SCENE_ICONS, type Automation } from '../../app/models/automation.models';
+import { APPROACH_RADIUS_M, MAX_ACTION_DELAY_SEC, MAX_MIN_AWAY_MIN, MAX_SUN_OFFSET_MIN, DEFAULT_SCENE_ICON, SCENE_ICONS, SCENE_MAX_MIN, type Automation, type SceneEnd, type SceneEndCondition } from '../../app/models/automation.models';
 
 const OPS = new Set(['<', '<=', '>', '>=', '==', '!=', 'changed']);
+
+/** Automatyczny koniec sceny: odczyty urządzeń i limit czasu. */
+function validateEnd(raw: unknown): { value: SceneEnd } | { error: string } {
+  const u = raw as Record<string, unknown>;
+  const maxMin = Math.round(Number(u['maxMin'] ?? SCENE_MAX_MIN.default));
+  if (!Number.isFinite(maxMin) || maxMin < SCENE_MAX_MIN.min || maxMin > SCENE_MAX_MIN.max) return { error: `Limit czasu sceny: od ${SCENE_MAX_MIN.min} do ${SCENE_MAX_MIN.max} min.` };
+  const items: SceneEndCondition[] = [];
+  for (const c of (Array.isArray(u['items']) ? u['items'] : []).slice(0, 10) as Record<string, unknown>[]) {
+    if (typeof c?.['deviceId'] !== 'string' || !c['deviceId'] || typeof c['attribute'] !== 'string' || !c['attribute']) return { error: 'Wybierz czujnik, który kończy scenę.' };
+    const op = String(c['op']);
+    if (!OPS.has(op) || op === 'changed') return { error: 'Koniec sceny: nieprawidłowe porównanie.' };
+    const numeric = op.startsWith('<') || op.startsWith('>');
+    const text = typeof c['value'] === 'string' ? c['value'].trim().replace(',', '.') : c['value'];
+    if (text === '' || text === undefined || text === null || (numeric && !Number.isFinite(Number(text)))) return { error: 'Koniec sceny: podaj wartość.' };
+    items.push({ kind: 'device_state', deviceId: c['deviceId'], attribute: c['attribute'], op: op as SceneEndCondition['op'], value: numeric ? Number(text) : (text as string | number | boolean) });
+  }
+  return { value: { logic: u['logic'] === 'AND' ? 'AND' : 'OR', items, maxMin } };
+}
 
 /** Walidacja kształtu automatyzacji z żądania (dane z UI/zewnątrz — nie ufamy im). */
 function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | { ok: false; error: string } {
@@ -126,6 +144,12 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
   // Przycisk sceny wykonuje same akcje — przy wyzwalaczu „tylko przyciskiem” warunki i harmonogram nic by nie robiły
   const manual = kind === 'manual';
   const scene = b['scene'] as Record<string, unknown> | null | undefined;
+  let until: SceneEnd | null = null;
+  if (scene && typeof scene === 'object' && b['until'] && typeof b['until'] === 'object') {
+    const end = validateEnd(b['until']);
+    if ('error' in end) return { ok: false, error: end.error };
+    until = end.value;
+  }
   const value: Omit<Automation, 'id'> = {
     name,
     enabled: b['enabled'] !== false,
@@ -135,6 +159,7 @@ function validate(body: unknown): { ok: true; value: Omit<Automation, 'id'> } | 
     active: manual ? undefined : active,
     cooldownSec: typeof b['cooldownSec'] === 'number' ? b['cooldownSec'] : undefined,
     scene: scene && typeof scene === 'object' ? { icon: SCENE_ICONS.some((i) => i.icon === scene['icon']) ? String(scene['icon']) : DEFAULT_SCENE_ICON } : null,
+    until,
     armedOnly: b['armedOnly'] === true && !manual ? true : undefined,
     cancelOnRevert: typeof b['cancelOnRevert'] === 'boolean' ? (b['cancelOnRevert'] as boolean) : undefined,
     room: typeof b['room'] === 'string' && b['room'].trim() ? b['room'].trim().replace(/\s+/g, ' ').slice(0, 40) : null,
@@ -150,7 +175,7 @@ export function rulesRouter(b: Backend): Router {
   const rules = b.rules;
 
   r.get('/api/automations', (_req, res) => {
-    res.json({ automations: rules.list(), location: rules.getLocation() });
+    res.json({ automations: rules.list(), location: rules.getLocation(), running: rules.scenes.list() });
   });
 
   r.post('/api/automations', (req, res) => {
@@ -177,6 +202,11 @@ export function rulesRouter(b: Backend): Router {
   r.post('/api/automations/:id/run', async (req, res) => {
     const out = await rules.runNow(String(req.params['id'] ?? ''));
     res.status(out.success ? 200 : 404).json(out);
+  });
+
+  /** Koniec trwającej sceny na żądanie (ponowne naciśnięcie przycisku). */
+  r.post('/api/automations/:id/stop', async (req, res) => {
+    res.json({ success: await rules.scenes.stop(String(req.params['id'] ?? ''), 'przerwano przyciskiem') });
   });
 
   return r;

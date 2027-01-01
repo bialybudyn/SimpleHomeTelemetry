@@ -15,8 +15,10 @@ import type {
   AutomationCondition,
   AutomationOp,
   InverterMetric,
+  SceneEnd,
+  SceneEndCondition,
 } from '../../models/automation.models';
-import { APPROACH_RADIUS_M, BUTTON_ACTION_LABELS, DEFAULT_MIN_AWAY_MIN, DEFAULT_SCENE_ICON, SCENE_ICONS, TEXT_VARS, activeWindowLabel } from '../../models/automation.models';
+import { APPROACH_RADIUS_M, BUTTON_ACTION_LABELS, DEFAULT_MIN_AWAY_MIN, DEFAULT_SCENE_ICON, SCENE_ICONS, SCENE_MAX_MIN, TEXT_VARS, activeWindowLabel } from '../../models/automation.models';
 import type { PresenceSnapshot } from '../../models/presence.models';
 import type { Device } from '../../models/telemetry.models';
 import type { FireplaceMode, HeatingController, HeatingStatus } from '../../models/heating.models';
@@ -262,7 +264,7 @@ function newDraft(): Automation {
             <!-- PRZYCISK NA PULPICIE -->
             <div class="p-3 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
               <label class="flex items-center gap-2 cursor-pointer text-sm text-slate-200">
-                <input type="checkbox" class="accent-fuchsia-500" [checked]="!!d.scene" (change)="patch({ scene: checked($event) ? { icon: defaultSceneIcon } : null })" />
+                <input type="checkbox" class="accent-fuchsia-500" [checked]="!!d.scene" (change)="patch(checked($event) ? { scene: { icon: defaultSceneIcon } } : { scene: null, until: null })" />
                 <mat-icon class="text-sm !w-4 !h-4 text-fuchsia-400">touch_app</mat-icon>
                 Pokaż przycisk na Pulpicie (sekcja Sceny)
               </label>
@@ -275,6 +277,42 @@ function newDraft(): Automation {
                     </button>
                   }
                 </div>
+                <!-- AUTOMATYCZNY KONIEC SCENY -->
+                <label class="flex items-center gap-2 cursor-pointer text-sm text-slate-200 pt-1">
+                  <input type="checkbox" class="accent-fuchsia-500" [checked]="!!d.until" (change)="setSceneEnd(checked($event))" />
+                  <mat-icon class="text-sm !w-4 !h-4 text-orange-400">timer</mat-icon>
+                  Zakończ automatycznie
+                </label>
+                @if (d.until; as u) {
+                  <div class="space-y-2 pl-6">
+                    @if (u.items.length > 1) {
+                      <select class="field !w-auto" (change)="patchEnd({ logic: val($event) === 'AND' ? 'AND' : 'OR' })" aria-label="Łączenie warunków końca">
+                        <option value="OR" [selected]="u.logic === 'OR'">Gdy spełniony którykolwiek</option>
+                        <option value="AND" [selected]="u.logic === 'AND'">Gdy spełnione wszystkie</option>
+                      </select>
+                    }
+                    @for (c of u.items; track $index) {
+                      <div class="flex flex-wrap items-center gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
+                        <app-device-select label="Czujnik końca" emptyLabel="— wybierz czujnik —" [devices]="telemetry.devices()" [value]="c.deviceId" (valueChange)="setEndDevice($index, $event)" />
+                        <select class="field !w-auto" (change)="setEndAttr($index, val($event))" aria-label="Odczyt">@for (at of attrsFor(c.deviceId); track at.v) { <option [value]="at.v" [selected]="at.v === c.attribute">{{ at.label }}</option> }</select>
+                        <select class="field !w-16" (change)="patchEndItem($index, { op: val($event) })" aria-label="Porównanie">@for (o of opsFor(c.attribute, true); track o.v) { <option [value]="o.v" [selected]="o.v === c.op">{{ o.label }}</option> }</select>
+                        @if (attrDef(c.attribute)?.states; as st) {
+                          <select class="field !w-auto" (change)="patchEndItem($index, { value: stateValue(c.attribute, val($event)) })" aria-label="Stan">
+                            @for (o of st; track $index) { <option [value]="'' + o.value" [selected]="sameValue(o.value, c.value)">{{ o.label }}</option> }
+                          </select>
+                        } @else {
+                          <input class="field !w-20" inputmode="decimal" [value]="c.value ?? ''" (input)="patchEndItem($index, { value: val($event) })" aria-label="Wartość" />
+                        }
+                        @if (endReading(c); as now) { <span class="text-[11px] text-slate-400">teraz {{ now }}</span> }
+                        <button (click)="removeEndItem($index)" class="ml-auto text-rose-400 hover:text-rose-300 cursor-pointer" aria-label="Usuń warunek końca"><mat-icon class="text-sm !w-4 !h-4">close</mat-icon></button>
+                      </div>
+                    }
+                    <button (click)="addEndItem()" class="text-xs text-fuchsia-400 hover:text-fuchsia-300 cursor-pointer flex items-center gap-1"><mat-icon class="text-sm !w-4 !h-4">add</mat-icon>Dodaj warunek końca</button>
+                    <label class="flex items-center gap-2 text-xs text-slate-300">
+                      Najdłużej <input type="number" class="field !w-20 !py-1" [min]="sceneMaxMin.min" [max]="sceneMaxMin.max" [value]="u.maxMin" (input)="patchEnd({ maxMin: num($event) })" aria-label="Limit czasu w minutach" /> min
+                    </label>
+                  </div>
+                }
                 @if (d.trigger.kind !== 'manual') {
                   <div class="text-[11px] text-slate-500">Przycisk wykonuje akcje od razu, bez sprawdzania warunków i godzin. Wyzwalacz poniżej działa dalej.</div>
                 }
@@ -1076,22 +1114,22 @@ export class AutomationsView {
     const st = this.attrDef(attr)?.states;
     return st ? { op: '==', value: st[0].value } : { op: '<', value: 20 };
   }
-  private stateTarget(d: Automation, i: number | null): Record<string, unknown> | null {
-    const t = i === null ? d.trigger : d.conditions.items[i];
+  private stateTarget(d: Automation, i: number | null, end = false): Record<string, unknown> | null {
+    const t = end ? d.until?.items[i!] : i === null ? d.trigger : d.conditions.items[i];
     return t && t.kind === 'device_state' ? (t as unknown as Record<string, unknown>) : null;
   }
-  setStateDevice(i: number | null, deviceId: string): void {
+  setStateDevice(i: number | null, deviceId: string, end = false): void {
     const attrs = this.attrsFor(deviceId);
     this.set((d) => {
-      const t = this.stateTarget(d, i);
+      const t = this.stateTarget(d, i, end);
       if (!t) return;
       t['deviceId'] = deviceId;
       if (!attrs.some((a) => a.v === t['attribute'])) Object.assign(t, { attribute: attrs[0].v }, this.attrDefaults(attrs[0].v));
     });
   }
-  setStateAttr(i: number | null, attr: string): void {
+  setStateAttr(i: number | null, attr: string, end = false): void {
     this.set((d) => {
-      const t = this.stateTarget(d, i);
+      const t = this.stateTarget(d, i, end);
       if (!t) return;
       const wasState = !!this.attrDef(String(t['attribute']))?.states;
       const isState = !!this.attrDef(attr)?.states;
@@ -1099,6 +1137,28 @@ export class AutomationsView {
       if (wasState || isState) Object.assign(t, this.attrDefaults(attr));
     });
   }
+  // --- automatyczny koniec sceny ---
+  readonly sceneMaxMin = SCENE_MAX_MIN;
+  setSceneEnd(on: boolean): void {
+    this.set((d) => (d.until = on ? { logic: 'OR', items: [this.newEndItem(d.room)], maxMin: SCENE_MAX_MIN.default } : null));
+  }
+  /** Najczęstszy przypadek: temperatura z czujnika w pomieszczeniu sceny. */
+  private newEndItem(room: string | null | undefined): SceneEndCondition {
+    const sensor = this.telemetry.devices().find((x) => x.category === 'sensor' && x.last_temperature != null && !!room && x.room === room);
+    return { kind: 'device_state', deviceId: sensor?.ieee_address ?? '', attribute: 'last_temperature', op: '>=', value: 21 };
+  }
+  addEndItem(): void { this.set((d) => d.until?.items.push(this.newEndItem(null))); }
+  removeEndItem(i: number): void { this.set((d) => d.until?.items.splice(i, 1)); }
+  patchEnd(p: Partial<SceneEnd>): void { this.set((d) => { if (d.until) Object.assign(d.until, p); }); }
+  patchEndItem(i: number, p: Record<string, unknown>): void { this.set((d) => { if (d.until) Object.assign(d.until.items[i], p); }); }
+  setEndDevice(i: number, id: string): void { this.setStateDevice(i, id, true); }
+  setEndAttr(i: number, attr: string): void { this.setStateAttr(i, attr, true); }
+  /** Bieżący odczyt przy warunku końca — od razu widać, czy to dobry czujnik. */
+  endReading(c: SceneEndCondition): string | null {
+    const v = (this.telemetry.devices().find((x) => x.ieee_address === c.deviceId) as unknown as Record<string, unknown> | undefined)?.[c.attribute];
+    return v === undefined || v === null ? null : this.valueLabel(c.attribute, v).replace('.', ',');
+  }
+
   private valueLabel(attr: string, v: unknown): string {
     return this.attrDef(attr)?.states?.find((s) => String(s.value) === String(v))?.label ?? String(v);
   }

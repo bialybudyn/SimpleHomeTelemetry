@@ -178,6 +178,17 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
       'Taki komunikat można też dodać jako akcję w Automatyzacjach. Obsługiwane są LG webOS, Philips oraz Android TV / Google TV.',
     ],
   },
+  scenes: {
+    title: 'Sceny',
+    icon: 'touch_app',
+    body: [
+      'Scena to przycisk na Pulpicie, który wykonuje kilka akcji naraz. Zakładasz ją w Automatyzacje → „Nowa scena".',
+      '„Zakończ automatycznie" zamienia scenę w tryb na żądanie, np. dogrzanie pokoju: w akcjach włącz grzejnik (przez gniazdko) albo wentylator z grzaniem, a jako warunek końca wybierz czujnik i temperaturę, np. ≥ 21. Gdy czujnik ją pokaże, panel wyłączy to, co scena włączyła, a nastawy głowic wrócą do poprzednich.',
+      'Trwająca scena świeci na pomarańczowo i pokazuje odczyt czujnika oraz godzinę, o której skończy się najpóźniej. Ponowne naciśnięcie kończy ją od razu. Kończy się też, gdy ręcznie wyłączysz jej urządzenia.',
+      'Limit czasu działa zawsze. Gdy minie, zanim warunek się spełni, albo gdy czujnik zamilknie na 10 minut, panel wyłącza urządzenia i wysyła powiadomienie. Dostaniesz je też, gdy czegoś nie da się wyłączyć; panel próbuje wtedy dalej.',
+      'Scena nie ruszy, gdy warunek końca jest już spełniony albo czujnik nie odpowiada. Wybierz czujnik stojący z dala od grzejnika, bo inaczej scena skończy się za wcześnie.',
+    ],
+  },
   zigbeeBind: {
     title: 'Przycisk połączony wprost z lampą',
     icon: 'hub',

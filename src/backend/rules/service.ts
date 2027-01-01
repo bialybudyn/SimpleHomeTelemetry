@@ -15,6 +15,7 @@ import type { Automation, AutomationAction, AutomationLocation } from '../../app
 import { APPROACH_RADIUS_M, BUTTON_ACTION_LABELS, DEFAULT_AUTOMATION_LOCATION, MAX_ACTION_DELAY_SEC } from '../../app/models/automation.models';
 import { activeWindowAllows, compareOp, evalConditionGroup, scheduleMatches, type EvalContext } from './engine';
 import { sunTimes } from './sun';
+import { SceneRuns } from './scene-runs';
 import type { WeatherAlert } from '../../app/models/weather-alerts.models';
 import { cameraSensorActive, isOpenSensor, type Device } from '../../app/models/telemetry.models';
 import { offsetLabel } from '../../app/models/snapshot-calibration.models';
@@ -68,6 +69,9 @@ export class RulesService {
   presenceHome: ((who: string) => boolean) | null = null;
   private ptzReturn = new Map<string, { timer: ReturnType<typeof setTimeout>; act: Extract<AutomationAction, { kind: 'cctv_ptz' }> }>(); // powrót kamery do pozycji domowej
 
+  /** Trwające sceny z automatycznym końcem. */
+  readonly scenes: SceneRuns;
+
   constructor(
     private readonly db: Db,
     private readonly registry: DeviceRegistry,
@@ -81,6 +85,18 @@ export class RulesService {
   ) {
     const arr = this.db.getSetting<Automation[]>('automations', []);
     this.automations = Array.isArray(arr) ? arr : [];
+    this.scenes = new SceneRuns({
+      db,
+      registry,
+      notifier,
+      met: (until) => evalConditionGroup(until, this.ctx()),
+      cancelDelayed: (id) => void this.cancelDelayed(id),
+      onChange: () => this.events.broadcast({ type: 'automations_changed' }),
+      onEnd: (id, reason) => {
+        const a = this.get(id);
+        if (a) this.finished(a, `koniec → ${reason}`);
+      },
+    });
   }
 
   private persist(): void {
@@ -113,6 +129,7 @@ export class RulesService {
     this.lastActive.delete(id);
     this.lastValue.delete(id); // reguła zmieniona → czysta ponowna ewaluacja zbocza
     this.cancelDelayed(id);
+    if (!a.enabled) void this.scenes.stop(id, 'scena wyłączona');
     return a;
   }
   remove(id: string): boolean {
@@ -123,6 +140,7 @@ export class RulesService {
     for (const m of [this.lastActive, this.lastValue, this.lastFired, this.firedScheduleKey, this.firedSunKey]) m.delete(id);
     this.clearPtzReturn(id);
     this.cancelDelayed(id);
+    void this.scenes.stop(id, 'scena usunięta');
     return true;
   }
   getLocation(): AutomationLocation {
@@ -195,6 +213,7 @@ export class RulesService {
     const dev = ev['device'] as Record<string, unknown> | undefined;
     const id = dev?.['ieee_address'] as string | undefined;
     if (!id) return;
+    if (this.scenes.concerns(id)) void this.scenes.check();
     // Czujniki ruchu i otwarcia: odpal na przejściu brak ruchu → ruch / zamknięte → otwarte
     // (pierwszy odczyt po starcie nie odpala)
     if (typeof dev!['occupancy'] === 'boolean' || typeof dev!['contact'] === 'boolean') {
@@ -258,6 +277,7 @@ export class RulesService {
 
   // --- wyzwalacze czasu / słońca / falownika (tick) ---
   private tick(): void {
+    void this.scenes.check();
     const now = new Date();
     for (const a of this.automations) {
       if (!a.enabled) continue;
@@ -429,11 +449,29 @@ export class RulesService {
     if (a.armedOnly && !this.isArmed()) return;
     if (!evalConditionGroup(a.conditions, this.ctx())) return;
     this.lastFired.set(a.id, now);
-    const result = await this.runActions(a, vars, reason);
+    const { result, skipped } = await this.execute(a, vars, reason, []);
+    this.finished(a, `${reason} → ${skipped ?? result}`);
+  }
+
+  private finished(a: Automation, result: string): void {
     a.lastRun = new Date().toISOString();
-    a.lastResult = `${reason} → ${result}`;
+    a.lastResult = result;
     this.persist();
-    this.events.broadcast({ type: 'automation_ran', id: a.id, name: a.name, result: a.lastResult, timestamp: a.lastRun });
+    this.events.broadcast({ type: 'automation_ran', id: a.id, name: a.name, result, timestamp: a.lastRun });
+  }
+
+  /** Akcje, a przy scenie z automatycznym końcem także pilnowanie tego końca. */
+  private async execute(a: Automation, vars: Record<string, string>, reason: string, failed: string[]): Promise<{ result: string; skipped?: string }> {
+    if (!a.until) return { result: await this.runActions(a, vars, reason, failed) };
+    const skipped = this.scenes.has(a.id) ? 'już trwa' : this.scenes.blocked(a.until);
+    if (skipped) return { result: '', skipped };
+    // Najpierw zapis, potem akcje: panel zatrzymany w tej chwili i tak potem wyłączy urządzenia
+    this.scenes.begin(a);
+    try {
+      return { result: await this.runActions(a, vars, reason, failed) };
+    } finally {
+      await this.scenes.started(a.id, failed.length >= a.actions.length);
+    }
   }
 
   /** Wykonuje akcje po kolei; `failed` (gdy podane) zbiera opisy tych, które się nie udały. */
@@ -604,15 +642,12 @@ export class RulesService {
   }
 
   /** Ręczne uruchomienie (test z UI): pomija wyzwalacz, warunki i cooldown — odpala same akcje. */
-  async runNow(id: string): Promise<{ success: boolean; result: string; failed: string[] }> {
+  async runNow(id: string): Promise<{ success: boolean; result: string; failed: string[]; skipped?: string }> {
     const a = this.get(id);
     if (!a) return { success: false, result: 'nie znaleziono', failed: [] };
     const failed: string[] = [];
-    const result = await this.runActions(a, {}, 'ręcznie', failed);
-    a.lastRun = new Date().toISOString();
-    a.lastResult = `ręcznie → ${result}`;
-    this.persist();
-    this.events.broadcast({ type: 'automation_ran', id: a.id, name: a.name, result: a.lastResult, timestamp: a.lastRun });
-    return { success: true, result, failed };
+    const { result, skipped } = await this.execute(a, {}, 'ręcznie', failed);
+    this.finished(a, `ręcznie → ${skipped ?? result}`);
+    return { success: true, result, failed, ...(skipped ? { skipped } : {}) };
   }
 }

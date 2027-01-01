@@ -167,6 +167,7 @@ export function activeWindowLabel(w: AutomationActiveWindow | undefined): string
 /** Ikony przycisków scen (nazwy z fontu Material Icons) z kolorem i podpisem do wyboru w edytorze. */
 export const SCENE_ICONS: { icon: string; label: string; color: string }[] = [
   { icon: 'nights_stay', label: 'Wieczór', color: '#a5b4fc' },
+  { icon: 'local_fire_department', label: 'Dogrzanie', color: '#fb923c' },
   { icon: 'bedtime', label: 'Noc', color: '#818cf8' },
   { icon: 'wb_sunny', label: 'Dzień', color: '#fcd34d' },
   { icon: 'wb_twilight', label: 'Poranek', color: '#fdba74' },
@@ -184,6 +185,29 @@ export const SCENE_ICONS: { icon: string; label: string; color: string }[] = [
 ];
 export const DEFAULT_SCENE_ICON = 'nights_stay';
 
+/** Warunek końca sceny: odczyt urządzenia, np. temperatura z czujnika. */
+export type SceneEndCondition = Extract<AutomationCondition, { kind: 'device_state' }>;
+
+/**
+ * Automatyczny koniec sceny: po spełnieniu warunków (pusta lista = sam limit czasu) albo po `maxMin`
+ * minutach panel wyłącza to, co scena włączyła. Limit jest zawsze — pilnuje np. grzejnika, gdy czujnik zawiedzie.
+ */
+export interface SceneEnd {
+  logic: 'AND' | 'OR';
+  items: SceneEndCondition[];
+  maxMin: number;
+}
+export const SCENE_MAX_MIN = { min: 1, max: 1440, default: 120 };
+
+/** Trwająca scena z automatycznym końcem (czasy w ms). */
+export interface SceneRunInfo {
+  id: string;
+  since: number;
+  deadline: number;
+  /** Powód końca: scena właśnie wyłącza urządzenia. */
+  ending?: string;
+}
+
 export interface Automation {
   id: string;
   name: string;
@@ -199,6 +223,8 @@ export interface Automation {
   room?: string | null;
   /** Przycisk w sekcji „Sceny” na Pulpicie; brak = nie pokazuj. */
   scene?: { icon: string } | null;
+  /** Automatyczny koniec sceny (tylko z przyciskiem na Pulpicie); brak = scena wykonuje akcje i tyle. */
+  until?: SceneEnd | null;
   /** Działa tylko, gdy dom jest uzbrojony (przycisk „Uzbrój alarm” w menu albo głosem). */
   armedOnly?: boolean;
   /**
