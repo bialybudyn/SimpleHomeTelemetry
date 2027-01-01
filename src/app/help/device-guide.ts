@@ -36,7 +36,7 @@ const FIELDS: FieldGuide[] = [
   { props: ['temperature'], label: 'Temperatura', text: 'Bieżący pomiar. Kliknij kafelek, żeby zobaczyć wykres.' },
   { props: ['humidity'], label: 'Wilgotność', text: 'Wilgotność względna powietrza w procentach.' },
   { props: ['pressure'], label: 'Ciśnienie', text: 'Ciśnienie w miejscu czujnika. Bez przeliczenia na poziom morza jest niższe niż w prognozie pogody.' },
-  { props: ['dew_point'], label: 'Punkt rosy', text: 'Temperatura, przy której para wodna zaczyna się skraplać. Jeśli ściana albo szyba jest chłodniejsza, pojawi się na niej wilgoć.' },
+  { props: ['dew_point'], label: 'Punkt rosy', text: 'Temperatura, przy której para wodna zaczyna się skraplać. Jeśli ściana albo szyba jest chłodniejsza, pojawi się na niej wilgoć. Panel wylicza go z temperatury i wilgotności.' },
   { props: ['vpd'], label: 'Niedosyt pary (VPD)', text: 'Jak mocno powietrze wysusza. Przydaje się głównie przy roślinach. Wyliczany z temperatury i wilgotności.' },
   { props: ['power'], label: 'Moc', text: 'Pobór prądu w tej chwili, w watach.' },
   { props: ['current'], label: 'Prąd', text: 'Natężenie w amperach.' },
@@ -213,6 +213,8 @@ function propsOf(d: GuideDevice): Map<string, Z2mExpose | null> {
       // Czujniki podają napięcie baterii w mV, a przekaźniki napięcie sieci w V
       if (e.property) out.set(e.property === 'voltage' && e.unit === 'mV' ? 'battery_voltage' : e.property, e);
     }
+    // Punkt rosy panel liczy sam, gdy czujnik go nie podaje
+    if (out.has('temperature') && out.has('humidity') && !out.has('dew_point')) out.set('dew_point', null);
     return out;
   }
   for (const k of Object.keys(d.raw_state ?? {})) if (FIELD_BY_PROP.has(k)) out.set(k, null);

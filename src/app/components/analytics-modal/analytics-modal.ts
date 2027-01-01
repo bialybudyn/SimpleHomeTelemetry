@@ -20,6 +20,7 @@ import { Telemetry } from '../../services/telemetry';
 import { Chart, registerables } from 'chart.js';
 import { formatEuropeanDateTime, formatChartTimeLabel } from '../../utils/date-format';
 import { Hint } from '../../utils/hint';
+import { pointDewPoint } from '../../utils/dew-point';
 import { VacuumPanel } from '../vacuum-panel/vacuum-panel';
 import { VACUUM_ACTIVITY_LABELS, vacuumActivity } from '../../models/vacuum.models';
 
@@ -1091,6 +1092,7 @@ export class AnalyticsModal {
 
     const tempData = history.map((p) => p.temperature);
     const humData = history.map((p) => p.humidity);
+    const dewData = history.map(pointDewPoint);
 
     const ctx = canvasRef.nativeElement.getContext('2d');
     if (!ctx) return;
@@ -1134,6 +1136,25 @@ export class AnalyticsModal {
             tension: 0.35,
             yAxisID: 'yHum',
           },
+          // Tylko czujniki z wilgotnością; głowice i termometry nie mają z czego go policzyć
+          ...(dewData.some((v) => v !== null)
+            ? [
+                {
+                  label: 'Punkt rosy (°C)',
+                  data: dewData,
+                  borderColor: '#2dd4bf',
+                  backgroundColor: '#2dd4bf',
+                  borderWidth: 1.6,
+                  borderDash: [5, 4],
+                  pointRadius: 0,
+                  pointHoverRadius: 5,
+                  fill: false,
+                  spanGaps: true,
+                  tension: 0.35,
+                  yAxisID: 'yTemp',
+                },
+              ]
+            : []),
         ],
       },
       options: {

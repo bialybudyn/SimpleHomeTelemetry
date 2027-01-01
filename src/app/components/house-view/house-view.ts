@@ -12,6 +12,7 @@ import {
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { Icon } from '../../utils/icon';
+import { deviceDewPoint } from '../../utils/dew-point';
 import { Telemetry } from '../../services/telemetry';
 import { Rooms } from '../../services/rooms';
 import { FloorPlan } from '../../services/floorplan';
@@ -209,6 +210,7 @@ interface RoomInfo {
               @if (d.energy_today != null) { <div class="flex justify-between"><span class="text-slate-500">Energia dziś</span><span class="text-slate-200">{{ d.energy_today }} kWh</span></div> }
               @if (d.last_temperature != null) { <div class="flex justify-between"><span class="text-slate-500">Temperatura</span><span class="text-amber-400 font-bold">{{ d.last_temperature }}°C</span></div> }
               @if (d.last_humidity != null) { <div class="flex justify-between"><span class="text-slate-500">Wilgotność</span><span class="text-cyan-400 font-bold">{{ d.last_humidity }}%</span></div> }
+              @if (dewPointOf(d); as v) { <div class="flex justify-between"><span class="text-slate-500">Punkt rosy</span><span class="text-teal-300 font-bold">{{ v }}°C</span></div> }
               @if (d.battery != null) { <div class="flex justify-between"><span class="text-slate-500">Bateria</span><span [class.text-rose-400]="d.battery <= 15" [class.text-emerald-400]="d.battery > 15">{{ d.battery }}%</span></div> }
               @if (d.linkquality != null) { <div class="flex justify-between"><span class="text-slate-500">LQI</span><span class="text-slate-300">{{ d.linkquality }}</span></div> }
             </div>
@@ -433,6 +435,10 @@ export class HouseView implements OnInit {
 
   isSwitchable(d: Device): boolean {
     return (d.state === 'ON' || d.state === 'OFF') && !SENSOR_CATS.has(d.category ?? '');
+  }
+
+  dewPointOf(d: Device): string | null {
+    return deviceDewPoint(d)?.toFixed(1) ?? null;
   }
 
   isOn(d: Device): boolean {

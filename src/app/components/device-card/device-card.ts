@@ -27,6 +27,7 @@ import { guideKey } from '../../help/device-guide';
 import { FirmwareUpdate } from '../firmware-update/firmware-update';
 import { firmwareVisible } from '../../utils/firmware';
 import { FAN_TEMP_MAX, FAN_TEMP_MIN, fanModeIcon, fanModeLabel } from '../../utils/fan';
+import { deviceDewPoint } from '../../utils/dew-point';
 import { ZigbeeSettings } from '../zigbee-settings/zigbee-settings';
 import { ScheduleEditor } from '../cctv-view/schedule-editor';
 import type { CameraSchedule } from '../../models/cctv-schedule.models';
@@ -2230,8 +2231,9 @@ export class DeviceCard {
     }
   });
 
-  /** Punkt rosy i niedosyt pary (SNZB-02M) — wylicza je Zigbee2MQTT. */
-  readonly dewPoint = computed(() => this.rawNumber('dew_point'));
+  /** Punkt rosy: z czujnika (SNZB-02M) albo wyliczony z temperatury i wilgotności. */
+  readonly dewPoint = computed(() => deviceDewPoint(this.device())?.toFixed(1).replace('.', ',') ?? null);
+  /** Niedosyt pary podaje tylko SNZB-02M. */
   readonly vpd = computed(() => this.rawNumber('vpd'));
 
   private rawNumber(key: string): string | null {
